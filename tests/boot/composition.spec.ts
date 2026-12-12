@@ -16,12 +16,14 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobEvent, JobId, JobRead } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as ToolExecutorNative from '@deepseek-ai/dsh-tool-executor-native'
+import * as ToolExecutorNative from '@deepseek-ai/dsh-tool-registry-native'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -45,6 +47,7 @@ const testToolSignal = new AbortController().signal
 async function setup(autoBackgroundMs: number, extra: { maxBackgroundJobs?: number; bashDescriptionRequired?: boolean } = {}): Promise<{ ctx: Context; dispose: () => Promise<void> }> {
   const ctx = new Context()
   const fibers = [
+    await ctx.plugin(SessionDataPersisted),
     await ctx.plugin(SystemPrompt),
     await ctx.plugin(ToolRuntime),
     await ctx.plugin(ToolExecutorNative),
@@ -197,14 +200,14 @@ describeBash('bash-plus composition', () => {
     expect(ctx.tools.get('bash')?.description).toContain('carry over between calls')
   })
 
-  it('registers the tool:bash system prompt section', () => {
-    // A duplicate registration in the same layer throws, which proves the
-    // plugin's section is already present.
-    expect(() => ctx.systemPrompt.section({
-      name: 'tool:bash',
-      order: TOOL_SECTION_ORDERS.bash,
-      text: 'dup',
-    })).toThrow()
+  it('registers the tool:bash system prompt section', async () => {
+    // dsh 0.3.0 起同一层里的同名 section 可以叠加（不再抛错），所以直接认组装结果：
+    // 插件注册的那一段只出现一次，位置与文案都是插件自己的。
+    const sections = (await ctx.systemPrompt.assemble()).sections
+    const bash = sections.filter(section => section.name === 'tool:bash')
+    expect(bash).toHaveLength(1)
+    expect(bash[0]?.order).toBe(TOOL_SECTION_ORDERS.bash)
+    expect(bash[0]?.text).toContain('MUST use specialized tool over shell equivalent')
   })
 
   it('keeps tool guidance in the official prompt order', async () => {

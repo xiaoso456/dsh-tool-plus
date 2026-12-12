@@ -83,6 +83,8 @@ test('glob 的条数配置在设置页可改并持久化', async ({ app, screen,
   const maxField = screen.getByRole('textbox', '单次结果上限')
   await expect(defaultField).toBeVisible()
   await expect(maxField).toBeVisible()
+  // 图要在面板开着的时候拍：这张图的用途就是证明两个键画得出来。
+  await app.screenshot('glob-limit-config')
   const original = await maxField.inputValue()
 
   await maxField.fill('150')
@@ -95,7 +97,6 @@ test('glob 的条数配置在设置页可改并持久化', async ({ app, screen,
   await saveAndClose(screen)
 
   await expectNoPageErrors(browser)
-  await app.screenshot('glob-limit-config')
 })
 
 test('设置页关掉 ast_grep 会当轮改变会话工具面', async ({ app, screen, browser }) => {

@@ -5,6 +5,8 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TOOL_SECTION_ORDERS } from '../../src/tool-section-orders.ts'
@@ -29,6 +31,10 @@ describe('tool section orders', () => {
 
   async function prompt(): Promise<Context> {
     ctx = new Context()
+    // dsh 0.3.0 起 SystemPrompt 注入 sessionProjections、SessionProjection 注入
+    // sessionData，两段依赖都要先挂上，服务才会真正启动。
+    await ctx.plugin(SessionDataPersisted)
+    await ctx.plugin(SessionProjection)
     await ctx.plugin(SystemPrompt)
     return ctx
   }

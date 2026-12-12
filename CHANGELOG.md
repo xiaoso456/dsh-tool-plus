@@ -5,6 +5,33 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.1] - 2026-12-13
+
+> 正式版：跟随 dsh 0.3.0-rc.1 适配，本版只支持 dsh 0.3.x 线。
+
+### Changed
+
+- **宿主依赖升到 dsh 0.3.0-rc.1**：`engines.dsh` 与 15 条 peer 依赖统一改为 `>=0.3.0-0 <0.4.0-0`，**不再声明 0.2.x 线**。仍在 dsh 0.2.x 的用户请继续用 0.3.0，升级宿主后再装本版（新宿主对不匹配的插件会显式报 `incompatible-version` 并给出豁免命令）。
+- **Node 要求提到 `^24.22.3 || >=26.13.1`**（dsh 0.3.0 线的最低版本）。
+- **预设基线从 `dsh-v0.3.0-rc.1` 重新拷贝**，两份 `presets/tool-plus-*.patch.yml` 按新基线重新生成，官方新增与删除的行逐条过了一遍。
+- **依赖改名与新增**：`@deepseek-ai/dsh-tool-executor-native` → `dsh-tool-registry-native`，新增 `dsh-session-store`、`dsh-session-data-persisted`；cordis 到 `~4.2.0`、schemastery 到 `~3.20.0`。
+
+### Removed
+
+- **移除 `@deepseek-ai/dsh-client-ui-settings-plugins` 依赖**：0.3.0 已无此包（npm 上 404），仓库里也没有引用。
+
+### Fixed
+
+- **浏览器探测 RPC 的权限判定**：0.3.0 删除了 `connection.requestRejection`，改为从 handler 第三参拿到对端身份，非 owner 直接回 403。设置页里「重新检测」这类需要本机权限的调用仍按原规则拒绝。
+
+### 说明
+
+- 本版只更新根包，原生平台包沿用 `18.12.6-plus.2`。
+- 内容与 `0.3.1-beta.0` 相同，只把版本号收成正式版并改发 `latest`。
+- 仍在 dsh 0.2.x 的宿主请继续用 `@xiaoso/dsh-tool-plus@0.3.0`（0.2.x 线最后一个版本）。
+
+[对比 0.3.0](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.3.0...tool-plus-v0.3.1)
+
 ## [0.3.0] - 2026-11-27
 
 > 正式版：read、grep、glob、edit、write 按上游 Oh My Pi 18.12.6 重做，bash 参数对齐，卡片的显示和几处提示词也一并修正。

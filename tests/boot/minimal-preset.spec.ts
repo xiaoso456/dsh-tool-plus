@@ -10,12 +10,14 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as ToolExecutorNative from '@deepseek-ai/dsh-tool-executor-native'
+import * as ToolExecutorNative from '@deepseek-ai/dsh-tool-registry-native'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as StrReplaceEditor from '@deepseek-ai/dsh-tool-str-replace-editor'
@@ -38,7 +40,8 @@ describeShell('minimal-style two-tool preset', () => {
   it('composes bash-plus with str_replace_editor without collision', async () => {
     const ctx = new Context()
     const fibers = [
-      await ctx.plugin(SystemPrompt),
+      await ctx.plugin(SessionDataPersisted),
+    await ctx.plugin(SystemPrompt),
       await ctx.plugin(ToolRuntime),
       await ctx.plugin(ToolExecutorNative),
       await ctx.plugin(SessionProjection),

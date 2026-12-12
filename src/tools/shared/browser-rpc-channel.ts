@@ -3,9 +3,10 @@
  * the settings panel (client half) and the host. Both halves import this
  * module so the channel/endpoint never drift.
  *
- * The channel rides the official `@deepseek-ai/dsh-client-connection` generic
- * RPC transport (host registers with `ctx.connection.rpc.handle`; the client
- * calls via `createWebConnectionRpc().call`). Channel names must match
+ * The channel rides the official `@deepseek-ai/dsh-client-connection` wire
+ * contract (host serves it as a `webServer` prefix route with `auth:
+ * 'required'` plus an owner-only check; the client calls via
+ * `createWebConnectionRpc().call`). Channel names must match
  * `/^\/[A-Za-z0-9._~-]+$/` and `/api` is reserved — `/tool-plus` is ours.
  * @module @xiaoso/dsh-tool-plus/browser-rpc-channel
  */

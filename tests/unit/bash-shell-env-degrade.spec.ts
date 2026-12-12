@@ -17,11 +17,13 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as ToolExecutorNative from '@deepseek-ai/dsh-tool-executor-native'
+import * as ToolExecutorNative from '@deepseek-ai/dsh-tool-registry-native'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -72,6 +74,7 @@ async function harness(): Promise<Harness> {
   const ctx = new Context()
   const agentFibers: Fiber[] = []
   const fibers: Fiber[] = [
+    await ctx.plugin(SessionDataPersisted),
     await ctx.plugin(SystemPrompt),
     await ctx.plugin(ToolRuntime),
     await ctx.plugin(ToolExecutorNative),

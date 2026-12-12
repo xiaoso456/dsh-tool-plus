@@ -35,11 +35,13 @@ test('插件的工具卡片在亮色与暗色下都渲染得出来', { tags: ['t
 
   try {
     for (const theme of ['dark', 'light'] as const) {
-      // 换会话：转录只渲染当前会话，同一个会话里跑两遍剧本会出现两个收尾文本、把断言撞成歧义。
-      await newSession(screen)
+      // 先切主题、再开会话：切主题会重放客户端，放在会话建好之后切换有概率把视图打回欢迎页
+      // （2026-12-12 在 dsh 0.3.0-rc.1 上实测到一次：亮色那张截到了欢迎页）。
       await openSettings(screen)
       await setTheme(screen, browser, theme)
       await closeSettings(screen)
+      // 换会话：转录只渲染当前会话，同一个会话里跑两遍剧本会出现两个收尾文本、把断言撞成歧义。
+      await newSession(screen)
 
       const nonce = `E2E-RUN-THEME-${theme}-${String(Date.now())}`
       await sendPrompt(screen, `${nonce} 端到端验收：按剧本把 tool-plus 的工具依次跑一遍。这一段只为看卡片。`)
@@ -48,6 +50,8 @@ test('插件的工具卡片在亮色与暗色下都渲染得出来', { tags: ['t
       await expect(screen.getByText('MOCK_E2E_FINAL')).toBeVisible({ timeout: 120_000 })
       // 收尾文本先到、流后收：不等它禁用的发送键回到空闲就换会话，下一轮会点空。
       await waitForTurnEnd(screen)
+      // 拍之前再确认一次转录还在：整页截图若拍到的是一张已回欢迎页的实例，这张图没有证据价值。
+      await expect(screen.getByText('MOCK_E2E_FINAL')).toBeVisible({ timeout: 10_000 })
       // 文件名用 ASCII：非 ASCII 标签会被产物命名规则折成一串下划线，图就没法按名字分辨了。
       // 拉高视口再拍：框架不做整页截图，长转录只能靠这一招看全。
       await screenshotTallPage(app, browser, theme === 'dark' ? 'cards-dark' : 'cards-light')

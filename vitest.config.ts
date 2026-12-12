@@ -42,6 +42,14 @@ export default defineConfig({
     'import.meta.dir': JSON.stringify(process.cwd()),
   },
   test: {
+    // dsh 0.3.0 的 `@deepseek-ai/dsh-client-ui-slots/src/client/*` 是 TS 源码
+    // 入口（包根的 `/client` 产物是要 window 的浏览器 bundle），必须让 vite
+    // 处理它，否则 Node 会直接去加载 .ts。
+    server: {
+      deps: {
+        inline: [/@deepseek-ai\/dsh-client-ui-slots/],
+      },
+    },
     include: [
       'tests/unit/**/*.spec.ts',
       'tests/boot/**/*.spec.ts',

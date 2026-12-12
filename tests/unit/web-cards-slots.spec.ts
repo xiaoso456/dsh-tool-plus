@@ -10,7 +10,9 @@
  * upgrade that changes any of them fails here first, before it fails in the UI.
  */
 import { describe, expect, it } from 'vitest'
-import { SlotCore, type StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+// dsh 0.3.0 起包根只导出宿主侧的 `apply`，SlotCore 搬到 `/client` 子路径；
+// 子路径的产物是浏览器模块加载器 bundle，Node 里只能直接取它的 TS 源码入口。
+import { SlotCore, type StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'
 import { CARD_TAKEOVER_PRIORITY, CARD_TOOL_KEYS } from '../../src/web/contract.ts'
 
 /** The shipped tool-view slot's key. */

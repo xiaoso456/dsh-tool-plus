@@ -18,17 +18,23 @@
  * fallback (verified on the real deployment: `POST /tool-plus/*` → 405 while
  * `POST /api*` → 401). Registering the same prefix route through
  * `webServer.register` is what official host plugins do (`host/open-in-app`),
- * and the trust fence is still the service's own `requestRejection` — the wire
- * contract below is the published one, mirrored by
+ * and the wire contract below is the published one, mirrored by
  * `src/client/web-connection-rpc.ts`.
+ *
+ * **Ownership fence.** dsh 0.3.0 removed the Connection service's
+ * `requestRejection` (0.2.x answered 401/403 outside the loopback fence). The
+ * web server now authenticates every route itself — `auth: 'required'` answers
+ * 401 for an unauthenticated peer — and hands the admitted {@link PeerLike} to
+ * the handler as its third argument, which is how official host plugins keep a
+ * route to the owner (`experimental/inspector`'s `ownerRead`: `peer?.principal
+ * .kind !== 'owner'` → 403). That check is this route's fence.
  *
  * The route rides a **child row with a static `inject` list**, the way official
  * web-plane rows declare their needs (`packages/client/hmr`:
- * `inject = ['clientModules', 'webServer']`): `connection` and `webServer` are
- * mounted *after* this plugin applies, and a `ctx.inject(['connection'], cb)`
- * callback is never invoked for such a late service. A CLI-only deployment
- * simply never applies the row — best-effort by construction, without gating
- * the rest of the plugin.
+ * `inject = ['clientModules', 'webServer']`): `webServer` is mounted *after*
+ * this plugin applies, and a `ctx.inject(['webServer'], cb)` callback is never
+ * invoked for such a late service. A CLI-only deployment simply never applies
+ * the row — best-effort by construction, without gating the rest of the plugin.
  *
  * Trust policy is `loopback`: the probe only reports local filesystem paths and
  * the preset endpoints read/write files under the user's DSH home, so they must
@@ -63,14 +69,16 @@ interface WebServerLike {
   register(route: {
     kind: 'prefix'
     path: string
-    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+    /** Web-server authentication rule; `required` admits only an authenticated peer. */
+    auth?: 'required'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: PeerLike) => void | Promise<void>
   }): () => void
 }
 
-/** Structural view of the slice of the Connection service used here. */
-interface ConnectionLike {
-  /** 401/403 for a request outside the trust fence, undefined when allowed. */
-  requestRejection(req: IncomingMessage): number | undefined
+/** The authenticated peer the web server passes to an admitted route handler. */
+interface PeerLike {
+  /** `owner` = this machine's user; anything else arrived over a paired route. */
+  readonly principal: { readonly kind: string }
 }
 
 /** Install-time dependencies: live config reads (hot-reload safe). */
@@ -155,11 +163,10 @@ export function installBrowserProbeRpc(ctx: Context, deps: ToolPlusRpcDeps): () 
 
   const row = ctx.plugin({
     name: 'tool-plus-rpc',
-    // Both services are required: the endpoints are served by the web server and
-    // the trust fence comes from Connection.
-    inject: ['connection', 'webServer'],
+    // The web server is the only service needed: it authenticates the request
+    // and hands us the admitted peer, which is the fence below.
+    inject: ['webServer'],
     apply: (rowCtx: Context): void => {
-      const connection = (rowCtx as unknown as { connection: ConnectionLike }).connection
       const server = (rowCtx as unknown as { webServer: WebServerLike }).webServer
 
       const handler: RpcHandler = async (endpoint, payload): Promise<ConnectionRpcResult> => {
@@ -222,11 +229,11 @@ export function installBrowserProbeRpc(ctx: Context, deps: ToolPlusRpcDeps): () 
         disposer = server.register({
           kind: 'prefix',
           path: TOOL_PLUS_RPC_CHANNEL,
-          handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-            const rejection = connection.requestRejection(req)
-            if (rejection !== undefined) {
-              res.statusCode = rejection
-              res.end()
+          // Authenticated peers only; the owner check below narrows it to this machine.
+          auth: 'required',
+          handler: async (req: IncomingMessage, res: ServerResponse, peer?: PeerLike): Promise<void> => {
+            if (peer?.principal.kind !== 'owner') {
+              res.writeHead(403, { 'cache-control': 'no-store' }).end('forbidden')
               return
             }
             if (req.method !== 'POST') {

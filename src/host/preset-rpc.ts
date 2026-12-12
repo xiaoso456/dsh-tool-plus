@@ -8,8 +8,9 @@
  * `webServer.register({ kind: 'prefix', path: '/tool-plus' })` registration, NOT
  * `connection.rpc.handle`: in this deployment the Connection handler resolves
  * its owner through `this.ctx` without the `webServer` injection, so a
- * `rpc.handle` registration never takes effect. The Connection service is still
- * used for its loopback trust fence (`connection.requestRejection`).
+ * `rpc.handle` registration never takes effect. The web server's own
+ * authentication (`auth: 'required'`) plus an owner-only check in the handler
+ * is the fence that replaces it (0.3.0 dropped `connection.requestRejection`).
  *
  * This module is a wire adapter only: payload validation plus dispatch into an
  * injected {@link PresetRpcDeps}. The service lookup, the configuration reads

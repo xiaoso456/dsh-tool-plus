@@ -30,8 +30,8 @@ Essential tools enhancement for DeepSeek Harness: bash takes over the shell work
 
 ### Requirements
 
-- **dsh**: `v0.2.2-rc.3` or newer (pre-release; interfaces may change)
-- **Node.js** ≥ 24.9
+- **dsh**: `v0.3.0-rc.1` or newer (pre-release; interfaces may change)
+- **Node.js** `^24.22.3 || >=26.13.1`
 - **Git Bash** (recommended on Windows): bash itself is built into the plugin; Git Bash only adds common Linux tools beyond the built-in commands (such as `awk`)
 - **Permissions**: `danger-full-access` is recommended, so sandboxed modes do not block file writes by mistake
 

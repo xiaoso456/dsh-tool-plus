@@ -18,7 +18,9 @@ import { readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import * as vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+// dsh 0.3.0 起包根只导出宿主侧的 `apply`；SlotCore 的浏览器 bundle 要 window，
+// 这里取同一份实现的 TS 源码入口（vitest.config.ts 里 inline 了这个包）。
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const CLIENT_BUNDLE = `${REPO_ROOT}lib/client.js`

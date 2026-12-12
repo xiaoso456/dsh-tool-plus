@@ -124,6 +124,13 @@ export async function waitForTurnEnd(screen: Screen, timeoutMs = 120_000): Promi
  */
 export async function newSession(screen: Screen): Promise<void> {
   await screen.getByRole('button', '新建会话').first().tap()
+  /**
+   * 判据是**欢迎页真的回来了**（空转录），而不是只等发送键禁用：上一个会话的转录还挂在
+   * 视图里时点「新建会话」，界面可能不切换，而禁用态断言照样过；接着 `getByText` 就会
+   * 拿上一轮的文字当这一轮的证据（2026-12-12 实测：亮色那轮 166ms 就「看见」收尾文本，
+   * 其实是暗色那轮留下的）。
+   */
+  await expect(screen.getByText('探索未至之境')).toBeVisible({ timeout: 15_000 })
   await expect(screen.getByRole('button', '发送消息')).toBeDisabled()
 }
 

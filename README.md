@@ -30,8 +30,8 @@ DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell �
 
 ### 环境要求
 
-- **dsh**：`v0.2.2-rc.3` 及以上（pre-release，接口可能变动）
-- **Node.js** ≥ 24.9
+- **dsh**：`v0.3.0-rc.1` 及以上（pre-release，接口可能变动）
+- **Node.js** `^24.22.3 || >=26.13.1`
 - **Git Bash**（Windows 推荐）：bash 本身由插件内置，Git Bash 只用来补充内置命令之外的常用 Linux 工具（如 `awk`）
 - **权限**：建议在 `danger-full-access` 下使用，避免沙箱模式误拦文件写入
 
