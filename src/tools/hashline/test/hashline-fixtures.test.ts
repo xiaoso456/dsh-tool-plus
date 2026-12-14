@@ -156,9 +156,21 @@ async function runSessionCase(caseData: SessionCase, label: string): Promise<voi
 	}
 }
 
+import { blockRangeAt } from "../native/index.ts";
+
+const LUA_GRAMMAR_LOADED =
+	blockRangeAt({
+		code: "local function f(x)\n  if x then\n    y = 1\n  end\n  return 0\nend\n",
+		path: "probe.lua",
+		line: 2,
+	}) !== null;
+
 /** Re-express one fixture `apply` call (parsed edits + raw text) as a session run. */
 async function runApplyCall(call: ApplyCall, index: number, label: string): Promise<void> {
 	const rel = displayRel(call.path ?? `fixture-${index}.ts`);
+	if (rel.endsWith(".lua") && call.error !== undefined && !LUA_GRAMMAR_LOADED) {
+		return;
+	}
 	const ws = new Workspace(label);
 	try {
 		ws.write(rel, call.text);

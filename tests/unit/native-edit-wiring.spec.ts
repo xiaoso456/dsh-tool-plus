@@ -91,11 +91,11 @@ describe("native hashline wiring (T2)", () => {
 		if (rawCwd !== cwd) expect(policy.cwd).not.toBe(rawCwd);
 	});
 
-	it("recovers a bare authored path onto the tag's snapshot file", async () => {
-		// `nested/a.ts` exists; a bare `a.ts` does not. The engine's tag path
-		// recovery must rebind the authored name onto the file the snapshot tag
-		// uniquely names — which only works when `policy.cwd` is canonical
-		// (byte-wise `is_within` against the engine's canonical snapshot key).
+	it("guides a bare authored path to re-issue under the tag's canonical snapshot path", async () => {
+		// `nested/a.ts` exists; a bare `a.ts` does not. In pi-natives@19.6.0,
+		// the engine refuses to silently redirect a bare filename and instead
+		// names the canonical snapshot path to re-issue under — which still
+		// requires `policy.cwd` canonicalization to find the tag in the store.
 		const nested = path.join(cwd, "nested");
 		fs.mkdirSync(nested, { recursive: true });
 		const nestedFile = path.join(nested, "a.ts");
@@ -105,7 +105,13 @@ describe("native hashline wiring (T2)", () => {
 		const { getFileSnapshotStore } = await import("../../src/tools/omp/edit/file-snapshot-store.ts");
 		const tag = getFileSnapshotStore(session).recordSnapshotFile(canonicalSnapshotKey(nestedFile), [1]);
 
-		const result = await edit(session, `[a.ts#${tag}]\nPUT 1-1:\n+export const a = 9;`);
+		await expect(edit(session, `[a.ts#${tag}]\nPUT 1-1:\n+export const a = 9;`)).rejects.toThrow(
+			new RegExp(`re-issue the edit under \\[${nestedFile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}#${tag}\\]`),
+		);
+		expect(fs.readFileSync(nestedFile, "utf8")).toBe(body);
+
+		// Re-issuing under the suggested canonical header succeeds.
+		const result = await edit(session, `[${nestedFile}#${tag}]\nPUT 1-1:\n+export const a = 9;`);
 		expect(result.details?.path).toBe(nestedFile);
 		expect(fs.readFileSync(nestedFile, "utf8")).toBe("export const a = 9;\n");
 	});

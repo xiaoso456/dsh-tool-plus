@@ -92,6 +92,7 @@ declare global {
     const hash: {
       (input: string | ArrayBuffer | Uint8Array, seed?: number | bigint): number
       xxHash64(input: string | ArrayBuffer | Uint8Array, seed?: bigint): bigint
+      crc32(input: string | ArrayBufferView | ArrayBuffer, seed?: number): number
     }
     const randomUUIDv7: () => string
     const stringWidth: (s: string) => number
@@ -117,8 +118,14 @@ declare global {
 
     const Image: new (bytes: Uint8Array | ArrayBuffer) => BunImage
     const CryptoHasher: new (algorithm: string) => {
-      update(data: string | Uint8Array): { digest(encoding: 'hex' | 'base64' | 'buffer' | string): string | Buffer }
-      digest(encoding: 'hex' | 'base64' | 'buffer' | string): string | Buffer
+      update(data: string | Uint8Array): {
+        digest(): Uint8Array
+        digest(encoding: 'buffer'): Buffer
+        digest(encoding: 'hex' | 'base64' | string): string
+      }
+      digest(): Uint8Array
+      digest(encoding: 'buffer'): Buffer
+      digest(encoding: 'hex' | 'base64' | string): string
     }
     const color: (color: string, format?: string) => string
     const JSON: { parse(s: string): unknown; stringify(v: unknown): string }

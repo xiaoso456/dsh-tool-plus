@@ -52,13 +52,12 @@ const PATH = "a.ts";
 const HEADTAIL_DRIFT_WARNING =
 	"Applied the `PUT <1:`/`PUT >$:` edit despite a stale snapshot tag (file changed since your read) — head/tail position is content-independent. Re-read if the drift was unexpected.";
 
-/** Byte-identical to the old engine's `writeDriftWarning(path)`. */
+/** Byte-identical to `crates/edit/src/session.rs` write-drift warning (v19.6.0). */
 function writeDriftWarning(path: string): string {
 	return (
-		`${path}: the file on disk after this write differs from what was sent — the client ` +
-		"(editor/IDE) likely reformatted it on save (e.g. format-on-save, tab/space settings). " +
-		"The returned snapshot reflects the actual file; re-read before further edits if the " +
-		"extra changes were unexpected."
+		`${path}: the file on disk after this write differs from what was sent — it was reformatted ` +
+		"on write (LSP format-on-write, or the client editor's format-on-save). The lines and tag " +
+		"above reflect the file as written; anchor further edits on them."
 	);
 }
 
@@ -194,7 +193,7 @@ describe("Patcher snapshot tag integrity", () => {
 
 			const result = await applyPatch(ws, `[${PATH}#${bogus}]\nPUT 1-1:\n+after`);
 			expectError(result, new RegExp(`hash #${bogus} is not from this session`));
-			expect(result.outcome.text).toMatch(/never invent the tag/);
+			expect(result.outcome.text).toMatch(/re-read the file with `read`/);
 			// Still surfaces the current hash so the model can pivot to a re-read.
 			expect(result.outcome.text).toMatch(/current file hashes to #[0-9A-F]{4}/);
 			expectFile(ws, PATH, "current\n");
@@ -397,11 +396,11 @@ describe("Patcher seen-line provenance", () => {
 				policy: { enforceSeenLines: true },
 			});
 			expectError(first, /never displayed \(it showed/);
-			expect(first.outcome.text).toContain("Actual file content at those lines:");
+			expect(first.outcome.text).toContain("The file at those lines (`*`) and around them:");
 			expect(first.outcome.text).toContain("4:l4");
 			expectFile(ws, PATH, CONTENT);
-			// The revealed line joins the snapshot's seen set.
-			expect(ws.store.seenLines(ws.abs(PATH), tag)).toEqual([1, 2, 4]);
+			// Every revealed row (target + surrounding context) joins the snapshot's seen set.
+			expect(ws.store.seenLines(ws.abs(PATH), tag)).toEqual([1, 2, 3, 4, 5]);
 
 			// The revealed line joins the snapshot's seen set, so a straight retry
 			// with the same [path#tag] header applies — no extra read required.
@@ -504,22 +503,29 @@ describe("Patcher tag-based path recovery", () => {
 	const NESTED = path.join("pkg", "test", "file.ts");
 	const CONTENT = "one\ntwo\nthree\n";
 
-	it("redirects a bare filename to the full path of the file its tag names", async () => {
+	it("guides a bare filename to re-issue under the full path of the file its tag names", async () => {
 		await withWorkspace("patcher-recover", async ws => {
 			ws.write(NESTED, CONTENT);
 			const tag = ws.snapshot(NESTED, CONTENT);
 			const resolved = ws.abs(NESTED);
 
-			// The header carries only the basename — the model dropped the directory.
+			// In pi-natives@19.6.0, a bare basename is rejected with an explicit
+			// re-issue instruction naming the canonical snapshot path and tag.
 			const result = await applyPatch(ws, `[file.ts#${tag}]\nPUT 2-2:\n+TWO`);
-			expectSuccess(result);
+			expectError(
+				result,
+				`File not found: file.ts. Hash #${tag} was issued in this session for ${resolved}; if that is the file you mean, re-issue the edit under [${resolved}#${tag}]. Nothing was applied.`,
+			);
+			expectFile(ws, NESTED, CONTENT);
+			expect(result.requests.length).toBe(0);
 
-			const file = fileOutcome(result, NESTED);
-			// The edit landed on the real nested file; the result reports its full path.
+			// Re-issuing under the suggested header applies cleanly.
+			const retry = await applyPatch(ws, `[${resolved}#${tag}]\nPUT 2-2:\n+TWO`);
+			expectSuccess(retry);
+			const file = fileOutcome(retry, NESTED);
 			expect(file?.op).toBe("update");
 			expect(file?.path).toBe(resolved);
 			expectFile(ws, NESTED, "one\nTWO\nthree\n");
-			expectWarnings(result, NESTED, { includes: [tagPathRecoveryWarning("file.ts", tag, resolved)] });
 		});
 	});
 
@@ -588,25 +594,26 @@ describe("Patcher tag-based path recovery", () => {
 		}
 	});
 
-	it("runs the write gate on the recovered path, not the authored bare path", async () => {
-		// Re-expressed through the writer-failure seam: the host gate refuses the
-		// write, and what it was asked to gate is the contract — recovery has
-		// already rebound the section to the real nested path, so the single write
-		// request targets it (never the authored `file.ts`), the refusal surfaces
-		// verbatim, and nothing is persisted.
+	it("rejects a bare filename before invoking the write gate (v19.6.0 explicit re-issue)", async () => {
 		await withWorkspace("patcher-gate-recovered", async ws => {
 			ws.write(NESTED, CONTENT);
 			const tag = ws.snapshot(NESTED, CONTENT);
+			const resolved = ws.abs(NESTED);
 
 			const result = await applyPatch(ws, `[file.ts#${tag}]\nPUT 2-2:\n+TWO`, {
 				writer: { failAt: [0, "write gate: read-only"] },
 			});
-			expectError(result, "write gate: read-only");
-			expect(result.requests.length).toBe(1);
-			expect(result.requests[0]?.path).toBe(ws.abs(NESTED));
-			expect(result.requests[0]?.op).toBe("update");
-			expect(result.requests.every(request => request.path !== "file.ts")).toBe(true);
-			expect(result.writerErrors).toEqual(["write gate: read-only"]);
+			expectError(result, `re-issue the edit under [${resolved}#${tag}]`);
+			expect(result.requests.length).toBe(0);
+			expectFile(ws, NESTED, CONTENT);
+
+			// Once re-issued under the canonical path, the write gate runs on it.
+			const gated = await applyPatch(ws, `[${resolved}#${tag}]\nPUT 2-2:\n+TWO`, {
+				writer: { failAt: [0, "write gate: read-only"] },
+			});
+			expectError(gated, "write gate: read-only");
+			expect(gated.requests.length).toBe(1);
+			expect(gated.requests[0]?.path).toBe(resolved);
 			expectFile(ws, NESTED, CONTENT);
 		});
 	});

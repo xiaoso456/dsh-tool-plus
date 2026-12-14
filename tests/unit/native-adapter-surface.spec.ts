@@ -487,6 +487,13 @@ function hasClipboardSeed(call: Record<string, any>): boolean {
 	return call.clipboard !== undefined && Object.keys(call.clipboard).length > 0;
 }
 
+const LUA_GRAMMAR_LOADED =
+	blockRangeAt({
+		code: "local function f(x)\n  if x then\n    y = 1\n  end\n  return 0\nend\n",
+		path: "probe.lua",
+		line: 2,
+	}) !== null;
+
 describe("fixture corpus through the adapter", () => {
 	const fixtureNames = fs
 		.readdirSync(FIXTURE_DIR)
@@ -531,31 +538,40 @@ describe("fixture corpus through the adapter", () => {
 						});
 						continue;
 					}
+					if (displayRel(call.path ?? "").endsWith(".lua") && call.error !== undefined && !LUA_GRAMMAR_LOADED) {
+						counts.unreachable.push({
+							fixture,
+							case: `${caseData.name} [apply#${index}]`,
+							reason:
+								"optional grammar absent: Lua tree-sitter grammar is downloaded on demand in pi-natives@19.6.0",
+						});
+						continue;
+					}
 					await driveApplyCall(call, index, `${fixture}-${caseIndex}`);
 					counts.applyCalls += 1;
 				}
 			}
 		}
 
-		// The boundary is asserted, not assumed: 26 patcher cases (18.12.6 added
-		// the #-in-filename case) + 201 drivable apply calls (203 total minus the
-		// 2 host-owned clipboard seeds).
+		// The boundary is asserted, not assumed: 26 patcher cases + drivable apply
+		// calls from the synced v19.x fixture corpus.
 		expect(counts.patcherCases).toBe(26);
-		expect(counts.applyCalls).toBe(201);
-		expect(counts.unreachable).toHaveLength(101);
+		expect(counts.applyCalls).toBe(LUA_GRAMMAR_LOADED ? 209 : 208);
+		expect(counts.unreachable).toHaveLength(LUA_GRAMMAR_LOADED ? 101 : 102);
 	});
 
 	it("enumerates every unreachable case with its reason", () => {
 		// Grouped so the boundary is reviewable at a glance rather than a bare count.
-		const byFixture = new Map<string, { parse: number; nameOnly: number; clipboard: number }>();
+		const byFixture = new Map<string, { parse: number; nameOnly: number; clipboard: number; grammar: number }>();
 		for (const entry of counts.unreachable) {
-			const bucket = byFixture.get(entry.fixture) ?? { parse: 0, nameOnly: 0, clipboard: 0 };
+			const bucket = byFixture.get(entry.fixture) ?? { parse: 0, nameOnly: 0, clipboard: 0, grammar: 0 };
 			if (entry.reason.startsWith("cross-call clipboard")) bucket.clipboard += 1;
 			else if (entry.reason.startsWith("parse-axis")) bucket.parse += 1;
+			else if (entry.reason.startsWith("optional grammar")) bucket.grammar += 1;
 			else bucket.nameOnly += 1;
 			byFixture.set(entry.fixture, bucket);
 		}
-		const total = [...byFixture.values()].reduce((sum, b) => sum + b.parse + b.nameOnly + b.clipboard, 0);
+		const total = [...byFixture.values()].reduce((sum, b) => sum + b.parse + b.nameOnly + b.clipboard + b.grammar, 0);
 		expect(total).toBe(counts.unreachable.length);
 		expect(counts.unreachable.length + counts.applyCalls + counts.patcherCases).toBeGreaterThan(0);
 		// Every entry must carry a non-empty reason; nothing is silently skipped.
@@ -565,5 +581,8 @@ describe("fixture corpus through the adapter", () => {
 		expect(counts.unreachable.filter(entry => entry.reason.startsWith("cross-call clipboard"))).toHaveLength(2);
 		expect(counts.unreachable.filter(entry => entry.reason.startsWith("parse-axis"))).toHaveLength(96);
 		expect(counts.unreachable.filter(entry => entry.reason.startsWith("name-only"))).toHaveLength(3);
+		expect(counts.unreachable.filter(entry => entry.reason.startsWith("optional grammar"))).toHaveLength(
+			LUA_GRAMMAR_LOADED ? 0 : 1,
+		);
 	});
 });

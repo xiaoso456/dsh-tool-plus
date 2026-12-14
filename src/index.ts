@@ -203,7 +203,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       // looks healthy there, so name the file that actually ran.
       const loaded = nativeStatus.loadedPath === undefined ? '' : `, loaded ${nativeStatus.loadedPath}`
       runtimeLogger().warn(
-        `native addon: not our build (${nativeStatus.reason}${loaded}); zip/tree/uuidgen/strings/hexdump/rev/free/bc are unavailable`,
+        `native addon: fallback (${nativeStatus.reason}${loaded})`,
       )
     }
   }

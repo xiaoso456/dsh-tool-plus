@@ -1,0 +1,122 @@
+name: Build & Publish dsh-cmds
+
+on:
+  push:
+    tags:
+      - "dsh-cmds-v*"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish platform packages to npm"
+        type: boolean
+        default: false
+      version:
+        description: "Override package version (defaults to Cargo.toml version)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }}-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin
+            arch: arm64
+            target: aarch64-apple-darwin
+            runner: macos-14
+            ext: ""
+          - platform: darwin
+            arch: x64
+            target: x86_64-apple-darwin
+            runner: macos-13
+            ext: ""
+          - platform: linux
+            arch: x64
+            target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+            ext: ""
+          - platform: linux
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+            ext: ""
+          - platform: win32
+            arch: x64
+            target: x86_64-pc-windows-msvc
+            runner: windows-2022
+            ext: ".exe"
+          - platform: win32
+            arch: arm64
+            target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            ext: ".exe"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run Rust unit & CLI tests
+        run: cargo test --manifest-path crates/dsh-cmds/Cargo.toml
+
+      - name: Build release binary
+        run: cargo build --release --manifest-path crates/dsh-cmds/Cargo.toml --target ${{ matrix.target }}
+
+      - name: Package npm platform tarball
+        shell: bash
+        run: |
+          VERSION_ARG=""
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VERSION_ARG="--version ${{ inputs.version }}"
+          elif [[ "${GITHUB_REF_NAME}" == dsh-cmds-v* ]]; then
+            VERSION_ARG="--version ${GITHUB_REF_NAME#dsh-cmds-v}"
+          fi
+          node scripts/build-dsh-cmds-packages.mjs \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --binary "crates/dsh-cmds/target/${{ matrix.target }}/release/dsh-cmds${{ matrix.ext }}" \
+            --out-dir dist/dsh-cmds-npm \
+            ${VERSION_ARG}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-cmds-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/dsh-cmds-npm/dsh-cmds-${{ matrix.platform }}-${{ matrix.arch }}
+
+  publish:
+    name: Publish 6 platform packages to npm
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/dsh-cmds-v') || inputs.publish == true
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dsh-cmds-*
+          path: dist/dsh-cmds-npm
+
+      - name: Publish packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for dir in dist/dsh-cmds-npm/*; do
+            echo "Publishing $dir ..."
+            npm publish "$dir" --access public --provenance
+          done

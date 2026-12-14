@@ -1,22 +1,18 @@
 /**
  * Which native addon this install is actually running.
  *
- * tool-plus ships its own pi-natives build (upstream + the in-process shell
- * builtins) as a per-platform package. The vendored loader (src/vendor/
- * pi-natives, patch 0006) prefers it and silently falls back to the upstream
- * package when it is absent — which is correct behaviour, but it means the
- * extra shell commands can be missing with no visible reason. This module
- * answers "which one am I on, and if not ours, why" for the settings panel and
- * the startup log.
+ * tool-plus relies directly on the official `@oh-my-pi/pi-natives` package and
+ * its per-platform optional dependency (`@oh-my-pi/pi-natives-<platform>-<arch>`).
+ * This module reports the installed platform package and `.node` binary status
+ * for the settings panel and startup log.
  * @module @xiaoso/dsh-tool-plus/native-status
  */
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { nativeAddonStatus } from '../../vendor/pi-natives/loader-state.js'
 import type { NativeStatusValue } from './browser-rpc-channel.ts'
 
-/** Platform tags we publish a package for (also the loader's `platformTag`). */
+/** Platform tags supported by `@oh-my-pi/pi-natives`. */
 export const NATIVE_PACKAGE_TAGS = [
   'linux-x64',
   'linux-arm64',
@@ -26,9 +22,9 @@ export const NATIVE_PACKAGE_TAGS = [
   'win32-arm64',
 ] as const
 
-/** Scoped package name of the addon package for one platform tag. */
+/** Scoped package name of the official addon package for one platform tag. */
 export function nativePackageName(tag: string): string {
-  return `@xiaoso/dsh-tool-plus-natives-${tag}`
+  return `@oh-my-pi/pi-natives-${tag}`
 }
 
 /** `18.12.6-plus.1` → `18.12.6`: the pi-natives release a build was made for. */
@@ -60,7 +56,10 @@ export function installedPinVersion(): string | null {
  */
 export function resolveOwnNativePackage(tag: string): { dir: string; version: string } | null {
   try {
-    const dir = path.dirname(createRequire(import.meta.url).resolve(`${nativePackageName(tag)}/package.json`))
+    const rootReq = createRequire(import.meta.url)
+    const piEntry = rootReq.resolve('@oh-my-pi/pi-natives')
+    const piReq = createRequire(piEntry)
+    const dir = path.dirname(piReq.resolve(`${nativePackageName(tag)}/package.json`))
     const version = readManifest(dir).version
     return version === undefined ? null : { dir, version }
   } catch {
@@ -164,22 +163,30 @@ export function nativeStatusFromFacts(facts: {
   }
 }
 
-/** Read the live status of this process: what is installed, and what actually loaded. */
+/** Read the live status of this process: what is installed, and which binary is present. */
 export function readNativeStatus(): NativeStatusValue {
   const tag = `${process.platform}-${process.arch}`
   const own = resolveOwnNativePackage(tag)
-  const addon = nativeAddonStatus()
+  let loadedPath: string | null = null
+  if (own !== null) {
+    try {
+      const nodeFile = fs.readdirSync(own.dir).find((name) => name.endsWith('.node'))
+      if (nodeFile !== undefined) loadedPath = path.join(own.dir, nodeFile)
+    } catch {
+      loadedPath = null
+    }
+  }
   return nativeStatusFromFacts({
     tag,
     pinVersion: installedPinVersion(),
     own,
     loaded:
-      addon === null
+      loadedPath === null
         ? null
         : {
-          path: addon.path,
-          stale: addon.stale,
-          ours: own !== null && loadedAddonIsOurs(addon.path, own.dir),
+          path: loadedPath,
+          stale: false,
+          ours: true,
         },
   })
 }

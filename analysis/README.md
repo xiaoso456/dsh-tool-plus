@@ -9,6 +9,7 @@
 | `session-store.mjs` | **共用读取层**：多帧 zstd 解压、按会话目录选版本、读头部 `agentPreset`。三个脚本都从这里取数据，别再复制解压逻辑。 |
 | `session-token-stats.mjs` | 单会话 token 结构探针（user/assistant/tool 体积、工具调用分布）。 |
 | `tool-result-aggregate.mjs` | 全量聚合：默认按部署分界对比结果体积；`--failures` 按预设统计失败率、失败簇与高频特征。 |
+| `shell-speed/` | 四个 shell（fl_bash / Git Bash / pwsh / 内嵌 brush）的速度实测：夹具生成 + 基准脚本，见其 `README.md`。 |
 | `reports/` | 跑出来的报告，按日期命名。 |
 
 ## 会话日志格式要点

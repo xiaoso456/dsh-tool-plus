@@ -268,9 +268,9 @@ function activeLabel(t: Translate, entry: CommandEntryValue): string {
 
 /** Where this row is implemented, shown under the name. */
 function implPathOf(entry: CommandEntryValue): string {
-  if (entry.origin === 'new') return 'vendor/oh-my-pi/overlay/crates/pi-builtins/src/shellcmds/'
-  if (entry.origin === 'omp') return 'vendor/oh-my-pi/upstream/crates/pi-builtins/src/factory.rs'
-  if (entry.origin === 'bash') return 'vendor/oh-my-pi/upstream/crates/vendor/brush-core/src/builtins'
+  if (entry.origin === 'new') return '@xiaoso/dsh-tool-plus'
+  if (entry.origin === 'omp') return '@oh-my-pi/pi-natives (crates/builtins/src)'
+  if (entry.origin === 'bash') return '@oh-my-pi/pi-natives (crates/shell/src/builtins)'
   if (entry.origin === 'custom') return entry.customPath ?? ''
   if (entry.origin === 'fn') return '~/.bashrc'
   return entry.systemPath ?? 'PATH'
@@ -288,9 +288,9 @@ function shortPathOf(entry: CommandEntryValue): string {
   if (entry.origin === 'custom') return entry.customPath ?? ''
   if (entry.origin === 'sys') return entry.systemPath ?? 'PATH'
   if (entry.origin === 'fn') return '~/.bashrc'
-  if (entry.origin === 'new') return 'overlay/crates/pi-builtins/src/shellcmds/'
-  if (entry.origin === 'omp') return 'upstream/crates/pi-builtins/src/factory.rs'
-  return 'upstream/crates/vendor/brush-core/src/builtins'
+  if (entry.origin === 'new') return '@xiaoso/dsh-tool-plus'
+  if (entry.origin === 'omp') return 'omp-builtins'
+  return 'omp-shell'
 }
 
 /**

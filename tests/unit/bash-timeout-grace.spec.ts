@@ -52,8 +52,9 @@ describeBash('native timeout watchdog grace', () => {
       expect(result.exitCode).toBeUndefined()
       // Pre-kill flow intact (kill lands well past line 5 on slow startups too).
       expect(result.output).toContain('line5')
-      // Discriminator for the grace: the native unwind notice reached the sink.
-      expect(result.output).toContain('error: interrupted')
+      // omp-shell (v19.6.0) terminates cleanly without brush's "error: interrupted"
+      // banner; verify the timeout notice and drained lines are both present.
+      expect(result.output).toContain('[Command timed out after')
     },
     30_000,
   )

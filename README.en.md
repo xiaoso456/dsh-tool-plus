@@ -49,8 +49,8 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
 
 ### Shell
 
-- **bash**: 150+ commands built in — `ls`, `grep`, `sed`, `jq` and friends work without the system programs of the same name
-  - Commands the system often lacks, such as `zip`, `tree`, `bc` and `gzip` / `zstd` / `xz`, ship with the plugin ([details](docs/shell-commands/README.md))
+- **bash**: powered by Oh My Pi `omp-shell` (Bash 5.3 compatible) with built-in `ls`, `grep`, `sed`, `awk`, `perl`, `jq`, `strings` and more — no reliance on system binaries of the same name
+  - Paired with the standalone `dsh-cmds` fallback CLI covering 18 commonly missing utilities (`zip`, `tree`, `bc`, `gzip`/`zstd`/`xz`, `envsubst`, `hexdump`/`hd`, `uuidgen`, `rev`, `free`, etc.) without shadowing user-installed versions ([details](docs/shell-commands/README.md))
   - The working directory follows `cd` across calls
   - Verbose logs (git/npm/cargo…) are condensed; overlong output keeps only head and tail, with the full content written to disk for later retrieval
   - Long-running commands move to the background

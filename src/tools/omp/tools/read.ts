@@ -67,6 +67,7 @@ import {
 	buildVideoContactSheetPng,
 	extractVideoFramePng,
 	formatVideoDetails,
+	isVideoPath,
 	parseVideoSelector,
 	probeVideo,
 	splitVideoReadTarget,
@@ -75,7 +76,6 @@ import {
 	type VideoPng,
 	videoMimeForPath,
 } from "../../omp/utils/video.ts";
-import { isVideoPath } from "@oh-my-pi/pi-tui/prompt/video";
 import {
 	formatImageUnsupportedNote,
 	imageByteCap,
@@ -843,7 +843,9 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 						continue;
 					}
 					flushText();
-					content.push(block);
+					if (block.type === "image") {
+						content.push(block);
+					}
 				}
 			} catch (error) {
 				if (error instanceof ToolAbortError || signal?.aborted) throw error;

@@ -41,48 +41,50 @@ const readMd = readFileSync(
 describe('renderOmpPrompt 条件边界（跨条件 span 回归）', () => {
   it('前面的无 else 条件为真时，不得吞并后面带 else 的条件', () => {
     const out = renderOmpPrompt(
-      'A {{#if X}}x-body{{/if}} B {{#if Y}}y-a{{else}}y-b{{/if}} C',
+      'A {% if X %}x-body{% endif %} B {% if Y %}y-a{% else %}y-b{% endif %} C',
       { X: true, Y: false },
     )
     expect(out).toBe('A x-body B y-b C')
     expect(out).not.toContain('{{')
+    expect(out).not.toContain('{%')
   })
 
   it('前面的无 else 条件为假时，同样不得吞并后面的条件', () => {
     const out = renderOmpPrompt(
-      'A {{#if X}}x{{/if}} B {{#if Y}}y-a{{else}}y-b{{/if}} C',
+      'A {% if X %}x{% endif %} B {% if Y %}y-a{% else %}y-b{% endif %} C',
       { X: false, Y: false },
     )
     expect(out).toBe('A  B y-b C')
     expect(out).not.toContain('{{')
+    expect(out).not.toContain('{%')
   })
 
-  it('未闭合的 {{#if}} 在注册期抛错（fail-loud，不静默残留）', () => {
-    // OMP 引擎（prompt.render）对畸形模板 compile 期抛 "Parse error: unclosed block"；
+  it('未闭合的 {% if %} 在注册期抛错（fail-loud，不静默残留）', () => {
+    // OMP 引擎（prompt.render）对畸形模板 compile 期抛错；
     // 注册期炸掉好过带残留描述上线再在 Code Mode 下炸整轮 run。
-    expect(() => renderOmpPrompt('A {{#if X}}x B', {})).toThrow(/unclosed/i)
+    expect(() => renderOmpPrompt('A {% if X %}x B', {})).toThrow(/unclosed|endif|expected/i)
   })
 })
 
 describe('renderOmpPrompt 既有行为保持', () => {
   it('无 else 条件：假删真留', () => {
-    expect(renderOmpPrompt('a{{#if ON}}b{{/if}}c', { ON: true })).toBe('abc')
-    expect(renderOmpPrompt('a{{#if ON}}b{{/if}}c', {})).toBe('ac')
+    expect(renderOmpPrompt('a{% if ON %}b{% endif %}c', { ON: true })).toBe('abc')
+    expect(renderOmpPrompt('a{% if ON %}b{% endif %}c', {})).toBe('ac')
   })
 
   it('带 else 条件：真假各取分支', () => {
-    expect(renderOmpPrompt('a{{#if ON}}b{{else}}d{{/if}}c', { ON: true })).toBe('abc')
-    expect(renderOmpPrompt('a{{#if ON}}b{{else}}d{{/if}}c', {})).toBe('adc')
+    expect(renderOmpPrompt('a{% if ON %}b{% else %}d{% endif %}c', { ON: true })).toBe('abc')
+    expect(renderOmpPrompt('a{% if ON %}b{% else %}d{% endif %}c', {})).toBe('adc')
   })
 
   it('多个相邻条件各自独立渲染', () => {
     expect(
-      renderOmpPrompt('{{#if A}}1{{/if}}-{{#if B}}2{{else}}3{{/if}}', { A: true, B: false }),
+      renderOmpPrompt('{% if A %}1{% endif %}-{% if B %}2{% else %}3{% endif %}', { A: true, B: false }),
     ).toBe('1-3')
   })
 
   it('渲染结果首尾 trim', () => {
-    expect(renderOmpPrompt('  x{{#if ON}}y{{/if}}z  ', { ON: true })).toBe('xyz')
+    expect(renderOmpPrompt('  x{% if ON %}y{% endif %}z  ', { ON: true })).toBe('xyz')
   })
 })
 
@@ -108,16 +110,16 @@ describe('全工具 md × sanitize × 变量矩阵（同类问题全面守卫）
     // tools/fetch.ts 与 web/ 都在库里）。删过一次，是因为只 grep 了 'http://' 字面量，
     // 没看 import 就判了「未移植」。这条断言就是防那次误判复发。
     expect(readMd).toContain('URLs: reader text/markdown, :raw original HTML')
-    // BINARY_VIEWS 整段由 {{#if}} 关掉（我们没移植 read-binary，它依赖 ida 子系统）。
-    expect(readMd).toContain('{{#if BINARY_VIEWS}}')
+    // BINARY_VIEWS 整段由 {% if %} 关掉（我们没移植 read-binary，它依赖 ida 子系统）。
+    expect(readMd).toContain('{% if BINARY_VIEWS %}')
     // grep 走 18.12.6 逐字文案后不再需要任何替换：find/Task/scout 段落全在
-    // {{#if}} 里，DSH 不传变量即整段消失。所以这里不再钉 grep 的替换串，
+    // {% if %} 里，DSH 不传变量即整段消失。所以这里不再钉 grep 的替换串，
     // 改由 search-prompt.spec.ts 钉「渲染后没有 find/Task 残留」。
     // glob 只改 internal URL 的 scheme 举例（local:// 与 omp:// 在 DSH 不存在）。
     expect(load(MD.glob)).toContain(
       'Glob files/dirs: `;`-separated paths or internal URLs (`local://*.md`, `omp://**/*.md`); default workspace root.',
     )
-    expect(load(MD['ast-grep'])).toContain('Broad cross-subsystem exploration → {{#if scoutAvailable}}Task tool + scout{{else}}Task tool{{/if}} subagent first.')
+    expect(load(MD['ast-grep'])).toContain('Broad cross-subsystem exploration → {% if scoutAvailable %}Task tool + scout{% else %}Task tool{% endif %} subagent first.')
     expect(load(MD['ast-edit'])).toContain('- Matches are STAGED as a proposal, not applied: finalize by writing a one-sentence reason to `xd://resolve` (apply) or `xd://reject` (discard).')
     // patch.md 的 <output> 三种失败措辞要跟着引擎实际输出改（实测见 sanitizePatchPrompt 注释）；
     // 这三条原文必须存在，上游改字就得跟着改，否则替换静默失配、旧措辞又回到模型眼前。

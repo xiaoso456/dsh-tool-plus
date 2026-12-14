@@ -78,9 +78,9 @@ describe('P0-3: lang override reaches the native parser', () => {
 
 describe('P0-3: unsupported languages fail loudly', () => {
   it('names the unsupported language instead of returning empty results', async () => {
-    const text = await runGrep({ pat: 'int $NAME = $VAL;', path: 'sample.h', lang: 'definitely-not-a-lang' })
-    expect(text).toContain('Unsupported language')
-    expect(text).toContain('definitely-not-a-lang')
+    await expect(
+      runGrep({ pat: 'int $NAME = $VAL;', path: 'sample.h', lang: 'definitely-not-a-lang' }),
+    ).rejects.toThrow(/Unsupported language.*definitely-not-a-lang/)
   })
 })
 

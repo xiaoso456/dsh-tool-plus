@@ -249,7 +249,7 @@ describe("hashline core — verb header forms", () => {
 	it("still rejects a dangling separator followed by junk", async () => {
 		await withWorkspace("leniency-dangling-junk", async ws => {
 			const result = await run(ws, "PUT 2.= junk:\n+X");
-			expectError(result, /payload line has no preceding hunk header/);
+			expectError(result, /is not a valid op or file header/);
 		});
 	});
 

@@ -6,10 +6,8 @@
  * 终端是 Windows Terminal → 每条命令闪一个窗口。宿主自己 `AllocConsole()` +
  * `SW_HIDE` 之后，子进程就只是继承它，不再新建。
  *
- * Win32 那半在 Rust 里（`crates/pi-natives/src/hostconsole.rs`，本地补丁 0007），
- * 经本包自己的 addon 暴露成 `hideHostConsole()`：**不再依赖 koffi**，消费者安装时
- * 也就没有安装脚本要放行。句柄保存/还原在原生侧完成（`AllocConsole` 会重指标准
- * 句柄，而宿主 stdio 是启动方给的 pipe）。
+ * Win32 原生侧已与 `@oh-my-pi/pi-natives` 解耦，改为按需加载独立可选的
+ * `@xiaoso/win32-hidden-console` 包；未安装或调用失败时静默降级，不影响插件运行。
  *
  * 三条硬约束（都有测试钉住）：只在 win32 生效、addon 没有该导出或调用抛错时只降级
  * 不抛、未知返回值按不可用处理。
@@ -17,7 +15,6 @@
  */
 
 import { createRequire } from 'node:module'
-import { nativeAddonStatus } from '../vendor/pi-natives/loader-state.js'
 
 /** 一次安装的结果；调用方只用来记日志。 */
 export type HiddenConsoleOutcome =
@@ -65,18 +62,12 @@ export function installHiddenHostConsole(
 }
 
 /**
- * 取本包 addon 的原生导出。回落到上游 addon（没装我们的平台包）时为 undefined。
- *
- * 不走 `@oh-my-pi/pi-natives` 的具名导出：那份导出表是上游按自己的 `.d.ts` 生成的
- * 清单（vendored 逐字复制），我们的 `hideHostConsole` 不在里面。加载器把真正加载的
- * 文件名记在 `nativeAddonStatus()`，对着同一个路径再 `require` 一次拿到的就是缓存里
- * 那份 addon——不重复 dlopen，也不重复解析平台包。
+ * 尝试加载独立可选的 win32 隐藏控制台原生包；未安装时返回 undefined 并静默降级。
  */
 function loadHostConsoleCall(): (() => string) | undefined {
-  const file = nativeAddonStatus()?.path
-  if (file === undefined) return undefined
   try {
-    const bindings = createRequire(import.meta.url)(file) as HostConsoleNative
+    const req = createRequire(import.meta.url)
+    const bindings = req('@xiaoso/win32-hidden-console') as HostConsoleNative
     const fn = bindings.hideHostConsole
     return typeof fn === 'function' ? () => fn() : undefined
   } catch {

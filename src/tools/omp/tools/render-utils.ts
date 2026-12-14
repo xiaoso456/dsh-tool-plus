@@ -8,7 +8,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 
-export { replaceTabs, truncateToWidth } from "@oh-my-pi/pi-tui";
+export { replaceTabs, truncate as truncateToWidth } from "@oh-my-pi/pi-tui/text/width";
 export { formatAge, formatBytes, formatCount, formatDuration, pluralize } from "@oh-my-pi/pi-utils";
 
 /**

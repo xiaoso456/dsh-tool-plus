@@ -32,7 +32,7 @@ DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell �
 
 - **dsh**：`v0.3.0-rc.1` 及以上（pre-release，接口可能变动）
 - **Node.js** `^24.22.3 || >=26.13.1`
-- **Git Bash**（Windows 推荐）：bash 本身由插件内置，Git Bash 只用来补充内置命令之外的常用 Linux 工具（如 `awk`）
+- **Git Bash**（Windows 推荐）：bash 本身由插件内置，Git Bash 用于补充内置命令之外的系统工具（如 `zip`、`tree`、`bc` 等）
 - **权限**：建议在 `danger-full-access` 下使用，避免沙箱模式误拦文件写入
 
 ### Web 端
@@ -49,8 +49,7 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 ### Shell
 
-- **bash**：内置 150+ 条命令，`ls`、`grep`、`sed`、`jq` 等常用工具不依赖系统里的同名程序
-  - `zip`、`tree`、`bc`、`gzip` / `zstd` / `xz` 等系统里常缺的命令也由插件自带（[说明](docs/shell-commands/README.md)）
+- **bash**：基于 Oh My Pi `omp-shell`（Bash 5.3 兼容），内置 `ls`、`grep`、`sed`、`awk`、`perl`、`jq`、`strings` 等常用工具，不依赖系统里的同名程序；并配套独立 `dsh-cmds` 兜底 CLI（在系统缺失时自动补齐 `zip`、`tree`、`bc`、`gzip`/`zstd`/`xz`、`envsubst`、`hexdump`/`hd`、`uuidgen`、`rev`、`free` 等 18 条常用命令，不覆盖用户自装版本）
   - 工作目录跟随 `cd` 跨调用保持
   - 冗长日志（git/npm/cargo…）自动压缩；超长输出只留头尾，完整内容落盘可回读
   - 长命令自动转后台

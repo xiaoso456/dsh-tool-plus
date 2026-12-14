@@ -222,7 +222,7 @@ describe("resolveBlockEdits", () => {
 		const { result, text } = await applyTo("block-no-resolver", UNKNOWN_PATH, UNKNOWN_TEXT, "PUT 2*:\n+X");
 		expectError(result, "could not resolve a syntactic block beginning on line 2");
 		expect(result.outcome.text).toBe(
-			"line 1: `PUT 2*:` could not resolve a syntactic block beginning on line 2 (unsupported language, blank/closer line, or parse error). Use `PUT 2.=M:` with explicit lines.\n\n 1:one\n*2:two\n 3:three",
+			"line 1: `PUT 2*:` could not resolve a syntactic block beginning on line 2 (block locators need a tree-sitter grammar, and this file type has none). Use `PUT 2.=M:` with explicit lines.\n\n 1:one\n*2:two\n 3:three",
 		);
 		expect(text).toBe(UNKNOWN_TEXT);
 		expect(result.requests).toHaveLength(0);
@@ -391,7 +391,7 @@ describe("PatchSection.applyTo / applyPartialTo with block edits", () => {
 		const run = await runWithPreviews("section-partial", PATH, TS_BLOCK, "PUT 9*:\n+X");
 		expect(run.previews.filter(batch => batch.streaming)).toHaveLength(0);
 		expect(run.previews.find(batch => !batch.streaming)?.files[0]?.error).toBe(
-			"line 1: `PUT 9*:` could not resolve a syntactic block beginning on line 9 (unsupported language, blank/closer line, or parse error). Use `PUT 9.=M:` with explicit lines.",
+			"line 1: `PUT 9*:` could not resolve a syntactic block beginning on line 9 (blank/closer line, or parse error). Use `PUT 9.=M:` with explicit lines.",
 		);
 		expectError(run, "could not resolve a syntactic block beginning on line 9");
 		expect(run.requests).toHaveLength(0);

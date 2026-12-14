@@ -1,6 +1,6 @@
 // Adapted from markit-ai (MIT). See ../NOTICE.
 import * as path from "node:path";
-import { XMLParser } from "@oh-my-pi/pi-utils/xml";
+import { XMLParser } from "../../utils/xml";
 import { unzip, unzipText } from "../../../shared/archive/index.ts";
 import type { ConversionResult, Converter, StreamInfo } from "../types";
 

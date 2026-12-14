@@ -527,8 +527,11 @@ class CryptoHasherShim {
     return this
   }
 
-  digest(encoding: 'hex' | 'base64' | 'buffer' | string): string | Buffer {
-    if (encoding === 'buffer') return this.#hash.digest()
+  digest(): Uint8Array
+  digest(encoding: 'buffer'): Buffer
+  digest(encoding: 'hex' | 'base64' | string): string
+  digest(encoding?: 'hex' | 'base64' | 'buffer' | string): string | Buffer | Uint8Array {
+    if (encoding === undefined || encoding === 'buffer') return this.#hash.digest()
     return this.#hash.digest(encoding as 'hex')
   }
 }

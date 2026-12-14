@@ -19,6 +19,7 @@ import { runtimeLogger } from "./logger.ts";
 import { buildNonInteractiveEnv } from "./non-interactive-env.ts";
 import { getOrCreateSnapshot } from "./shell-snapshot.ts";
 import { commandOverridesSnippet } from "./command-config.ts";
+import { dshCmdsFallbackSnippet } from "./dsh-cmds.ts";
 import { initScriptSetup } from "./init-script.ts";
 import { quoteShellArg } from "./shell-quote.ts";
 import { injectRmSafe, rmSafeCliPath } from "./rm-safe.ts";
@@ -407,12 +408,16 @@ async function prepareBashExecution(
 		scriptPath: options?.initScriptPath,
 	});
 	const initSourceLine = init.sourceLine;
-	// Command-resolution overrides (`enable -n` for "use the system binary",
-	// forwarding functions for "use my executable") ride the snapshot too: they
-	// must be in place before the first command of the session runs, and they
-	// must be able to override anything the rc or init script defined.
+	// Fallback CLI commands (`dsh-cmds`) run before user overrides so that
+	// Command Panel choices (`enable -n` / custom forwarding functions) always
+	// win. Both ride the snapshot so they are in place before the first command.
+	const fallbackSnippet = dshCmdsFallbackSnippet();
 	const commandSnippet = commandOverridesSnippet();
-	const commandLines = commandSnippet === undefined ? undefined : commandSnippet.split("\n");
+	const extraLines = [
+		...(fallbackSnippet === undefined ? [] : fallbackSnippet.split("\n")),
+		...(commandSnippet === undefined ? [] : commandSnippet.split("\n")),
+	];
+	const commandLines = extraLines.length === 0 ? undefined : extraLines;
 	const captureUserRc = options?.snapshotEnabled !== false;
 	const snapshotPath =
 		bashShell && (captureUserRc || initSourceLine !== undefined || commandLines !== undefined)

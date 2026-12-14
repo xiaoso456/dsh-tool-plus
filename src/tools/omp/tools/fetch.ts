@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import type { FetchImpl, ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { htmlToMarkdown } from "@oh-my-pi/pi-natives";
+import { renderHtml } from "@oh-my-pi/pi-natives";
 import { $which, ptree, truncate } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../config/settings";
 import { readEditableNotebookText } from "../edit/notebook";
@@ -661,7 +661,7 @@ export async function renderHtmlToText(
 	const runners: Record<FetchProvider, () => Promise<string | null>> = {
 		// Purely local, no network/subprocess: still works on already-loaded HTML
 		// even after remote/subprocess attempts are aborted by the budget.
-		native: () => htmlToMarkdown(html, { cleanContent: true }),
+		native: () => renderHtml(html, { format: "markdown", mode: "auto" }),
 		trafilatura: async () => {
 			const trafilatura = await ensureTool("trafilatura", { signal: overallSignal, silent: true });
 			if (!trafilatura) return null;

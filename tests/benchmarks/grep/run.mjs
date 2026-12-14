@@ -11,7 +11,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createShell, measureNative, measureShellCommand, shellQuote } from "../support/harness.mjs";
+import { createShell, loadPiNatives, measureNative, measureShellCommand, shellQuote } from "../support/harness.mjs";
 import { printTable, saveResults } from "../support/report.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -142,7 +142,7 @@ for (const benchCase of selected) {
   }
 
   try {
-    const natives = await import("@oh-my-pi/pi-natives");
+    const natives = await loadPiNatives();
     const mode =
       benchCase.nativeMode === "count"
         ? natives.GrepOutputMode.Count

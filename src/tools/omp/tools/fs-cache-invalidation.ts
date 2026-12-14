@@ -1,28 +1,18 @@
-import { invalidateFsScanCache } from "@oh-my-pi/pi-natives";
-
 /**
- * Invalidate shared filesystem scan caches after a content write/update.
+ * Filesystem scan cache invalidation hooks.
+ *
+ * `@oh-my-pi/pi-natives@19.6.0` removed the explicit `invalidateFsScanCache`
+ * export; native scan caches now track filesystem updates directly. Keep the
+ * call-site hooks as no-ops so callers remain uniform.
  */
-export function invalidateFsScanAfterWrite(path: string): void {
-	invalidateFsScanCache(path);
-}
+export function invalidateFsScanAfterWrite(_path: string): void {}
 
 /**
  * Invalidate shared filesystem scan caches after deleting a file.
  */
-export function invalidateFsScanAfterDelete(path: string): void {
-	invalidateFsScanCache(path);
-}
+export function invalidateFsScanAfterDelete(_path: string): void {}
 
 /**
  * Invalidate shared filesystem scan caches after a rename/move.
- *
- * Some watchers care about the disappearance at the old path; others about the
- * appearance at the new one. Bust both to keep callers honest.
  */
-export function invalidateFsScanAfterRename(oldPath: string, newPath: string): void {
-	invalidateFsScanCache(oldPath);
-	if (newPath !== oldPath) {
-		invalidateFsScanCache(newPath);
-	}
-}
+export function invalidateFsScanAfterRename(_oldPath: string, _newPath: string): void {}

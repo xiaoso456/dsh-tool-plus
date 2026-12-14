@@ -113,31 +113,17 @@ e2e/tsconfig.json            独立配置，不进主 tsconfig 的 include（主
 ## 改动守则
 
 - `refs/oh-my-pi/` 是干净的上游对照克隆，只读不动；需要对照某个版本时单独取 tag（`git fetch --depth=1 origin refs/tags/<tag>:refs/tags/<tag>`），用 `git show <tag>:<path>` 读源文件，勿 checkout——依赖 pin 以 `package.json` 为准。**hashline 不再 vendored**：上游删除了 TS `packages/hashline`、把编辑引擎重写为 Rust `crates/pi-edit`（经 `@oh-my-pi/pi-natives` 暴露），我们只保留薄适配层 `src/tools/hashline/native/`（`diff-preview.ts` 为旧 TS 逐字移植）；`_raw_omp/` 等其余移植件的逐字审计基准是其来源 tag（历史结论见 `docs/archive/second-impl-audit.md`），其余工具按 refs 当前 checkout 对照
-- **改上游行为要单独记账**：`overlay/` 只放业务代码与接线；改 `brush-core`/`brush-parser`/现有 `pi-builtins` 的行为要新开编号补丁 `vendor/oh-my-pi/patches/0002+...`，并在 `vendor/oh-my-pi/patches/notes/` 写同编号说明（模板见 `notes/README.md`），台账同步；不要塞进 `0001`，也不要用 overlay 覆盖上游文件
 - **引擎拥有序列化，宿主只落字节**：`EditWriteRequest.content` 已是最终字节序列（notebook 的 nbformat JSON 由 Rust `files.rs::persist` 生成），`native/writer.ts` 必须逐字落盘；**不要**在写盘腿上再调 `serializeEditFileText`（那是旧 TS 引擎的契约，会把引擎的 JSON 当可编辑文本再解析，导致每次 `.ipynb` 编辑报 `Invalid notebook editable representation`）
 - **notebook 只留一套解码器**：解码走引擎自身——`omp/edit/notebook.ts::readEditableNotebookText` 委托 `pi-natives` 的 `notebookToEditableText`（上游 `tools/read.ts` 同款调用）。read 用它铸 hashline tag、引擎用它校验活文件，两边**同一份代码**，一致性是结构性的而非手工维护的；**不要**再写第二套渲染器（曾经的 TS 渲染器已删）。编码半（`readNotebookDocument` / `applyNotebookEditableText` / `serializeEditedNotebookText`）仍留在 TS，因为 native 未导出编码器、而 DSH 自有的 patch/replace/write 三条路径还需要它——把这三条也迁到 Rust 引擎后即可整体删除
-- **pi-natives 的 JS 加载器是 vendored 的**：`src/vendor/pi-natives/` = 「pin 的上游 + 编号补丁 0006」的**生成物**（`node scripts/vendor-natives-js.mjs sync|check`，禁止手改）。构建把 `@oh-my-pi/pi-natives{,/path,/desktop}` 别名到这份副本，所以加载器只认我们自己的平台包 `@xiaoso/dsh-tool-plus-natives-<tag>`，取不到才回落上游平台包。类型仍来自 npm 包的同版本 `.d.ts`。**不要再引入运行时自愈**：postinstall 改写与启动期 bootstrap 已删（pnpm 11 strictDepBuilds 本来也会拦 postinstall）。**跟随上游升级**：改 `lock.json` → `vendor:sync` → `natives:sync` → review `git diff src/vendor/pi-natives/`（上游 JS 的每行变化都在这里）→ 发新一轮平台包（tag `native-v<新 pin>-plus.<n>`）→ 把 `package.json` 的六个 `optionalDependencies` 改到同一个版本（`tests/unit/native-packages.spec.ts` 钉住这条链，漏一步就红）；0006 被上游吸收时删补丁 + note + 台账行
-- **Windows 路径先看契约**：改 `sys/fs.rs` 别名、`Shell::absolute_path` 或外部命令 spawn 前，先读 `docs/reference/windows-paths.md`。输入接受原生、`/c/`、`/mnt/c/`、`/cygdrive/c/`，输出保持原生；不要在单个 builtin 里重复实现转换
+- **直连官方 `@oh-my-pi/pi-natives`（v19.6.0+）**：自建 6 平台原生包（`@xiaoso/dsh-tool-plus-natives-*`）、`vendor/oh-my-pi/` 补丁/overlay 链与 `src/vendor/pi-natives/` vendored JS 加载器已随 OMP v19.6.0（`omp-shell` Bash 5.3 + Zsh 引擎）退役。构建将 `@oh-my-pi/pi-natives` 保持为 external（`neverBundle`），直接解析官方 npm 包；**不要再引入运行时自愈**（postinstall 改写与启动期 bootstrap 已删）。Windows 隐藏控制台（`src/host/win32-console.ts`）已与 `pi-natives` 解耦，按需加载独立 win32 可选包并在缺失时静默降级。
+- **Windows 路径先看契约**：改外部命令路径归一化或 `/tmp` 映射前，先读 `docs/reference/windows-paths.md`。输入接受原生、`/c/`、`/mnt/c/`，输出保持原生。
 - 改动源码后必须跑完第 2 步验证链再交付
 
-## 新增 shell 命令
+## 内置与兜底 shell 命令
 
-要做 brush 里没有、OMP 也没有的自研命令（例如 `zip`）时，**先读 `docs/shell-commands/README.md`**——那里有判定标准、命令清单和实现流程，按顺序走完再动手，别跳过兼容矩阵和性能两节。
-
-顺序是：立项验证（`command -v` + 上游 `git ls-tree` + `pi-builtins/src` 目录）→ 找现成库并记录许可证 → 列兼容矩阵（支持 / 语义不同 / 不支持 + 原因）→ overlay 实现 → 三层测试 + 变异验证 → 性能数据（耗时 / CPU / IO）→ 文档落 `docs/shell-commands/<命令>.md`。
-
-**接线只改 overlay**：所有自研命令统一在 `overlay/crates/pi-builtins/src/shellcmds.rs` 里注册，上游只打一个聚合补丁 `patches/0001-shell-commands.patch`（`util.shellcmds` feature + 依赖 + 一行 factory 调用）。新增命令**不新增补丁**，也不改 `factory.rs`。
-
-那个目录是 `.gitignore` 里 `docs/*` 的例外，随仓库发布；新增命令要同步在清单表里加一行。
-
-## 本地 native 开发（vendor 产物隔离）
-
-- 验证 `vendor/oh-my-pi` 编出的 addon 时，用 `PI_NATIVES_DIR` 指向独立目录；**不要**改 `node_modules/@oh-my-pi/pi-natives/native/`，也不要拷进全局 `~/.omp/natives/`。后者会让 desktop 和其他 profile 一起吃到未发布的 vendor 产物。
-- 目录结构必须是 `<PI_NATIVES_DIR>/<pi-natives 版本>/<addon 文件名>`，例如 `.../dev-natives/18.12.6/pi_natives.win32-x64-modern.node`；版本以 `vendor/oh-my-pi/lock.json` 的 `version` 为准。Windows 下 loader 会优先查这个版本缓存目录。
-- 只在启动 dev profile 的那个 shell 里设置 `PI_NATIVES_DIR`；desktop 从图标启动不会继承，继续用 npm 包的 baseline。启动时带 `PI_DEBUG_STARTUP=1` 可确认日志出现 `native:require:pi_natives.win32-x64-modern.node`。
-- 自己编的 release addon **必须打版本戳**才能被 loader 接受：`node scripts/stamp-pi-natives.mjs target/release/pi_natives.dll <out> <pi-natives 版本>`。源码里的 stamp 槽是 64 字节占位（magic + 全 0），不打戳会被判定「没有 release identity」，现象是插件整体不激活（`Error: unknown tool "bash"`）。
-- 端到端验证配方（构建 → 打戳 → 替换 leaf 包的 .node → `PI_E2E_EXPECT_TREE=1 pnpm e2e` → 还原）记在 `docs/shell-commands/tree.md` 的「在真 addon 里验证」一节。
-- 这是本地验证通道；正式分发仍等 npm 平台包/wrapper 接线，不要把 vendor 产物或缓存路径写进发布包。
+- **内建命令**：OMP v19.6.0 的 `omp-shell` 原生内建了常用 POSIX / GNU 工具（含 `awk`、`perl`、`sed`、`grep`、`jq`、`strings` 等）。
+- **独立兜底多调用 CLI（`crates/dsh-cmds/`）**：原 18 条自建命令（`bc`、`envsubst`、`free`、`gunzip`、`gzip`、`hd`、`hexdump`、`rev`、`tree`、`unxz`、`unzstd`、`uuidgen`、`xz`、`xzcat`、`zcat`、`zip`、`zstd`、`zstdcat`）已解耦抽离为独立 Rust crate，与 `@oh-my-pi/pi-natives` 零耦合，经 `.github/workflows/dsh-cmds.yml` + `scripts/build-dsh-cmds-packages.mjs` 以 6 平台 npm `optionalDependencies`（`@xiaoso/dsh-cmds-<platform>-<arch>`，零 `postinstall`）分发。
+- **Shell 兜底注入（`src/tools/bash/dsh-cmds.ts`）**：通过 shell snapshot 仅在 `command -v <cmd>` 缺失（及 Windows `system32/tree.com`）时定义同名转发函数；不覆盖用户自装工具，且优先级低于命令面板的自定义覆盖（`commandOverridesSnippet`）。`docs/shell-commands/` 保留为命令行为参考文档。
 
 ## 代码要求
 

@@ -451,7 +451,7 @@ describe('CSR shell routing (auto order, browser sits last)', () => {
     expect(isCsrHtmlShell(JS_GATED_HTML)).toBe(false)
   })
 
-  it('returns the parked shell when the browser is disabled (no regression)', async () => {
+  it('does not invoke browser and degrades cleanly on empty CSR shell when browser is disabled', async () => {
     await startRouteServer('shell')
     const url = `http://127.0.0.1:${routePort}/`
     const result = await renderHtmlToText(
@@ -463,11 +463,12 @@ describe('CSR shell routing (auto order, browser sits last)', () => {
       null,
       offlineFetch,
     )
-    // Browser out of the chain: the parked native remnant is surfaced, which
-    // is exactly the pre-hold behaviour for degraded environments.
-    expect(result.ok).toBe(true)
-    expect(result.method).toBe('native')
-    expect(result.content).toContain('meta-description: The whole body')
+    // Browser out of the chain: pi-natives@19.6.0 renderHtml drops <noscript>
+    // and omits synthetic meta-description frontmatter, so an empty CSR shell
+    // cleanly yields ok: false without invoking the browser.
+    expect(result.method).not.toBe('browser')
+    expect(result.ok).toBe(false)
+    expect(result.method).toBe('none')
   })
 })
 

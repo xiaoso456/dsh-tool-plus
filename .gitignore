@@ -13,7 +13,7 @@ coverage/
 tests/benchmarks/data/
 tests/benchmarks/results/
 
-# Vendored OMP source checkout (recreated by pnpm vendor:init / CI checkout)
+# Legacy vendored OMP build dirs (kept ignored if still present locally)
 vendor/oh-my-pi/upstream/
 vendor/oh-my-pi/build/
 
@@ -70,8 +70,13 @@ docs/*
 !docs/experimental/
 !docs/experimental/**
 
-# 平台包产物（scripts/build-native-packages.mjs 生成，发布时不入库）
-dist-natives/
-# CI/本地摊包前的 addon 暂存目录（.github/workflows/native.yml 用）
+# Legacy local native build staging dirs (kept ignored if still present locally)
 /build/
 /dl/
+
+# 基准夹具（analysis/shell-speed 生成物，不随仓库发布）
+analysis/shell-speed/fixtures/
+
+# Standalone dsh-cmds Rust build artifacts
+crates/dsh-cmds/target/
+

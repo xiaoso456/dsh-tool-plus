@@ -6,7 +6,7 @@
  * existing consumers see one stable surface.
  */
 
-import { padding } from "@oh-my-pi/pi-tui";
+import { spaces as padding } from "@oh-my-pi/pi-tui/text/width";
 
 export {
 	type BomResult,

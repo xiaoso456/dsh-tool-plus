@@ -9,7 +9,6 @@
  */
 import * as path from "node:path";
 import { rasterizeSvg } from "@oh-my-pi/pi-natives";
-import { isVideoPath } from "@oh-my-pi/pi-tui/prompt/video";
 import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
 import { TempDir } from "@oh-my-pi/pi-utils/temp";
 import { $which } from "@oh-my-pi/pi-utils/which";
@@ -27,6 +26,11 @@ const VIDEO_MIME_BY_EXT: Record<string, string> = {
 /** Container MIME for a video path, or undefined for non-video. */
 export function videoMimeForPath(filePath: string): string | undefined {
 	return VIDEO_MIME_BY_EXT[path.extname(filePath).toLowerCase()];
+}
+
+/** Whether a path has a supported video extension. */
+export function isVideoPath(filePath: string): boolean {
+	return videoMimeForPath(filePath) !== undefined;
 }
 
 /** Frame (`clip.mp4:412`) or timestamp (`clip.mp4:1h5m42s`) subread selector. */

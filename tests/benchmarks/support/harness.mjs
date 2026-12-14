@@ -1,18 +1,50 @@
+import { registerHooks } from "node:module";
 import { performance } from "node:perf_hooks";
+import { installBunShim } from "../../../lib/bun-shim.mjs";
 
-/** Quote one argument for the POSIX-ish brush shell. */
+let nativesPromise = null;
+
+/**
+ * Load `@oh-my-pi/pi-natives` under Node 22+: upstream's JS loader relies on
+ * Bun's `import.meta.dir` and `Bun.env`, so install the repo's Bun shim and
+ * rewrite `import.meta.dir` -> `import.meta.dirname` via a Node module hook.
+ */
+export function loadPiNatives() {
+  if (!nativesPromise) {
+    installBunShim();
+    registerHooks({
+      load(url, context, nextLoad) {
+        const result = nextLoad(url, context);
+        if (url.includes("pi-natives") && result.source) {
+          const text =
+            typeof result.source === "string"
+              ? result.source
+              : Buffer.from(result.source).toString("utf8");
+          if (text.includes("import.meta.dir")) {
+            return { ...result, source: text.replaceAll("import.meta.dir", "import.meta.dirname") };
+          }
+        }
+        return result;
+      },
+    });
+    nativesPromise = import("@oh-my-pi/pi-natives");
+  }
+  return nativesPromise;
+}
+
+/** Quote one argument for the POSIX-ish shell. */
 export function shellQuote(value) {
   const text = String(value);
   return "'" + text.replace(/'/g, "'\\''") + "'";
 }
 
 /**
- * Create one persistent brush shell. All benchmark commands run through the
+ * Create one persistent shell. All benchmark commands run through the
  * same shell so the builtins (grep/find/fd/rg) are the ones agents actually
  * get, not whatever happens to be on PATH.
  */
 export async function createShell() {
-  const { Shell } = await import("@oh-my-pi/pi-natives");
+  const { Shell } = await loadPiNatives();
   const sessionEnv = Object.fromEntries(
     Object.entries(process.env).filter(([, value]) => typeof value === "string"),
   );

@@ -121,7 +121,7 @@ export function sanitizeAstEditPrompt(text: string): string {
 
 /** ast-grep.md：scout 句剔除。 */
 export function sanitizeAstGrepPrompt(text: string): string {
-  return text.replace(/\n- Broad cross-subsystem exploration → \{\{#if scoutAvailable\}\}Task tool \+ scout\{\{else\}\}Task tool\{\{\/if\}\} subagent first\.?/, '')
+  return text.replace(/\n- Broad cross-subsystem exploration → \{% if scoutAvailable %\}Task tool \+ scout\{% else %\}Task tool\{% endif %\} subagent first\.?/, '')
 }
 
 /** write.md / patch.md / apply-patch.md / replace.md / hashline prompt.md：无 DSH 不适用提法。 */

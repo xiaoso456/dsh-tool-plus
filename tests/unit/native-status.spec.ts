@@ -28,11 +28,11 @@ const healthy = {
 }
 
 describe('native status: package facts', () => {
-  it('我们自己的包、版本同源、加载的也是它 → active，带上包名/版本/实际路径', () => {
+  it('官方平台包、版本同源、加载的也是它 → active，带上包名/版本/实际路径', () => {
     expect(nativeStatusFromFacts(healthy)).toEqual({
       status: 'active',
       platformTag: 'win32-x64',
-      packageName: '@xiaoso/dsh-tool-plus-natives-win32-x64',
+      packageName: '@oh-my-pi/pi-natives-win32-x64',
       version: '18.12.6-plus.3',
       loadedPath: healthy.loaded.path,
     })
@@ -125,8 +125,8 @@ describe('loadedAddonIsOurs', () => {
 
 describe('native status: naming', () => {
   it('平台标签直接拼进包名，prerelease 只去掉自己的后缀', () => {
-    expect(nativePackageName('win32-arm64')).toBe('@xiaoso/dsh-tool-plus-natives-win32-arm64')
-    expect(pinBaseOf('18.12.6-plus.1')).toBe('18.12.6')
-    expect(pinBaseOf('18.12.6')).toBe('18.12.6')
+    expect(nativePackageName('win32-arm64')).toBe('@oh-my-pi/pi-natives-win32-arm64')
+    expect(pinBaseOf('19.6.0-plus.1')).toBe('19.6.0')
+    expect(pinBaseOf('19.6.0')).toBe('19.6.0')
   })
 })

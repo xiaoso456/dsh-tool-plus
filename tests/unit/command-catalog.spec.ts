@@ -6,11 +6,11 @@ describe('builtin origin tables', () => {
   it('account for every builtin the panel expects', () => {
     const names = new Set([...PLUGIN_ADDED_COMMANDS, ...OMP_UTILITY_COMMANDS, ...OMP_PROCESS_COMMANDS])
     expect(names.size).toBe(PLUGIN_ADDED_COMMANDS.length + OMP_UTILITY_COMMANDS.length + OMP_PROCESS_COMMANDS.length)
-    expect(KNOWN_BUILTIN_COUNT - names.size).toBe(57)
+    expect(KNOWN_BUILTIN_COUNT - names.size).toBe(59)
   })
 
   it('classifies by layer', () => {
-    expect(builtinOrigin('zip')).toBe('new')
+    expect(builtinOrigin('awk')).toBe('omp')
     expect(builtinOrigin('cat')).toBe('omp')
     expect(builtinOrigin('nohup')).toBe('omp')
     expect(builtinOrigin('cd')).toBe('bash')
@@ -40,7 +40,7 @@ describe('buildCatalog', () => {
 
   it('merges builtins, functions and PATH names into one sorted list', () => {
     const catalog = buildCatalog(raw, {}, system)
-    expect(catalog.entries.map(entry => entry.name)).toEqual(['zip', 'cat', 'cd', 'conda', 'git', 'rg'])
+    expect(catalog.entries.map(entry => entry.name)).toEqual(['cat', 'cd', 'zip', 'conda', 'git', 'rg'])
     expect(catalog.counts).toEqual({ builtin: 3, system: 2, function: 1, custom: 0, total: 6 })
   })
 

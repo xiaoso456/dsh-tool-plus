@@ -278,7 +278,7 @@ describe("hashline format v4", () => {
 			expectError(await run(ws, "a\nb\nc", "PUT 4294967295:\n+x"), /Line 4294967295 does not exist/);
 
 			for (const unsafe of [String(Number.MAX_SAFE_INTEGER), String(Number.MAX_SAFE_INTEGER + 1)]) {
-				expectError(await run(ws, "a\nb\nc", `PUT ${unsafe}:\n+x`), /payload line has no preceding hunk header/);
+				expectError(await run(ws, "a\nb\nc", `PUT ${unsafe}:\n+x`), /is not a valid op or file header/);
 				expectError(
 					await run(ws, "a\nb\nc", `SWAP ${unsafe}.=${unsafe}:\n+x`),
 					/payload line has no preceding hunk header/,
