@@ -78,6 +78,44 @@ function queriesSubject(args: Record<string, unknown> | null): string | null {
 }
 
 /**
+ * Extract target file paths from input-envelope `edit` modes (`apply_patch`,
+ * `sloppy`, `hashline`), in order of appearance without duplicates.
+ * @param args - the call's parsed arguments, or `null`.
+ * @returns unique target paths declared by `args.input`.
+ */
+function editInputPaths(args: Record<string, unknown> | null): string[] {
+  const input = argText(args, 'input')
+  if (input === null) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  const push = (raw: string | undefined): void => {
+    const trimmed = raw?.trim() ?? ''
+    if (trimmed !== '' && !seen.has(trimmed)) {
+      seen.add(trimmed)
+      out.push(trimmed)
+    }
+  }
+  for (const rawLine of input.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    const applyPatch = /^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(.+)$/.exec(line)
+    if (applyPatch !== null) {
+      push(applyPatch[1])
+      continue
+    }
+    const sloppy = /^@@:(?:open|new|create|delete|del|rm)\s+(.+)$/.exec(line)
+    if (sloppy !== null) {
+      push(sloppy[1])
+      continue
+    }
+    const hashline = /^\[([^\]#\r\n]+?)(?:#[0-9A-Za-z]+)?\]\s*$/.exec(line.trim())
+    if (hashline !== null) {
+      push(hashline[1])
+    }
+  }
+  return out
+}
+
+/**
  * The fact the call states for a key this plugin renders.
  * @param toolName - the call's wire tool name.
  * @param args - the call's parsed arguments, or `null`.
@@ -114,7 +152,10 @@ function statedFact(
       // `args.file_path ?? args.path` (and the shipped table can put `path`
       // first only because the built-in edit has no `path` parameter at all).
       // A call carrying both would otherwise name a file it never touched.
-      const path = pickKeys(args, ['file_path', 'path'])
+      // Input-envelope modes (`apply_patch`, `sloppy`, `hashline`) carry only
+      // `input`, so extract the first declared target path when no direct key
+      // is present.
+      const path = pickKeys(args, ['file_path', 'path']) ?? editInputPaths(args)[0] ?? null
       return path === null ? null : withIntent(args, displayPath(path, cwd))
     }
     case 'ast_edit': {
@@ -204,8 +245,12 @@ export function fallbackCardLink(
     }
     case 'write':
       return pickKeys(args, ['path', 'file_path'])
-    case 'edit':
-      return pickKeys(args, ['file_path', 'path'])
+    case 'edit': {
+      const direct = pickKeys(args, ['file_path', 'path'])
+      if (direct !== null) return direct
+      const paths = editInputPaths(args)
+      return paths.length === 1 ? (paths[0] ?? null) : null
+    }
     case 'ast_edit':
       return firstPath(args, 'paths')
     default:

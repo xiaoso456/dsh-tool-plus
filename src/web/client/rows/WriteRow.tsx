@@ -47,8 +47,8 @@ function WriteCard(props: RowProps & { title: string }) {
   const { t, block, cwd, inspect, openFile, title, toolName } = props
   const args = parseCardArgs(block)
   const meta = narrowWriteCardMeta(cardMeta(block))
-  const content = argText(args, 'content')
-  const path = meta?.path ?? argText(args, 'path')
+  const content = typeof args?.content === 'string' ? args.content : null
+  const path = meta?.path ?? argText(args, 'path') ?? argText(args, 'file_path')
   // A Code Dispatch child's write preview is drawn by its parent card's own
   // body, so it stays on the generic path (as the shipped diff rows do).
   if (isSubCall(block) || isErrorResult(block) || content === null || path === null) {

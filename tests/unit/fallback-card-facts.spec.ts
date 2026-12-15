@@ -17,7 +17,7 @@
 import { describe, expect, it } from 'vitest'
 import { CARD_TOOL_KEYS } from '../../src/web/contract.ts'
 import { argsSummary, type CardTranslate } from '../../src/web/client/row-utils.ts'
-import { fallbackCardSummary } from '../../src/web/client/rows/fallback-card-facts.ts'
+import { fallbackCardLink, fallbackCardSummary } from '../../src/web/client/rows/fallback-card-facts.ts'
 
 /** A translate seat over the real zh dictionary (missing keys throw). */
 function translator(dict: Record<string, string>): CardTranslate {
@@ -151,5 +151,23 @@ describe('fallbackCardSummary', () => {
     expect(fallbackCardSummary('read', { path: 42 }, 'D:/ws', t)).toBe(t('generic.params', { count: 1 }))
     expect(fallbackCardSummary('ast_edit', { paths: 'D:/ws/a.ts' }, 'D:/ws', t)).toBe('a.ts')
     expect(fallbackCardSummary('bash', { command: '' }, undefined, t)).toBe(t('generic.params', { count: 1 }))
+  })
+
+  it('extracts target paths and links for input-envelope edit modes (apply_patch, sloppy, hashline)', () => {
+    const applyPatch = '*** Begin Patch\n*** Update File: D:/ws/src/a.ts\n@@\n-1\n+2\n*** End Patch'
+    expect(fallbackCardSummary('edit', { input: applyPatch }, 'D:/ws', t)).toBe('src/a.ts')
+    expect(fallbackCardLink('edit', { input: applyPatch })).toBe('D:/ws/src/a.ts')
+
+    const applyPatchMulti = '*** Begin Patch\n*** Add File: D:/ws/src/a.ts\n+1\n*** Delete File: D:/ws/src/b.ts\n*** End Patch'
+    expect(fallbackCardSummary('edit', { input: applyPatchMulti }, 'D:/ws', t)).toBe('src/a.ts')
+    expect(fallbackCardLink('edit', { input: applyPatchMulti })).toBeNull()
+
+    const sloppy = '@@:open D:/ws/src/c.ts\n@@\n-1\n+2'
+    expect(fallbackCardSummary('edit', { input: sloppy }, 'D:/ws', t)).toBe('src/c.ts')
+    expect(fallbackCardLink('edit', { input: sloppy })).toBe('D:/ws/src/c.ts')
+
+    const hashline = '[D:/ws/src/d.ts#1A2B]\nPUT 1-1:\n+const x = 1'
+    expect(fallbackCardSummary('edit', { input: hashline }, 'D:/ws', t)).toBe('src/d.ts')
+    expect(fallbackCardLink('edit', { input: hashline })).toBe('D:/ws/src/d.ts')
   })
 })

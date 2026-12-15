@@ -5,8 +5,8 @@
  * engine's own unified diff — the change is already computed and needs no
  * extra I/O), then the replace-form arguments while the call is still running
  * (or when the Host could not project a diff). Every other edit mode (patch,
- * hashline, apply_patch) has no diff until it settles, so it falls back to the
- * generic shell rather than guessing from `patch`/`input` text.
+ * hashline, apply_patch, sloppy) has no diff until it settles, so it falls back
+ * to the generic shell rather than guessing from `patch`/`input` text.
  * @module @xiaoso/dsh-tool-plus/web/client/rows/FileMutationRow
  */
 
