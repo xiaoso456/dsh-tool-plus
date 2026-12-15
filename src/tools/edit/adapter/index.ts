@@ -34,7 +34,7 @@ import {
 } from '../../shared/omp-prompt.ts'
 import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
 import { normalizeWindowsUnixTmpPath } from '../../shared/windows-tmp-path.ts'
-import { createWriteChannel } from '../../shared/write-channel.ts'
+import { createWriteChannel } from '../../omp/tools/write-channel.ts'
 
 /** All 5 OMP edit mode descriptions sourced directly from `@oh-my-pi/pi-natives`. */
 export const EDIT_MODE_DESCRIPTIONS: Record<EditMode, string> = {

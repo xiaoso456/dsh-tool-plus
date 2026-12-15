@@ -21,7 +21,7 @@
 
 import * as fs from "node:fs"
 import { $which, getPuppeteerDir } from "@oh-my-pi/pi-utils"
-import { systemChromiumCandidatesForTest } from "../omp/browser/launch"
+import { systemChromiumCandidatesForTest } from "../tools/omp/browser/launch.ts"
 
 /** Browser family labels surfaced by the detection button. */
 export type BrowserKind = "edge" | "chrome" | "chromium" | "cfr" | "env"

@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { applyConfiguredTruncation, countTextLines } from '../../src/config/truncate.ts'
+import { applyConfiguredTruncation, countTextLines } from '../../src/tools/bash/truncate.ts'
 import type { OutputTruncateConfig } from '../../src/config/settings.ts'
 
 /** 26 rows of `row-N-xxxxxxxx` — just over the byte and line triggers below. */

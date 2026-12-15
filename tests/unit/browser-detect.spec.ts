@@ -12,7 +12,7 @@ import {
   probeBrowsers,
   resetBrowserDetectionForTest,
   type BrowserDetectEnv,
-} from '../../src/tools/shared/browser-detect.ts'
+} from '../../src/host/browser-detect.ts'
 
 /** Injectable env over a fake filesystem. */
 function envFor(overrides: Partial<BrowserDetectEnv> = {}, existing: string[] = []): BrowserDetectEnv {

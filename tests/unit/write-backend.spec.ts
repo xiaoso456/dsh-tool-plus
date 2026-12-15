@@ -20,7 +20,7 @@ import {
   isReplaceFileContention,
   normalizeRetries,
 } from '../../src/tools/shared/atomic-write-retry.ts'
-import { createWriteChannel } from '../../src/tools/shared/write-channel.ts'
+import { createWriteChannel } from '../../src/tools/omp/tools/write-channel.ts'
 import { executeWriteTool } from '../../src/tools/write/adapter/index.ts'
 
 const tmpDirs: string[] = []

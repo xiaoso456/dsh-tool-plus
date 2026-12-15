@@ -23,7 +23,7 @@ import {
 import { normalizeToLF } from "../../omp/edit/normalize.ts";
 import { isNotebookPath, readEditableNotebookText } from "../../omp/edit/notebook.ts";
 import { InternalUrlRouter, resolveLocalUrlToFile, resolveLocalUrlToPath } from "../../omp/internal-urls/index.ts";
-import { type ResolvedArtifactFile, resolveArtifactFile } from "../../read/adapter/internal-urls/artifact-protocol";
+import { type ResolvedArtifactFile, resolveArtifactFile } from "../internal-urls/artifact-protocol.ts";
 import { parseInternalUrl } from "../../omp/internal-urls/parse.ts";
 import type { InternalUrl } from "../../omp/internal-urls/types.ts";
 import readDescription from "../../omp/prompts/tools/read.md" with { type: "text" };
@@ -95,7 +95,7 @@ import {
 	splitInternalUrlSel,
 	splitPathAndSel,
 } from "../../omp/tools/path-utils.ts";
-import { probeLiteralPathExists, splitPathAndSelPreferringLiteral } from "../../shared/win-path-fixes";
+import { probeLiteralPathExists, splitPathAndSelPreferringLiteral } from "./win-path-fixes.ts";
 import { readArchive, resolveArchiveReadPath } from "./read-archive";
 import { readJson, resolveJsonReadPath } from "./read-json";
 import {

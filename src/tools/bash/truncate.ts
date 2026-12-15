@@ -11,8 +11,8 @@
  * @module @xiaoso/dsh-tool-plus/truncate
  */
 
-import { truncateHead, truncateMiddle, truncateTail, type TruncationResult } from '../tools/omp/session/streaming-output.ts'
-import type { OutputTruncateConfig } from './settings.ts'
+import { truncateHead, truncateMiddle, truncateTail, type TruncationResult } from '../omp/session/streaming-output.ts'
+import type { OutputTruncateConfig } from '../../config/settings.ts'
 
 /** Upper bound standing in for "no limit", matching the OMP helper. */
 const TRUNC_NO_LIMIT = 1_000_000_000

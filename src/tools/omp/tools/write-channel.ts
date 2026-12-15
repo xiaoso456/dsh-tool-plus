@@ -18,11 +18,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 // Loads the ctx.fs module augmentation on Context.
 import type {} from '@deepseek-ai/dsh-fs'
-import type { RuntimeConfig } from '../../config/settings.ts'
-import type { WritethroughCallback } from '../omp/tools/writethrough.ts'
-import { writethroughNoop } from '../omp/tools/writethrough.ts'
-import { isNativeWriteContention, isReplaceFileContention, writeWithRetry } from './atomic-write-retry.ts'
-import { resolveSandboxPolicy } from './sandbox-policy.ts'
+import type { RuntimeConfig } from '../../../config/settings.ts'
+import type { WritethroughCallback } from './writethrough.ts'
+import { writethroughNoop } from './writethrough.ts'
+import { isNativeWriteContention, isReplaceFileContention, writeWithRetry } from '../../shared/atomic-write-retry.ts'
+import { resolveSandboxPolicy } from '../../shared/sandbox-policy.ts'
 
 export type WriteBackend = 'dsh' | 'native'
 

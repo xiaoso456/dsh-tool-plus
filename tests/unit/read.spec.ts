@@ -21,7 +21,7 @@ import * as path from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { executeReadTool, registerRead, renderReadOutput } from '../../src/tools/read/adapter/index.ts'
-import { resolveProbeResult } from '../../src/tools/shared/win-path-fixes.ts'
+import { resolveProbeResult } from '../../src/tools/omp/tools/win-path-fixes.ts'
 import { FETCH_PROVIDER_ORDER, isCsrHtmlShell, renderHtmlToText } from '../../src/tools/omp/tools/fetch.ts'
 
 /* -------------------------------------------------------------------------- */

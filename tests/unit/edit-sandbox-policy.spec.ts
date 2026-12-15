@@ -8,7 +8,7 @@
  * 语义解析 per-call policy（sandboxMode 能力事实 + sandboxPolicy.resolve）。
  */
 import { describe, expect, it } from 'vitest'
-import { createWriteChannel } from '../../src/tools/shared/write-channel.ts'
+import { createWriteChannel } from '../../src/tools/omp/tools/write-channel.ts'
 import { resolveSandboxPolicy } from '../../src/tools/shared/sandbox-policy.ts'
 
 const DSH_CFG = { writeBackend: 'dsh', writeRetryEnabled: false, writeRetryCount: 0 } as any

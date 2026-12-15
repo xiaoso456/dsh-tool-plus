@@ -26,7 +26,7 @@ import type { ToolSession } from '../../omp/sdk.ts'
 import type { WritethroughCallback } from '../../omp/tools/writethrough.ts'
 import { writethroughNoop } from '../../omp/tools/writethrough.ts'
 import { WriteTool } from '../../omp/tools/write.ts'
-import { createWriteChannel } from '../../shared/write-channel.ts'
+import { createWriteChannel } from '../../omp/tools/write-channel.ts'
 import writeMd from '../../omp/prompts/tools/write.md' with { type: 'text' }
 
 // OMP tools import `Settings` from the tools barrel (`..`); surface it here.
