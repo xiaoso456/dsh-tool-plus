@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { buildCompactDiffPreview } from "../native/index.ts";
+import { buildCompactDiffPreview } from "../../src/tools/hashline/native/index.ts";
 
 describe("buildCompactDiffPreview", () => {
 	it("renders current lines and omits removed content while preserving counts", () => {

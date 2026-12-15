@@ -25,7 +25,7 @@ import {
 	fileOutcome,
 	withWorkspace,
 } from "./harness.ts";
-import { computeFileHash, editInspect } from "../native/index.ts";
+import { computeFileHash, editInspect } from "../../src/tools/hashline/native/index.ts";
 
 const PATH = "src/old.ts";
 const DEST = "src/new.ts";

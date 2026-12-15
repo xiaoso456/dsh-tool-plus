@@ -24,7 +24,6 @@
   },
   "include": ["src"],
   "exclude": [
-    "src/tools/_raw_omp",
-    "src/tools/hashline/test"
+    "src/tools/_raw_omp"
   ]
 }

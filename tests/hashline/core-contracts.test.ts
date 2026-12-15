@@ -47,7 +47,7 @@ import {
 	formatHashlineHeader,
 	normalizeToLF,
 	restoreLineEndings,
-} from "../native/index.ts";
+} from "../../src/tools/hashline/native/index.ts";
 
 const REL = "a.ts";
 

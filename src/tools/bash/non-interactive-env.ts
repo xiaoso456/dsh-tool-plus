@@ -4,7 +4,7 @@
  *   Copyright (c) 2025-2026 Can Bölük
  */
 
-import { findOnPath } from "./which.ts";
+import { findOnPath } from "../shared/which.ts";
 
 /** Portable command that rejects credential prompts without assuming an FHS layout. */
 export const REJECT_PROMPT_COMMAND = findOnPath("false") ?? "false";

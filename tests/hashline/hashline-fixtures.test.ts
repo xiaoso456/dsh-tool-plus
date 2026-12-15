@@ -32,8 +32,8 @@ import {
 	makeWriter,
 	Workspace,
 } from "./harness.ts";
-import { EditSession } from "../native/index.ts";
-import type { EditPolicy, EditPreviewBatch } from "../native/index.ts";
+import { EditSession } from "../../src/tools/hashline/native/index.ts";
+import type { EditPolicy, EditPreviewBatch } from "../../src/tools/hashline/native/index.ts";
 
 const FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -156,7 +156,7 @@ async function runSessionCase(caseData: SessionCase, label: string): Promise<voi
 	}
 }
 
-import { blockRangeAt } from "../native/index.ts";
+import { blockRangeAt } from "../../src/tools/hashline/native/index.ts";
 
 const LUA_GRAMMAR_LOADED =
 	blockRangeAt({

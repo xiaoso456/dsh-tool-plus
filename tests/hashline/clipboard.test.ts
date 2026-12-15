@@ -10,8 +10,8 @@ import {
 	withWorkspace,
 } from "./harness.ts";
 import type { ApplyResult, NativeOutcome, RecordingWriter, Workspace } from "./harness.ts";
-import { blockRangeAt, EditSession } from "../native/index.ts";
-import type { EditPreviewBatch } from "../native/index.ts";
+import { blockRangeAt, EditSession } from "../../src/tools/hashline/native/index.ts";
+import type { EditPreviewBatch } from "../../src/tools/hashline/native/index.ts";
 
 /**
  * Clipboard registers. The old suite drove `parsePatch` / `parsePatchStreaming`

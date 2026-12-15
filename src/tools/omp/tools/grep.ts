@@ -45,7 +45,7 @@ import {
 	toPathList,
 } from "../../omp/tools/path-utils.ts";
 import { splitPathAndSelPreferringLiteral } from "../../shared/win-path-fixes";
-import { matchAbsolutePath } from "../../grep/adapter/match-path";
+import { matchAbsolutePath } from "./match-path.ts";
 import { formatCodeFrameLine, formatCount, replaceTabs } from "../../omp/tools/render-utils.ts";
 import { ToolError } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";

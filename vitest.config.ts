@@ -51,8 +51,8 @@ export default defineConfig({
       'tests/boot/**/*.spec.ts',
       // 测试支持件（假 LLM 服务、harness）自己的自检。
       'tests/support/**/*.spec.ts',
-      // OMP's own hashline test suite (verbatim, run unmodified via bun:test shim).
-      'src/tools/hashline/test/*.test.ts',
+      // OMP's own hashline test suite (migrated under tests/hashline).
+      'tests/hashline/*.test.ts',
     ],
     testTimeout: 60_000,
     // OMP tool code (Bun-origin) needs the Bun global before any module

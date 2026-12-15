@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { findOnPath } from '../../src/tools/bash/which.ts'
+import { findOnPath } from '../../src/tools/shared/which.ts'
 
 describe('findOnPath', () => {
   it('returns absolute/relative candidates that name an existing file, undefined otherwise', () => {

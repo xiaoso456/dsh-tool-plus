@@ -4,12 +4,8 @@
  * Prevents editing of files that appear to be automatically generated
  * by code generation tools (protoc, sqlc, buf, swagger, etc.).
  *
- * 唯一实现（A-3，second-impl-audit.md）：本文件是 OMP refs
- * packages/coding-agent/src/tools/auto-generated-guard.ts 的逐字移植，此前
- * 曾与 `src/tools/shared/auto-generated-guard.dsh.ts`（简化重写）并存，现已
- * 收敛到此处；`src/tools/edit/adapter/tools/auto-generated-guard.ts` 与
- * `src/tools/shared/auto-generated-guard.dsh.ts` 仅保留纯转发。
- * 唯一偏离（T17-1 修复，随合并带入）：basename 提取兼容 Windows 反斜杠路径。
+ * 唯一实现（A-3）：本文件是 OMP `tools/auto-generated-guard.ts` 的逐字移植，
+ * 唯一偏离（T17-1 修复）：basename 提取兼容 Windows 反斜杠路径。
  */
 import * as path from "node:path";
 import { isEnoent, peekFile } from "@oh-my-pi/pi-utils";

@@ -15,7 +15,7 @@
  */
 import * as fs from "node:fs";
 import { type MinimizerOptions, Shell, type ShellOptions, type ShellRunResult } from "@oh-my-pi/pi-natives";
-import { runtimeLogger } from "./logger.ts";
+import { runtimeLogger } from "../shared/logger.ts";
 import { buildNonInteractiveEnv } from "./non-interactive-env.ts";
 import { getOrCreateSnapshot } from "./shell-snapshot.ts";
 import { commandOverridesSnippet } from "./command-config.ts";

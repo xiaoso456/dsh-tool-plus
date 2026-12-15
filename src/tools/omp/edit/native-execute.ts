@@ -9,7 +9,7 @@
  * 4. shape `EditApplyOutcome` into `AgentToolResult<EditToolDetails>`.
  */
 import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { outputMeta } from "../../edit/adapter/tools/output-meta";
+import { outputMeta } from "../tools/output-meta.ts";
 import {
 	EditSession,
 	getEditStore,

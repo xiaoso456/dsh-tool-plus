@@ -292,8 +292,8 @@ describe('工具卡片 meta — 注册与定义', () => {
     })
   }
 
-  it('bash：presentationMeta 是 bashCardMeta 直通（源码锁，定义内联在插件入口）', () => {
-    const source = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8')
+  it('bash：presentationMeta 是 bashCardMeta 直通（源码锁，定义在 bash/adapter/index.ts）', () => {
+    const source = readFileSync(new URL('../../src/tools/bash/adapter/index.ts', import.meta.url), 'utf8')
     expect(source).toMatch(/presentationMeta:\s*\(_args:\s*unknown,\s*value:\s*unknown\)\s*=>\s*bashCardMeta\(value\)/)
   })
 })

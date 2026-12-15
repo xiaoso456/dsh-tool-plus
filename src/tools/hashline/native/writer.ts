@@ -23,9 +23,8 @@
  *   through `serializeEditFileText`: that was the old TS engine's contract
  *   (where `content` was editable cell text) and re-serializing the engine's
  *   JSON makes every `.ipynb` edit throw.
- * - `enforcePlanModeWrite` — the plan-mode gate seam. It is a documented no-op
- *   in DSH (`edit/adapter/tools/plan-mode-guard.ts`), but the call is kept so
- *   the three ops keep declaring their intent at the same place upstream does.
+ * - **plan-mode write gate** — omitted by design: DSH's plan mode is a prompt
+ *   layer without hard write interception (matching `policy.planActive: false`).
  * - `invalidateFsScanAfter*` — shared scan-cache busting, so grep/glob see the
  *   new state immediately.
  *
@@ -42,9 +41,6 @@
  * what landed.
  */
 import * as fs from "node:fs/promises";
-import {
-	enforcePlanModeWrite,
-} from "../../edit/adapter/tools/plan-mode-guard.ts";
 import { assertEditableFile } from "../../omp/tools/auto-generated-guard.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
 import {
@@ -104,7 +100,6 @@ export function createHashlineWriter(options: HashlineWriterOptions): HashlineWr
 		if (request.op === "delete") {
 			// `REM`: the engine already validated the file exists, so a
 			// vanished target is a genuine race and propagates as ENOENT.
-			enforcePlanModeWrite(session, request.path, { op: "delete" });
 			await fs.rm(request.path);
 			invalidateFsScanAfterDelete(request.path);
 			landedPaths.push(request.displayPath);
@@ -119,7 +114,6 @@ export function createHashlineWriter(options: HashlineWriterOptions): HashlineWr
 			if (!request.moveTo) {
 				throw new ToolError("Native edit move request omitted destination", { path: request.path });
 			}
-			enforcePlanModeWrite(session, request.path, { op: "update", move: request.moveTo });
 			// The destination content is what actually lands, so the
 			// auto-generated guard keys off it. `moveTo` is absolute and the
 			// request carries no second display path, so the destination's own
@@ -145,7 +139,6 @@ export function createHashlineWriter(options: HashlineWriterOptions): HashlineWr
 			return { written: finalContent };
 		}
 
-		enforcePlanModeWrite(session, request.path, { op: request.op === "create" ? "create" : "update" });
 		// Missing files are editable (the guard returns "no marker" for ENOENT),
 		// so this is a no-op for a create and the real guard for an update.
 		await assertEditableFile(request.path, request.displayPath, session.settings);

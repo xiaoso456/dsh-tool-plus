@@ -31,8 +31,8 @@ import {
 	withWorkspace,
 } from "./harness.ts";
 import type { ApplyResult, NativeOutcome, Workspace } from "./harness.ts";
-import { EditSession, formatNumberedLines, splitAddressableFileLines } from "../native/index.ts";
-import type { EditPreviewBatch } from "../native/index.ts";
+import { EditSession, formatNumberedLines, splitAddressableFileLines } from "../../src/tools/hashline/native/index.ts";
+import type { EditPreviewBatch } from "../../src/tools/hashline/native/index.ts";
 
 const REL = "a.ts";
 

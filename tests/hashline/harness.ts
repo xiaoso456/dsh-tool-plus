@@ -24,7 +24,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { expect } from "vitest";
 
-import { EditSession, EditStore } from "../native/index.ts";
+import { EditSession, EditStore } from "../../src/tools/hashline/native/index.ts";
 import type {
 	EditFileOutcome,
 	EditFilePreview,
@@ -32,7 +32,7 @@ import type {
 	EditPreviewBatch,
 	EditWriteRequest,
 	EditWriteResponse,
-} from "../native/index.ts";
+} from "../../src/tools/hashline/native/index.ts";
 
 /* -------------------------------------------------------------------------- */
 /* Types                                                                       */

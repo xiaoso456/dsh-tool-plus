@@ -77,7 +77,7 @@ import type { EditPolicy, EditWriteRequest, EditWriteResponse } from "../../src/
 
 const RAW_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "native-adapter-surface-"));
 const ROOT = fs.realpathSync.native(RAW_ROOT);
-const FIXTURE_DIR = fileURLToPath(new URL("../../src/tools/hashline/test/fixtures", import.meta.url));
+const FIXTURE_DIR = fileURLToPath(new URL("../hashline/fixtures", import.meta.url));
 
 let caseSeq = 0;
 

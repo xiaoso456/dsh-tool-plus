@@ -55,4 +55,4 @@ export interface EditToolDetails {
 }
 
 type HashlineMismatchError = import("@oh-my-pi/hashline").MismatchError;
-type OutputMeta = import("../../edit/adapter/tools/output-meta").OutputMeta;
+type OutputMeta = import("../tools/output-meta.ts").OutputMeta;

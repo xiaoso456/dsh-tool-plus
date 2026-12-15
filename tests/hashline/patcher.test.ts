@@ -36,7 +36,7 @@ import {
 	Workspace,
 } from "./harness.ts";
 import type { ApplyResult } from "./harness.ts";
-import { computeFileHash, EditSession, formatHashlineHeader } from "../native/index.ts";
+import { computeFileHash, EditSession, formatHashlineHeader } from "../../src/tools/hashline/native/index.ts";
 
 const PATH = "a.ts";
 

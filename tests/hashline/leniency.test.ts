@@ -24,7 +24,7 @@ import {
 	fileOutcome,
 	withWorkspace,
 } from "./harness.ts";
-import { computeFileHash } from "../native/index.ts";
+import { computeFileHash } from "../../src/tools/hashline/native/index.ts";
 
 const FILE = "a\nb\nc\nd\ne";
 

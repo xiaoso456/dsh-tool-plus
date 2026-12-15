@@ -19,7 +19,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { $which, ptree } from "@oh-my-pi/pi-utils";
-import { runtimeLogger } from "../../bash/logger";
+import { runtimeLogger } from "../../shared/logger.ts";
 
 /**
  * Per-CDP-message timeout applied to every puppeteer launch/connect. Set above

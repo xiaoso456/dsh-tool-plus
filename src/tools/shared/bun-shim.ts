@@ -29,7 +29,7 @@ import { crc32 as nodeCrc32, gzipSync } from 'node:zlib'
 import JSON5 from 'json5'
 // `Bun.which` delegates to the plugin's single PATH/PATHEXT resolver; which.ts
 // only imports node:fs / node:path, so this adds no cycle.
-import { findOnPath } from '../bash/which.ts'
+import { findOnPath } from './which.ts'
 
 // Buffer / Uint8Array Bun extensions (runtime patch; types in bun-compat.d.ts)
 function patchBase64(): void {

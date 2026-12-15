@@ -30,7 +30,7 @@ import {
 	withWorkspace,
 } from "./harness.ts";
 import type { ApplyResult, Workspace } from "./harness.ts";
-import { computeFileHash } from "../native/index.ts";
+import { computeFileHash } from "../../src/tools/hashline/native/index.ts";
 
 /** Authored path for every case; the native diagnostic names it. */
 const REL = "recovery-chain.ts";

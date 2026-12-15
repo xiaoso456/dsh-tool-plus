@@ -16,7 +16,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runtimeLogger } from "./logger.ts";
+import { runtimeLogger } from "../shared/logger.ts";
 
 // Read the shell helper script at module load.
 // In dev the file sits next to this source file; in the bundled lib/ layout

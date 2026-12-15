@@ -39,8 +39,8 @@ import {
 	withWorkspace,
 } from "./harness.ts";
 import type { ApplyResult, NativeOutcome } from "./harness.ts";
-import { blockRangeAt, computeFileHash, EditSession } from "../native/index.ts";
-import type { EditPreviewBatch } from "../native/index.ts";
+import { blockRangeAt, computeFileHash, EditSession } from "../../src/tools/hashline/native/index.ts";
+import type { EditPreviewBatch } from "../../src/tools/hashline/native/index.ts";
 
 const PATH = "x.ts";
 

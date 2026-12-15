@@ -26,7 +26,7 @@
 import { describe, expect, it } from "vitest";
 
 import { withWorkspace } from "./harness.ts";
-import { computeFileHash, EditStore } from "../native/index.ts";
+import { computeFileHash, EditStore } from "../../src/tools/hashline/native/index.ts";
 
 const PATH = "snapshots.ts";
 const OTHER = "snapshots-other.ts";

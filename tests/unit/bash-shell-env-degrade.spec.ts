@@ -27,7 +27,7 @@ import * as ToolExecutorNative from '@deepseek-ai/dsh-tool-registry-native'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runtimeLogger, setRuntimeLogger } from '../../src/tools/bash/logger.ts'
+import { runtimeLogger, setRuntimeLogger } from '../../src/tools/shared/logger.ts'
 import * as BashPlus from '../../src/index.ts'
 
 interface RecordedCall {

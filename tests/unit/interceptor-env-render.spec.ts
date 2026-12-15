@@ -12,7 +12,7 @@ import { parseExitStatus, renderBashResult } from '../../src/tools/bash/render.t
 import { sanitizeSnapshotForBrush } from '../../src/tools/bash/shell-snapshot.ts'
 import { clampTimeout } from '../../src/tools/omp/tools/tool-timeouts.ts'
 import type { BashForegroundOutput } from '../../src/tools/bash/types.ts'
-import { findOnPath } from '../../src/tools/bash/which.ts'
+import { findOnPath } from '../../src/tools/shared/which.ts'
 
 describe('checkBashInterception', () => {
   it('blocks cat/head/tail and suggests the read tool when available', () => {
