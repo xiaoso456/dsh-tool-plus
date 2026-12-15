@@ -217,6 +217,9 @@ importers:
       '@oh-my-pi/pi-natives-win32-x64':
         specifier: 19.6.0
         version: 19.6.0
+      '@xiaoso/dsh-tool-plus-cmds':
+        specifier: 0.1.0
+        version: 0.1.0
 
 packages:
 
@@ -1961,6 +1964,9 @@ packages:
 
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
+
+  '@xiaoso/dsh-tool-plus-cmds@0.1.0':
+    resolution: {integrity: sha512-rNn2sCQVbeP6Y/P2G8MtiTfQwwEKuwQ6678IgJRiRp+Sbjpzq1O3HiMclBamumgf9txv2fjGRmKfQK3k0wdd8Q==}
 
   '@yuku-codegen/binding-android-arm64@0.8.7':
     resolution: {integrity: sha512-C/0zV5IhgVdYhGJTwrY0v8dknxlhiKwtVJkMUaexu9/QvRmzlV4vfU3hZlUSgqc2BxQHntL1mCVbDq8j0FRFDw==}
@@ -4561,6 +4567,9 @@ snapshots:
       tinyrainbow: 3.1.1
 
   '@workflow/serde@4.1.0': {}
+
+  '@xiaoso/dsh-tool-plus-cmds@0.1.0':
+    optional: true
 
   '@yuku-codegen/binding-android-arm64@0.8.7':
     optional: true

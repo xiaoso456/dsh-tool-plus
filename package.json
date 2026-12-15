@@ -1,7 +1,7 @@
 {
   "name": "@xiaoso/dsh-tool-plus",
   "description": "Oh My Pi bash runtime ported as a deepseek-harness tool plugin: persistent shell session, output minimizer, managed background jobs, command interception",
-  "version": "0.3.2-beta.0",
+  "version": "0.4.0-beta.0",
   "license": "MIT",
   "keywords": [
     "deepseek-harness",
@@ -140,7 +140,8 @@
     "@oh-my-pi/pi-natives-linux-arm64": "19.6.0",
     "@oh-my-pi/pi-natives-linux-x64": "19.6.0",
     "@oh-my-pi/pi-natives-win32-arm64": "19.6.0",
-    "@oh-my-pi/pi-natives-win32-x64": "19.6.0"
+    "@oh-my-pi/pi-natives-win32-x64": "19.6.0",
+    "@xiaoso/dsh-tool-plus-cmds": "0.1.0"
   },
   "devDependencies": {
     "@ai-sdk/openai-compatible": "^3.0.67",
