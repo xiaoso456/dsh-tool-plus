@@ -13,11 +13,13 @@
  * @module @xiaoso/dsh-tool-plus/bash/builtin-commands
  */
 
+import { DSH_CMDS_COMMANDS } from './dsh-cmds.ts'
+
 /** Where one builtin's implementation lives. */
 export type BuiltinOrigin = 'new' | 'omp' | 'bash'
 
-/** Plugin-added overlay builtins (none — using official `@oh-my-pi/pi-natives`). */
-export const PLUGIN_ADDED_COMMANDS: readonly string[] = []
+/** Plugin-added commands provided by `@xiaoso/dsh-tool-plus-cmds`. */
+export const PLUGIN_ADDED_COMMANDS: readonly string[] = DSH_CMDS_COMMANDS
 
 /** Upstream in-process utilities (`omp-builtins`). */
 export const OMP_UTILITY_COMMANDS: readonly string[] = [
@@ -39,8 +41,14 @@ export const OMP_PROCESS_COMMANDS: readonly string[] = [
   'nohup', 'pgrep', 'pidwait', 'pkill', 'ps', 'sleep', 'timeout', 'top',
 ]
 
+/** All upstream `omp-builtins` candidates (utilities + process builtins). */
+export const OMP_BUILTIN_CANDIDATES: readonly string[] = [
+  ...OMP_UTILITY_COMMANDS,
+  ...OMP_PROCESS_COMMANDS,
+]
+
 const NEW = new Set(PLUGIN_ADDED_COMMANDS)
-const OMP = new Set([...OMP_UTILITY_COMMANDS, ...OMP_PROCESS_COMMANDS])
+const OMP = new Set(OMP_BUILTIN_CANDIDATES)
 
 /**
  * Classify one name reported by the shell.
@@ -53,5 +61,5 @@ export function builtinOrigin(name: string): BuiltinOrigin {
   return 'bash'
 }
 
-/** Core `omp-shell` builtins (`compgen -b`) plus `omp-builtins` utilities/process commands. */
-export const KNOWN_BUILTIN_COUNT = 59 + OMP_UTILITY_COMMANDS.length + OMP_PROCESS_COMMANDS.length
+/** Core `omp-shell` builtins (`compgen -b`), `omp-builtins` commands, and `@xiaoso/dsh-tool-plus-cmds`. */
+export const KNOWN_BUILTIN_COUNT = 59 + PLUGIN_ADDED_COMMANDS.length + OMP_BUILTIN_CANDIDATES.length

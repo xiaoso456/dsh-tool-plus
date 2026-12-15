@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { KNOWN_BUILTIN_COUNT, OMP_PROCESS_COMMANDS, OMP_UTILITY_COMMANDS, PLUGIN_ADDED_COMMANDS, builtinOrigin } from '../../src/tools/bash/builtin-commands.ts'
-import { buildCatalog, parseScanOutput } from '../../src/tools/bash/command-catalog.ts'
+import { buildCatalog, parseScanOutput, scanCommands, splitPathEntries } from '../../src/tools/bash/command-catalog.ts'
 
 describe('builtin origin tables', () => {
   it('account for every builtin the panel expects', () => {
@@ -10,6 +10,8 @@ describe('builtin origin tables', () => {
   })
 
   it('classifies by layer', () => {
+    expect(builtinOrigin('zip')).toBe('new')
+    expect(builtinOrigin('tree')).toBe('new')
     expect(builtinOrigin('awk')).toBe('omp')
     expect(builtinOrigin('cat')).toBe('omp')
     expect(builtinOrigin('nohup')).toBe('omp')
@@ -19,28 +21,40 @@ describe('builtin origin tables', () => {
 })
 
 describe('parseScanOutput', () => {
-  it('splits marker sections and strips alias bodies', () => {
+  it('splits marker sections, merges OMP builtins, captures $PATH, and strips alias bodies', () => {
     const output = [
-      '__TP_B__', 'cd', 'zip',
-      '__TP_C__', 'cd', 'zip', 'ls.exe',
-      '__TP_F__', 'conda',
+      '__TP_B__', 'cd',
+      '__TP_O__', 'cat', 'rg',
+      '__TP_C__', 'cd', 'ls.exe',
+      '__TP_P__', '/usr/local/bin:/usr/bin',
+      '__TP_F__', 'zip', 'conda',
       '__TP_A__', "alias ll='ls -l'", "alias g='git'",
       '__TP_END__',
     ].join('\n')
     const parsed = parseScanOutput(output)
-    expect(parsed.builtins).toEqual(['cd', 'zip'])
-    expect(parsed.commands).toEqual(['cd', 'zip', 'ls.exe'])
-    expect(parsed.functions).toEqual(['conda', 'll', 'g'])
+    expect(parsed.builtins).toEqual(['cd', 'cat', 'rg'])
+    expect(parsed.commands).toEqual(['cd', 'ls.exe'])
+    expect(parsed.pathValue).toBe('/usr/local/bin:/usr/bin')
+    expect(parsed.functions).toEqual(['zip', 'conda', 'll', 'g'])
+  })
+})
+
+describe('splitPathEntries', () => {
+  it('handles Windows semicolon and MSYS colon PATH formats', () => {
+    expect(splitPathEntries('C:\\Windows\\System32;D:\\Tools', 'win32')).toEqual(['C:\\Windows\\System32', 'D:\\Tools'])
+    expect(splitPathEntries('/c/Windows/System32:/d/Tools', 'win32')).toEqual(['C:\\Windows\\System32', 'D:\\Tools'])
+    expect(splitPathEntries('/usr/local/bin:/usr/bin', 'linux')).toEqual(['/usr/local/bin', '/usr/bin'])
   })
 })
 
 describe('buildCatalog', () => {
-  const raw = { builtins: ['zip', 'cd', 'cat'], commands: ['zip', 'cd', 'cat', 'rg', 'git'], functions: ['conda'], aliases: [] }
+  const raw = { builtins: ['cd', 'cat'], commands: ['cd', 'cat', 'rg', 'git'], functions: ['zip', 'conda'], aliases: [] }
   const system = (name: string) => (name === 'zip' || name === 'cd' || name === 'git' ? 'C:/bin/' + name + '.exe' : undefined)
 
-  it('merges builtins, functions and PATH names into one sorted list', () => {
+  it('merges builtins, dsh-cmds functions, user functions and PATH names into one sorted list', () => {
     const catalog = buildCatalog(raw, {}, system)
-    expect(catalog.entries.map(entry => entry.name)).toEqual(['cat', 'cd', 'zip', 'conda', 'git', 'rg'])
+    expect(catalog.entries.map(entry => entry.name)).toEqual(['zip', 'cat', 'cd', 'conda', 'git', 'rg'])
+    expect(catalog.entries.find(e => e.name === 'zip')).toMatchObject({ origin: 'new', active: 'builtin', systemPath: 'C:/bin/zip.exe' })
     expect(catalog.counts).toEqual({ builtin: 3, system: 2, function: 1, custom: 0, total: 6 })
   })
 
@@ -57,4 +71,20 @@ describe('buildCatalog', () => {
     const catalog = buildCatalog(raw, { ghost: { mode: 'custom', path: 'D:/tools/ghost.exe' } }, system)
     expect(catalog.entries.find(entry => entry.name === 'ghost')).toMatchObject({ origin: 'custom', active: 'custom' })
   })
+})
+
+describe('scanCommands (live omp-shell)', () => {
+  it('discovers bash builtins, OMP builtins, dsh-cmds, and live PATH executables', async () => {
+    const catalog = await scanCommands(true)
+    const byOrigin = {
+      bash: catalog.entries.filter(e => e.origin === 'bash').length,
+      omp: catalog.entries.filter(e => e.origin === 'omp').length,
+      new: catalog.entries.filter(e => e.origin === 'new').length,
+      sys: catalog.entries.filter(e => e.origin === 'sys').length,
+    }
+    expect(byOrigin.bash).toBeGreaterThanOrEqual(50)
+    expect(byOrigin.omp).toBeGreaterThanOrEqual(80)
+    expect(byOrigin.new).toBeGreaterThanOrEqual(10)
+    expect(byOrigin.sys).toBeGreaterThan(50)
+  }, 30_000)
 })

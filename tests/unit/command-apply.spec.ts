@@ -60,6 +60,13 @@ describe('command apply no-ops', () => {
     expect(JSON.parse(fs.readFileSync(commandSettingsPath(), 'utf8')).commands.bc).toBeUndefined()
   })
 
+  it('accepts digit-leading command names such as 2to3', async () => {
+    const target = path.join(home, '2to3.exe')
+    fs.writeFileSync(target, '')
+    expect(await apply({ name: '2to3', mode: 'custom', path: target })).toEqual({ ok: true, changed: true })
+    expect(JSON.parse(fs.readFileSync(commandSettingsPath(), 'utf8')).commands['2to3']).toEqual({ mode: 'custom', path: target })
+  })
+
   it('a custom path pointed at a missing file is still refused before any write', async () => {
     const value = await apply({ name: 'z9', mode: 'custom', path: path.join(home, 'no-such-binary.exe') })
     expect(value.ok).toBe(false)

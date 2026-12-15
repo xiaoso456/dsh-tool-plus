@@ -18,7 +18,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createWarmShell } from './bash-executor.ts'
-import { builtinOrigin } from './builtin-commands.ts'
+import { OMP_BUILTIN_CANDIDATES, builtinOrigin } from './builtin-commands.ts'
 import { readCommandSettings, shellQuote, type CommandOverride } from './command-config.ts'
 
 /** Where one row's code lives, as the panel labels it. */
@@ -49,17 +49,25 @@ export interface CommandCatalog {
 
 const SECTION = {
   builtins: '__TP_B__',
+  ompBuiltins: '__TP_O__',
   commands: '__TP_C__',
+  path: '__TP_P__',
   functions: '__TP_F__',
   aliases: '__TP_A__',
   end: '__TP_END__',
 } as const
 
+const OMP_PROBE_WORDS = OMP_BUILTIN_CANDIDATES.join(' ')
+
 const SCAN_SCRIPT = [
   `printf '%s\\n' '${SECTION.builtins}'`,
   'compgen -b',
+  `printf '%s\\n' '${SECTION.ompBuiltins}'`,
+  `for __c in ${OMP_PROBE_WORDS}; do [ "$(type -t "$__c" 2>/dev/null)" = "builtin" ] && printf '%s\\n' "$__c"; done`,
   `printf '%s\\n' '${SECTION.commands}'`,
-  'compgen -c | sort -u',
+  'compgen -c 2>/dev/null | sort -u',
+  `printf '%s\\n' '${SECTION.path}'`,
+  'printf \'%s\\n\' "$PATH"',
   `printf '%s\\n' '${SECTION.functions}'`,
   "declare -F 2>/dev/null | cut -d' ' -f3",
   `printf '%s\\n' '${SECTION.aliases}'`,
@@ -67,16 +75,19 @@ const SCAN_SCRIPT = [
   `printf '%s\\n' '${SECTION.end}'`,
 ].join('\n')
 
-/** Split the marker-delimited output into its four lists. */
+/** Split the marker-delimited output into its lists plus the shell's live `$PATH`. */
 export function parseScanOutput(output: string): {
   builtins: string[]
   commands: string[]
   functions: string[]
   aliases: string[]
+  pathValue?: string
 } {
   const sections: Record<string, string[]> = {
     [SECTION.builtins]: [],
+    [SECTION.ompBuiltins]: [],
     [SECTION.commands]: [],
+    [SECTION.path]: [],
     [SECTION.functions]: [],
     [SECTION.aliases]: [],
   }
@@ -93,21 +104,42 @@ export function parseScanOutput(output: string): {
   const aliases = sections[SECTION.aliases]
     .map(line => line.replace(/^alias\s+/, '').split('=', 1)[0] ?? '')
     .filter(name => name.length > 0)
+  const pathLine = sections[SECTION.path][0]
   return {
-    builtins: sections[SECTION.builtins] ?? [],
+    builtins: [...new Set([...(sections[SECTION.builtins] ?? []), ...(sections[SECTION.ompBuiltins] ?? [])])],
     commands: sections[SECTION.commands] ?? [],
     functions: [...new Set([...(sections[SECTION.functions] ?? []), ...aliases])],
     aliases,
+    ...(pathLine === undefined ? {} : { pathValue: pathLine }),
   }
 }
 
-/** Executable names visible on PATH, for the "system has the same name" badge. */
-function pathNames(): Set<string> {
+const WIN32_EXEC_EXTS = ['.exe', '.cmd', '.bat', '.com'] as const
+
+/** Split a shell `$PATH` string into host filesystem directories. */
+export function splitPathEntries(pathValue: string, platform: NodeJS.Platform = process.platform): string[] {
+  if (pathValue.length === 0) return []
+  if (platform === 'win32') {
+    const sep = pathValue.includes(';') ? ';' : ':'
+    return pathValue
+      .split(sep)
+      .map((dir) => {
+        const trimmed = dir.trim()
+        // Convert MSYS/Git-Bash `/c/Windows/System32` entries to `C:\Windows\System32`.
+        if (sep === ':' && /^\/[a-zA-Z](\/|$)/.test(trimmed)) {
+          return `${trimmed[1]!.toUpperCase()}:${trimmed.slice(2).replace(/\//g, '\\')}`
+        }
+        return trimmed
+      })
+      .filter((dir) => dir.length > 0)
+  }
+  return pathValue.split(':').map(dir => dir.trim()).filter(dir => dir.length > 0)
+}
+
+/** Enumerate executable command names visible on a shell's live `$PATH`. */
+export function scanPathExecutables(pathValue: string, platform: NodeJS.Platform = process.platform): string[] {
   const names = new Set<string>()
-  const raw = process.env.PATH ?? process.env.Path ?? ''
-  const separator = process.platform === 'win32' ? ';' : ':'
-  for (const dir of raw.split(separator)) {
-    if (dir.length === 0) continue
+  for (const dir of splitPathEntries(pathValue, platform)) {
     let entries: string[]
     try {
       entries = fs.readdirSync(dir)
@@ -115,22 +147,30 @@ function pathNames(): Set<string> {
       continue
     }
     for (const entry of entries) {
-      const lower = entry.toLowerCase()
-      names.add(lower)
-      const dot = lower.lastIndexOf('.')
-      if (dot > 0) names.add(lower.slice(0, dot))
+      if (platform === 'win32') {
+        const lower = entry.toLowerCase()
+        const matchedExt = WIN32_EXEC_EXTS.find(ext => lower.endsWith(ext))
+        if (matchedExt === undefined) continue
+        const stem = entry.slice(0, entry.length - matchedExt.length)
+        if (stem.length > 0) names.add(stem)
+      } else {
+        try {
+          const stat = fs.statSync(path.join(dir, entry))
+          if (stat.isFile() && (stat.mode & 0o111) !== 0) names.add(entry)
+        } catch {
+          // broken symlink or unreadable entry
+        }
+      }
     }
   }
-  return names
+  return [...names]
 }
 
 /** Whether PATH carries a binary with this name (Windows extensions included). */
-export function systemPathOf(name: string): string | undefined {
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com', ''] : ['']
-  const raw = process.env.PATH ?? process.env.Path ?? ''
-  const separator = process.platform === 'win32' ? ';' : ':'
-  for (const dir of raw.split(separator)) {
-    if (dir.length === 0) continue
+export function systemPathOf(name: string, pathValue?: string): string | undefined {
+  const exts = process.platform === 'win32' ? [...WIN32_EXEC_EXTS, ''] : ['']
+  const raw = pathValue ?? process.env.PATH ?? process.env.Path ?? ''
+  for (const dir of splitPathEntries(raw)) {
     for (const ext of exts) {
       const candidate = path.join(dir, name + ext)
       try {
@@ -173,8 +213,14 @@ export function buildCatalog(
   for (const name of functions) {
     if (byName.has(name)) continue
     const override = overrides[name]
+    const isPluginAdded = builtinOrigin(name) === 'new'
+    const sys = isPluginAdded ? system(name) : undefined
     if (override?.mode === 'custom' && override.path !== undefined) {
-      byName.set(name, { name, origin: 'custom', active: 'custom', customPath: override.path })
+      byName.set(name, { name, origin: 'custom', active: 'custom', customPath: override.path, ...(sys === undefined ? {} : { systemPath: sys }) })
+    } else if (isPluginAdded && override?.mode === 'system') {
+      byName.set(name, { name, origin: 'sys', active: 'system', ...(sys === undefined ? {} : { systemPath: sys }) })
+    } else if (isPluginAdded) {
+      byName.set(name, { name, origin: 'new', active: 'builtin', ...(sys === undefined ? {} : { systemPath: sys }) })
     } else {
       byName.set(name, { name, origin: 'fn', active: 'function' })
     }
@@ -247,8 +293,18 @@ export async function scanCommands(force = false): Promise<CommandCatalog> {
   const started = Date.now()
   const output = await runScript(SCAN_SCRIPT, 30_000)
   const parsed = parseScanOutput(output)
+  const effectivePath = parsed.pathValue ?? process.env.PATH ?? process.env.Path ?? ''
+  const mergedCommands = [...new Set([...parsed.commands, ...scanPathExecutables(effectivePath)])]
   const settings = readCommandSettings()
-  const catalog = { ...buildCatalog(parsed, settings.commands), scanMs: Date.now() - started, scannedAt: Date.now() }
+  const catalog = {
+    ...buildCatalog(
+      { ...parsed, commands: mergedCommands },
+      settings.commands,
+      (name) => systemPathOf(name, effectivePath),
+    ),
+    scanMs: Date.now() - started,
+    scannedAt: Date.now(),
+  }
   cached = catalog
   return catalog
 }

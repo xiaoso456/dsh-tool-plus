@@ -43,9 +43,22 @@ describe('buildCommandScript', () => {
       },
     }
     expect(buildCommandScript(settings)).toEqual([
-      'enable -n bc 2>/dev/null || true',
+      'enable -n bc 2>/dev/null || true; unset -f bc 2>/dev/null || true',
       'z7() { \'D:/Program Files/7z.exe\' -mx=9 "$@"; }',
       'zip() { D:/tools/zip.exe "$@"; }',
+    ])
+  })
+
+  it('supports digit-leading and hyphenated command names', () => {
+    const settings: CommandSettings = {
+      commands: {
+        '2to3': { mode: 'custom', path: 'C:/Python/2to3.exe' },
+        'agy-proxy': { mode: 'custom', path: 'D:/tools/agy-proxy.exe' },
+      },
+    }
+    expect(buildCommandScript(settings)).toEqual([
+      '2to3() { C:/Python/2to3.exe "$@"; }',
+      'agy-proxy() { D:/tools/agy-proxy.exe "$@"; }',
     ])
   })
 

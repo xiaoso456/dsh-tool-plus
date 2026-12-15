@@ -37,9 +37,20 @@ const ROW_H = 34
 /** What a command does when the user has not overridden it. */
 function defaultActiveOf(entry: CommandEntryValue): CommandEntryValue['active'] {
   if (entry.origin === 'custom') return 'custom'
-  if (entry.origin === 'sys') return 'system'
+  if (entry.origin === 'sys') return 'path'
   if (entry.origin === 'fn') return 'function'
   return 'builtin'
+}
+
+/** Whether this command has a plugin builtin implementation to select or restore. */
+function hasBuiltin(entry: CommandEntryValue): boolean {
+  return entry.origin === 'new' || entry.origin === 'omp' || entry.origin === 'bash'
+    || (entry.origin === 'sys' && entry.active === 'system')
+}
+
+/** Whether this command resolves to a system binary on PATH. */
+function hasSystem(entry: CommandEntryValue): boolean {
+  return entry.origin === 'sys' || entry.systemPath !== undefined
 }
 
 /** Whether this command runs the way its origin implies, or was pointed elsewhere. */
@@ -211,7 +222,7 @@ html[data-tp-pointer] .tpc-input:focus-visible{outline:none}
 .tpc-impactRow b{font-weight:400;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--tpc-ink-accent)}
 .tpc-impactRow em{margin-left:auto;font-style:normal;font-size:var(--tpc-fs-xs);color:var(--dsw-alias-label-secondary)}
 .tpc-console{margin:0;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-top-color:color-mix(in srgb,var(--dsw-alias-label-primary) 14%,transparent);border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,var(--dsw-alias-bg-layer-1));padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--tpc-fs-sm);line-height:1.7;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere;min-height:74px;max-height:180px;overflow-y:auto}
-.tpc-detailScroll .tpc-console{flex:none;height:74px;max-height:none}
+.tpc-detailScroll .tpc-console{flex:1 1 auto;min-height:140px;height:auto;max-height:none}
 .tpc-formField{display:flex;flex-direction:column;gap:5px}
 .tpc-formLabel{font-size:var(--tpc-fs-sm);color:var(--dsw-alias-label-tertiary)}
 .tpc-formHint{font-size:var(--tpc-fs-xs);line-height:17px;color:var(--dsw-alias-label-tertiary)}
@@ -237,7 +248,11 @@ function injectCss(): void {
   if (cssInjected || typeof document === 'undefined') return
   cssInjected = true
   installFocusModality()
-  if (document.querySelector('style[data-plugin-css="tool-plus-commands"]') !== null) return
+  const existing = document.querySelector('style[data-plugin-css="tool-plus-commands"]')
+  if (existing !== null) {
+    existing.textContent = CSS
+    return
+  }
   const tag = document.createElement('style')
   tag.dataset.plugin = '@xiaoso/dsh-tool-plus'
   tag.dataset.pluginCss = 'tool-plus-commands'
@@ -268,7 +283,7 @@ function activeLabel(t: Translate, entry: CommandEntryValue): string {
 
 /** Where this row is implemented, shown under the name. */
 function implPathOf(entry: CommandEntryValue): string {
-  if (entry.origin === 'new') return '@xiaoso/dsh-tool-plus'
+  if (entry.origin === 'new') return '@xiaoso/dsh-tool-plus-cmds'
   if (entry.origin === 'omp') return '@oh-my-pi/pi-natives (crates/builtins/src)'
   if (entry.origin === 'bash') return '@oh-my-pi/pi-natives (crates/shell/src/builtins)'
   if (entry.origin === 'custom') return entry.customPath ?? ''
@@ -277,9 +292,10 @@ function implPathOf(entry: CommandEntryValue): string {
 }
 
 /** Which source answers for this command right now, as the segment models it. */
-function modeOf(entry: CommandEntryValue): 'builtin' | 'system' | 'custom' {
+function modeOf(entry: CommandEntryValue): 'builtin' | 'system' | 'custom' | 'function' {
   if (entry.active === 'custom') return 'custom'
   if (entry.active === 'system' || entry.active === 'path') return 'system'
+  if (entry.active === 'function') return 'function'
   return 'builtin'
 }
 
@@ -288,7 +304,7 @@ function shortPathOf(entry: CommandEntryValue): string {
   if (entry.origin === 'custom') return entry.customPath ?? ''
   if (entry.origin === 'sys') return entry.systemPath ?? 'PATH'
   if (entry.origin === 'fn') return '~/.bashrc'
-  if (entry.origin === 'new') return '@xiaoso/dsh-tool-plus'
+  if (entry.origin === 'new') return '@xiaoso/dsh-tool-plus-cmds'
   if (entry.origin === 'omp') return 'omp-builtins'
   return 'omp-shell'
 }
@@ -310,7 +326,7 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Filter>('builtin')
   const [selected, setSelected] = useState<string | null>(null)
-  const [mode, setMode] = useState<'builtin' | 'system' | 'custom'>('builtin')
+  const [mode, setMode] = useState<'builtin' | 'system' | 'custom' | 'function'>('builtin')
   const [customPath, setCustomPath] = useState('')
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
@@ -392,13 +408,13 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
     return out
   }, [entries])
 
-  const conflictCount = useMemo(() => entries.filter(entry => entry.systemPath !== undefined).length, [entries])
+  const conflictCount = useMemo(() => entries.filter(entry => (entry.origin !== 'sys' || entry.active === 'system') && entry.systemPath !== undefined).length, [entries])
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return entries.filter(entry => {
       if (filter === 'builtin' && entry.origin !== 'new' && entry.origin !== 'omp' && entry.origin !== 'bash') return false
-      if (filter === 'conflict' && entry.systemPath === undefined) return false
+      if (filter === 'conflict' && ((entry.origin === 'sys' && entry.active !== 'system') || entry.systemPath === undefined)) return false
       if (filter !== 'all' && filter !== 'builtin' && filter !== 'conflict' && entry.origin !== filter) return false
       if (needle.length === 0) return true
       return entry.name.toLowerCase().includes(needle)
@@ -642,7 +658,7 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
       setAddError(t('cmdAddRequired'))
       return
     }
-    if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name)) {
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
       setAddError(t('cmdAddInvalidName'))
       return
     }
@@ -689,8 +705,9 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
   const nextLabel = selectedEntry === null ? ''
     : mode === 'custom' ? (customPath.trim().length > 0 ? customPath.trim() : t('cmdModeCustom'))
       : mode === 'system' ? (selectedEntry.systemPath ?? t('cmdModeSystem'))
-        : t('cmdModeBuiltin')
-  const currentMode: 'builtin' | 'system' | 'custom' = selectedEntry === null ? 'builtin' : modeOf(selectedEntry)
+        : mode === 'function' ? t('cmdActiveFunction')
+          : t('cmdModeBuiltin')
+  const currentMode: 'builtin' | 'system' | 'custom' | 'function' = selectedEntry === null ? 'builtin' : modeOf(selectedEntry)
 
   // 进场走 transition：第一帧必须真的画在初始态，第二帧再放开，否则浏览器会把
   // 「初始态 → 终态」合并成一帧，动画根本不播。减弱动效下直接跳过。
@@ -919,14 +936,14 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
                               <button
                                 type="button"
                                 className={'tpc-btn' + (dirty ? ' tpc-btnPrimary' : '')}
-                                disabled={!writable || saving || !dirty || (mode === 'custom' && customPath.trim().length === 0) || (mode === 'system' && selectedEntry.systemPath === undefined)}
-                                onClick={() => { void apply(selectedEntry.name, mode, mode === 'custom' ? customPath.trim() : undefined) }}
+                                disabled={!writable || saving || !dirty || mode === 'function' || (mode === 'custom' && customPath.trim().length === 0) || (mode === 'system' && !hasSystem(selectedEntry)) || (mode === 'builtin' && !hasBuiltin(selectedEntry))}
+                                onClick={() => { if (mode !== 'function') void apply(selectedEntry.name, mode, mode === 'custom' ? customPath.trim() : undefined) }}
                               >
                                 {saving ? t('cmdSaving') : t('cmdSave')}
                               </button>
                               {selectedEntry.origin === 'custom'
                                 ? <button type="button" className="tpc-btn tpc-btnDanger" disabled={!writable || saving} onClick={() => setRemoveConfirm(true)}>{t('cmdRemove')}</button>
-                                : selectedEntry.active === 'builtin'
+                                : !overridden(selectedEntry)
                                   ? null
                                   : <button type="button" className="tpc-btn" disabled={!writable || saving} onClick={() => { void apply(selectedEntry.name, 'builtin') }}>{t('cmdReset')}</button>}
                               <button type="button" className="tpc-btn" disabled={probing} onClick={() => { void runProbe() }}>{probing ? t('cmdProbing') : t('cmdProbe')}</button>
@@ -947,8 +964,8 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
                       <div className="tpc-field">
                         <span className="tpc-fieldLabel">{t('cmdUse')}</span>
                         <div className="tpc-seg" role="group" aria-label={t('cmdUse')}>
-                          {selectedEntry.origin === 'custom' ? null : <button type="button" className="tpc-segBtn" aria-pressed={mode === 'builtin'} disabled={!writable || saving} onClick={() => setMode('builtin')}>{t('cmdModeBuiltin')}</button>}
-                          <button type="button" className="tpc-segBtn" aria-pressed={mode === 'system'} disabled={!writable || saving || selectedEntry.systemPath === undefined} onClick={() => setMode('system')}>{t('cmdModeSystem')}</button>
+                          {hasBuiltin(selectedEntry) ? <button type="button" className="tpc-segBtn" aria-pressed={mode === 'builtin'} disabled={!writable || saving} onClick={() => setMode('builtin')}>{t('cmdModeBuiltin')}</button> : null}
+                          <button type="button" className="tpc-segBtn" aria-pressed={mode === 'system'} disabled={!writable || saving || !hasSystem(selectedEntry)} onClick={() => setMode('system')}>{t('cmdModeSystem')}</button>
                           <button type="button" className="tpc-segBtn" aria-pressed={mode === 'custom'} disabled={!writable || saving} onClick={() => setMode('custom')}>{t('cmdModeCustom')}</button>
                         </div>
                         {selectedEntry.origin === 'custom' ? <p className="tpc-note">{t('cmdCustomNoBuiltin')}</p> : null}
@@ -973,7 +990,7 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
                           <span className="tpc-formHint">{t('cmdPathHint')}</span>
                         </div>
                       </Collapse>
-                      {mode === 'system' && selectedEntry.systemPath === undefined
+                      {mode === 'system' && !hasSystem(selectedEntry)
                         ? <p className="tpc-note">{t('cmdNoSystemTwin')}</p>
                         : null}
 
@@ -993,8 +1010,14 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
                         <dd>{implPathOf(selectedEntry)}</dd>
                         <dt>{t('cmdSource')}</dt>
                         <dd>{originLabel(t, selectedEntry.origin)}</dd>
-                        <dt>{t('cmdShadow')}</dt>
-                        <dd>{selectedEntry.systemPath === undefined ? t('cmdNoShadow') : fill(t('cmdShadowAt'), { path: selectedEntry.systemPath })}</dd>
+                        {selectedEntry.origin !== 'sys' || selectedEntry.active === 'system'
+                          ? (
+                            <>
+                              <dt>{t('cmdShadow')}</dt>
+                              <dd>{selectedEntry.systemPath === undefined ? t('cmdNoShadow') : fill(t('cmdShadowAt'), { path: selectedEntry.systemPath })}</dd>
+                            </>
+                          )
+                          : null}
                         <dt>{t('cmdActive')}</dt>
                         <dd>{activeLabel(t, selectedEntry)}</dd>
                       </dl>

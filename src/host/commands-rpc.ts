@@ -33,7 +33,7 @@ function applyPayload(payload: unknown): CommandApplyPayload | undefined {
   const record = payload as Record<string, unknown>
   const name = record.name
   const mode = record.mode
-  if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name)) return undefined
+  if (typeof name !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) return undefined
   if (mode !== 'builtin' && mode !== 'system' && mode !== 'custom') return undefined
   const path = typeof record.path === 'string' ? record.path : undefined
   if (mode === 'custom' && (path === undefined || path.trim().length === 0)) return undefined

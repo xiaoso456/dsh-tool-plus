@@ -165,9 +165,9 @@ function orderedEntries(settings: CommandSettings): Array<[string, CommandOverri
 export function buildCommandScript(settings: CommandSettings): string[] {
   const lines: string[] = []
   for (const [name, override] of orderedEntries(settings)) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) continue
     if (override.mode === 'system') {
-      lines.push(`enable -n ${name} 2>/dev/null || true`)
+      lines.push(`enable -n ${name} 2>/dev/null || true; unset -f ${name} 2>/dev/null || true`)
     } else if (override.mode === 'custom' && override.path !== undefined) {
       const command = [shellQuote(override.path), ...(override.args ?? []).map(shellQuote)].join(' ')
       lines.push(`${name}() { ${command} \"$@\"; }`)
