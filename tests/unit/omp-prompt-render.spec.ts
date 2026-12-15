@@ -118,6 +118,12 @@ describe('全工具 md × sanitize × 变量矩阵（同类问题全面守卫）
     // replace 原生描述（OMP 19.6.0）已移除「改前没读过就报错」假承诺，只保留行为指引。
     expect(editDescription('replace')).toContain('MUST read file at least once in conversation before editing.')
     expect(editDescription('replace')).not.toContain('Tool errors on edit before read.')
+    // apply_patch 原生描述提到独立工具名 `apply_patch`，DSH 注册的工具名始终为 `edit`。
+    const rawApplyPatch = editDescription('apply_patch')
+    expect(rawApplyPatch).toContain('call `apply_patch` directly')
+    const sanitizedApplyPatch = sanitizeApplyPatchPrompt(rawApplyPatch)
+    expect(sanitizedApplyPatch).toContain('call `edit` directly')
+    expect(sanitizedApplyPatch).not.toContain('call `apply_patch` directly')
   })
 
   it('全工具 md 与全部 5 种编辑模式渲染后无 {{ / {% 残留，且应剔除的 OMP 提法不出现', () => {

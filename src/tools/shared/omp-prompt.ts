@@ -127,8 +127,15 @@ export function sanitizeWritePrompt(text: string): string {
 export function sanitizePatchPrompt(text: string): string {
   return text.trim()
 }
+/**
+ * apply_patch 原生描述（OMP 19.6.0 `editDescription('apply_patch')`）：
+ * DSH 注册的工具名始终为 `edit`（不存在独立 `apply_patch` 工具），把
+ * "call `apply_patch` directly" 改写为 "call `edit` directly"，避免模型按字面调错工具名。
+ */
 export function sanitizeApplyPatchPrompt(text: string): string {
-  return text.trim()
+  return text
+    .replace('call `apply_patch` directly', 'call `edit` directly')
+    .trim()
 }
 /**
  * replace 原生描述（OMP 19.6.0 `editDescription('replace')`）：上游已移除
