@@ -122,7 +122,7 @@ e2e/tsconfig.json            独立配置，不进主 tsconfig 的 include（主
 ## 内置与兜底 shell 命令
 
 - **内建命令**：OMP v19.6.0 的 `omp-shell` 原生内建了常用 POSIX / GNU 工具（含 `awk`、`perl`、`sed`、`grep`、`jq`、`strings` 等）。
-- **独立兜底多调用 CLI（`crates/dsh-cmds/`）**：原 18 条自建命令（`bc`、`envsubst`、`free`、`gunzip`、`gzip`、`hd`、`hexdump`、`rev`、`tree`、`unxz`、`unzstd`、`uuidgen`、`xz`、`xzcat`、`zcat`、`zip`、`zstd`、`zstdcat`）已解耦抽离为独立 Rust crate，与 `@oh-my-pi/pi-natives` 零耦合，经 `.github/workflows/dsh-cmds.yml` + `scripts/build-dsh-cmds-packages.mjs` 以 6 平台 npm `optionalDependencies`（`@xiaoso/dsh-cmds-<platform>-<arch>`，零 `postinstall`）分发。
+- **独立兜底多调用 CLI（`crates/dsh-cmds/`）**：原 18 条自建命令（`bc`、`envsubst`、`free`、`gunzip`、`gzip`、`hd`、`hexdump`、`rev`、`tree`、`unxz`、`unzstd`、`uuidgen`、`xz`、`xzcat`、`zcat`、`zip`、`zstd`、`zstdcat`）已解耦抽离为独立 Rust crate，与 `@oh-my-pi/pi-natives` 零耦合，经 `.github/workflows/dsh-cmds.yml` + `scripts/build-dsh-cmds-packages.mjs` 打成单个跨平台 npm 包（`@xiaoso/dsh-tool-plus-cmds`，内嵌 6 平台 `bin/<platform>-<arch>/dsh-cmds(.exe)`，零 `postinstall`）分发。
 - **Shell 兜底注入（`src/tools/bash/dsh-cmds.ts`）**：通过 shell snapshot 仅在 `command -v <cmd>` 缺失（及 Windows `system32/tree.com`）时定义同名转发函数；不覆盖用户自装工具，且优先级低于命令面板的自定义覆盖（`commandOverridesSnippet`）。`docs/shell-commands/` 保留为命令行为参考文档。
 
 ## 代码要求

@@ -1,11 +1,14 @@
+import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
 import {
   DSH_CMDS_COMMANDS,
-  dshCmdsPackageName,
+  DSH_CMDS_PACKAGE,
+  dshCmdsBinaryRelativePath,
   renderDshCmdsFallbackSnippet,
   resetDshCmdsCache,
   resolveDshCmdsBinary,
@@ -27,10 +30,11 @@ describe('dsh-cmds module', () => {
     expect(DSH_CMDS_COMMANDS).not.toContain('strings')
   })
 
-  it('computes platform optionalDependencies package names', () => {
-    expect(dshCmdsPackageName('win32', 'x64')).toBe('@xiaoso/dsh-cmds-win32-x64')
-    expect(dshCmdsPackageName('darwin', 'arm64')).toBe('@xiaoso/dsh-cmds-darwin-arm64')
-    expect(dshCmdsPackageName('linux', 'x64')).toBe('@xiaoso/dsh-cmds-linux-x64')
+  it('computes single-package binary paths for all target platforms', () => {
+    expect(DSH_CMDS_PACKAGE).toBe('@xiaoso/dsh-tool-plus-cmds')
+    expect(dshCmdsBinaryRelativePath('win32', 'x64')).toBe('bin/win32-x64/dsh-cmds.exe')
+    expect(dshCmdsBinaryRelativePath('darwin', 'arm64')).toBe('bin/darwin-arm64/dsh-cmds')
+    expect(dshCmdsBinaryRelativePath('linux', 'x64')).toBe('bin/linux-x64/dsh-cmds')
   })
 
   it('honors DSH_CMDS_BIN override and empty-string disable', () => {
@@ -56,6 +60,61 @@ describe('dsh-cmds module', () => {
     const posixSnippet = renderDshCmdsFallbackSnippet('/usr/local/bin/dsh-cmds', { platform: 'linux' })
     expect(posixSnippet).not.toContain('system32/tree.com')
     expect(posixSnippet).toContain('command -v tree >/dev/null 2>&1 || tree() { /usr/local/bin/dsh-cmds tree "$@"; }')
+  })
+
+  it('assembles a single cross-platform npm package and rejects incomplete target sets by default', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-cmds-pack-spec-'))
+    const binsDir = path.join(tmp, 'bins')
+    const outDir = path.join(tmp, 'out')
+    const targets = [
+      ['darwin', 'arm64', 'dsh-cmds'],
+      ['darwin', 'x64', 'dsh-cmds'],
+      ['linux', 'arm64', 'dsh-cmds'],
+      ['linux', 'x64', 'dsh-cmds'],
+      ['win32', 'arm64', 'dsh-cmds.exe'],
+      ['win32', 'x64', 'dsh-cmds.exe'],
+    ] as const
+    try {
+      // Incomplete set must fail without --allow-partial.
+      fs.mkdirSync(path.join(binsDir, 'win32-x64'), { recursive: true })
+      fs.writeFileSync(path.join(binsDir, 'win32-x64', 'dsh-cmds.exe'), 'fake-exe')
+      expect(() =>
+        execFileSync(process.execPath, [
+          'scripts/build-dsh-cmds-packages.mjs',
+          '--binaries-dir', binsDir,
+          '--out-dir', outDir,
+          '--version', '0.1.0',
+        ], { stdio: 'pipe' }),
+      ).toThrow()
+
+      // Populate all 6 targets and verify the emitted single package layout.
+      for (const [platform, arch, exe] of targets) {
+        const dir = path.join(binsDir, `${platform}-${arch}`)
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, exe), `fake-${platform}-${arch}`)
+      }
+      execFileSync(process.execPath, [
+        'scripts/build-dsh-cmds-packages.mjs',
+        '--binaries-dir', binsDir,
+        '--out-dir', outDir,
+        '--version', '0.1.0',
+      ], { stdio: 'pipe' })
+
+      const pkgDir = path.join(outDir, 'dsh-tool-plus-cmds')
+      const manifest = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'))
+      expect(manifest.name).toBe('@xiaoso/dsh-tool-plus-cmds')
+      expect(manifest.version).toBe('0.1.0')
+      expect(manifest.os).toBeUndefined()
+      expect(manifest.cpu).toBeUndefined()
+
+      const mod = await import(pathToFileURL(path.join(pkgDir, 'index.mjs')).href)
+      for (const [platform, arch, exe] of targets) {
+        expect(mod.resolveBinary(platform, arch)).toBe(path.join(pkgDir, 'bin', `${platform}-${arch}`, exe))
+      }
+      expect(mod.resolveBinary('freebsd', 'x64')).toBeUndefined()
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })
 

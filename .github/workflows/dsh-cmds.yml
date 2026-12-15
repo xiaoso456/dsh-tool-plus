@@ -7,11 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish platform packages to npm"
+        description: "Publish @xiaoso/dsh-tool-plus-cmds to npm"
         type: boolean
         default: false
       version:
         description: "Override package version (defaults to Cargo.toml version)"
+        type: string
+        default: ""
+      tag:
+        description: "Optional npm dist-tag (auto-defaults to beta for prerelease versions)"
         type: string
         default: ""
 
@@ -32,31 +36,37 @@ jobs:
             target: aarch64-apple-darwin
             runner: macos-14
             ext: ""
+            run_tests: true
           - platform: darwin
             arch: x64
             target: x86_64-apple-darwin
-            runner: macos-13
+            runner: macos-14
             ext: ""
+            run_tests: false
           - platform: linux
             arch: x64
             target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
             ext: ""
+            run_tests: true
           - platform: linux
             arch: arm64
             target: aarch64-unknown-linux-gnu
             runner: ubuntu-22.04-arm
             ext: ""
+            run_tests: true
           - platform: win32
             arch: x64
             target: x86_64-pc-windows-msvc
             runner: windows-2022
             ext: ".exe"
+            run_tests: true
           - platform: win32
             arch: arm64
             target: aarch64-pc-windows-msvc
             runner: windows-11-arm
             ext: ".exe"
+            run_tests: true
 
     steps:
       - uses: actions/checkout@v4
@@ -65,43 +75,25 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
       - name: Run Rust unit & CLI tests
+        if: matrix.run_tests
         run: cargo test --manifest-path crates/dsh-cmds/Cargo.toml
 
       - name: Build release binary
         run: cargo build --release --manifest-path crates/dsh-cmds/Cargo.toml --target ${{ matrix.target }}
 
-      - name: Package npm platform tarball
-        shell: bash
-        run: |
-          VERSION_ARG=""
-          if [[ -n "${{ inputs.version }}" ]]; then
-            VERSION_ARG="--version ${{ inputs.version }}"
-          elif [[ "${GITHUB_REF_NAME}" == dsh-cmds-v* ]]; then
-            VERSION_ARG="--version ${GITHUB_REF_NAME#dsh-cmds-v}"
-          fi
-          node scripts/build-dsh-cmds-packages.mjs \
-            --platform "${{ matrix.platform }}" \
-            --arch "${{ matrix.arch }}" \
-            --binary "crates/dsh-cmds/target/${{ matrix.target }}/release/dsh-cmds${{ matrix.ext }}" \
-            --out-dir dist/dsh-cmds-npm \
-            ${VERSION_ARG}
-
       - uses: actions/upload-artifact@v4
         with:
-          name: dsh-cmds-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/dsh-cmds-npm/dsh-cmds-${{ matrix.platform }}-${{ matrix.arch }}
+          name: dsh-cmds-bin-${{ matrix.platform }}-${{ matrix.arch }}
+          path: crates/dsh-cmds/target/${{ matrix.target }}/release/dsh-cmds${{ matrix.ext }}
 
-  publish:
-    name: Publish 6 platform packages to npm
+  package-and-publish:
+    name: Assemble & publish @xiaoso/dsh-tool-plus-cmds
     needs: build
-    if: startsWith(github.ref, 'refs/tags/dsh-cmds-v') || inputs.publish == true
     runs-on: ubuntu-22.04
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -109,14 +101,52 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: dsh-cmds-*
-          path: dist/dsh-cmds-npm
+          pattern: dsh-cmds-bin-*
+          path: dist/dsh-cmds-raw
 
-      - name: Publish packages
+      - name: Organize platform binaries and assemble single npm package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/dsh-cmds-bins
+          for dir in dist/dsh-cmds-raw/dsh-cmds-bin-*; do
+            target="${dir##*dsh-cmds-bin-}"
+            mkdir -p "dist/dsh-cmds-bins/$target"
+            cp "$dir"/* "dist/dsh-cmds-bins/$target/"
+          done
+
+          VERSION_ARG=""
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VERSION_ARG="--version ${{ inputs.version }}"
+          elif [[ "${GITHUB_REF_NAME}" == dsh-cmds-v* ]]; then
+            VERSION_ARG="--version ${GITHUB_REF_NAME#dsh-cmds-v}"
+          fi
+
+          node scripts/build-dsh-cmds-packages.mjs \
+            --binaries-dir dist/dsh-cmds-bins \
+            --out-dir dist/dsh-cmds-npm \
+            ${VERSION_ARG}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-tool-plus-cmds-npm-package
+          path: dist/dsh-cmds-npm/dsh-tool-plus-cmds
+
+      - name: Publish @xiaoso/dsh-tool-plus-cmds to npm
+        if: startsWith(github.ref, 'refs/tags/dsh-cmds-v') || inputs.publish == true
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          for dir in dist/dsh-cmds-npm/*; do
-            echo "Publishing $dir ..."
-            npm publish "$dir" --access public --provenance
-          done
+          set -euo pipefail
+          PKG_DIR="dist/dsh-cmds-npm/dsh-tool-plus-cmds"
+          PKG_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('$PKG_DIR/package.json','utf8')).version")"
+          TAG="${{ inputs.tag }}"
+          if [[ -z "$TAG" && "$PKG_VERSION" == *-* ]]; then
+            TAG="beta"
+          fi
+          TAG_ARGS=()
+          if [[ -n "$TAG" ]]; then
+            TAG_ARGS=(--tag "$TAG")
+          fi
+          echo "Publishing @xiaoso/dsh-tool-plus-cmds@$PKG_VERSION ${TAG_ARGS[*]:-} ..."
+          npm publish "$PKG_DIR" --access public --provenance "${TAG_ARGS[@]}"

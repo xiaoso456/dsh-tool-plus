@@ -9,8 +9,9 @@
  *
  * Design invariants:
  * - Zero coupling to `@oh-my-pi/pi-natives`: `dsh-cmds` is an ordinary native
- *   executable distributed via platform-specific npm `optionalDependencies`
- *   (`@xiaoso/dsh-cmds-<platform>-<arch>`), with zero `postinstall` scripts.
+ *   executable distributed via a single cross-platform npm package
+ *   (`@xiaoso/dsh-tool-plus-cmds`, layout `bin/<platform>-<arch>/dsh-cmds(.exe)`),
+ *   with zero `postinstall` scripts.
  * - Non-intrusive fallback: shell functions are only defined when `command -v`
  *   finds no existing command (plus Windows `system32/tree.com`, which is not
  *   Unix `tree`). Any user-installed GNU/BSD binary or Command Panel override
@@ -64,20 +65,22 @@ function binaryFilename(platform: NodeJS.Platform): string {
   return platform === 'win32' ? 'dsh-cmds.exe' : 'dsh-cmds'
 }
 
-/** Platform package name following the npm optionalDependencies convention. */
-export function dshCmdsPackageName(
+/** Single cross-platform npm package bundling all 6 `dsh-cmds` binaries. */
+export const DSH_CMDS_PACKAGE = '@xiaoso/dsh-tool-plus-cmds'
+
+/** Relative binary path inside {@link DSH_CMDS_PACKAGE} for a target platform/arch. */
+export function dshCmdsBinaryRelativePath(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): string {
-  return `@xiaoso/dsh-cmds-${platform}-${arch}`
+  return path.posix.join('bin', `${platform}-${arch}`, binaryFilename(platform))
 }
 
-function resolveFromOptionalPackage(platform: NodeJS.Platform, arch: string): string | undefined {
-  const pkgName = dshCmdsPackageName(platform, arch)
+function resolveFromBundledPackage(platform: NodeJS.Platform, arch: string): string | undefined {
   try {
     const req = createRequire(import.meta.url)
-    const pkgJsonPath = req.resolve(`${pkgName}/package.json`)
-    const candidate = path.join(path.dirname(pkgJsonPath), 'bin', binaryFilename(platform))
+    const pkgJsonPath = req.resolve(`${DSH_CMDS_PACKAGE}/package.json`)
+    const candidate = path.join(path.dirname(pkgJsonPath), 'bin', `${platform}-${arch}`, binaryFilename(platform))
     return isRegularFile(candidate) ? candidate : undefined
   } catch {
     return undefined
@@ -103,7 +106,7 @@ let cachedBinary: string | null | undefined
 /**
  * Locate the `dsh-cmds` binary in precedence order:
  * 1. `DSH_CMDS_BIN` environment variable (explicit override; empty string disables).
- * 2. Platform optional package `@xiaoso/dsh-cmds-<platform>-<arch>/bin/dsh-cmds(.exe)`.
+ * 2. Cross-platform package `@xiaoso/dsh-tool-plus-cmds/bin/<platform>-<arch>/dsh-cmds(.exe)`.
  * 3. Local Rust build output `crates/dsh-cmds/target/{release,debug}/dsh-cmds(.exe)`.
  */
 export function resolveDshCmdsBinary(options?: ResolveDshCmdsOptions): string | undefined {
@@ -121,7 +124,7 @@ export function resolveDshCmdsBinary(options?: ResolveDshCmdsOptions): string | 
     const explicit = env.DSH_CMDS_BIN.trim()
     resolved = explicit.length > 0 && isRegularFile(explicit) ? explicit : undefined
   } else {
-    resolved = resolveFromOptionalPackage(platform, arch) ?? resolveFromLocalCheckout(platform)
+    resolved = resolveFromBundledPackage(platform, arch) ?? resolveFromLocalCheckout(platform)
   }
 
   if (isDefaultCall) cachedBinary = resolved ?? null
