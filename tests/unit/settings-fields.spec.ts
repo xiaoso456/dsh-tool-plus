@@ -89,13 +89,19 @@ describe('fields vs settings schema', () => {
     const tab = TOOL_PLUS_TABS[TOOL_PLUS_TABS.length - 1]
     // 常驻：tab 表里始终有一项，与当前有无开着的实验功能无关。
     expect(tab?.id).toBe('experimental')
-    expect(tab?.fields).toEqual(['writeBackend', 'writeRetryEnabled', 'writeRetryCount', 'multiEditPreflight', 'detailedMatchFailure'])
-    // 写通道默认 DSH 原子写；重试只重试可恢复的竞争，默认开；预检改行为，默认关。
+    expect(tab?.fields).toEqual(['writeBackend', 'writeRetryEnabled', 'writeRetryCount'])
+    // 写通道默认 DSH 原子写；重试只重试可恢复的竞争，默认开。
     expect(toolPlusField('writeBackend')?.default).toBe('dsh')
     expect(toolPlusField('writeRetryEnabled')?.default).toBe(true)
     expect(toolPlusField('writeRetryCount')?.default).toBe(3)
-    expect(toolPlusField('multiEditPreflight')?.default).toBe(false)
-    expect(toolPlusField('detailedMatchFailure')?.default).toBe(true)
+    // editMode 覆盖原生全部 5 种编辑模式（含 19.6.0 sloppy）
+    expect(toolPlusField('editMode')?.options?.map(opt => opt.value)).toEqual([
+      'replace',
+      'patch',
+      'hashline',
+      'apply_patch',
+      'sloppy',
+    ])
   })
 
   it('每个实验项都有悬浮说明', () => {

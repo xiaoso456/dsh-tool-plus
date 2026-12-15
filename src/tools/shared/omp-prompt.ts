@@ -1,18 +1,12 @@
 /**
  * OMP prompt.md → DSH tool description 适配层（verbatim md 不动，适配在此）。
  *
- * OMP 的 prompts/tools/*.md 用 Handlebars 条件渲染，DSH 的 defineTool
- * description 是静态字符串，这里提供：
- * - `renderOmpPrompt`：完全委托 OMP 自家引擎（@oh-my-pi/pi-utils 的
- *   prompt.render = 结构化 Handlebars 解析 + post-render format 后处理，
- *   与上游 read.ts 渲染工具描述同一条管线）。按「移植绝不允许第二套实现」
- *   （notebook T10-1 同类教训）：自写 regex 渲染器已删除——其全文懒匹配
- *   会跨条件边界吞并并在真值分支残留孤立 `{{/if}}`（2026-08-28 tools:sdk
- *   "malformed prompt variable" 事故根源）。strict:false → 未传变量按 falsy
- *   取 else 分支；畸形模板 compile 期抛错（注册期 fail-loud）。
- * - `sanitizeOmpPrompt`：按工具剔除 DSH 不适用的 OMP 提法（内部协议
- *   artifact:// ssh:// memory:// xd://、browser、scout/Task 子代理、inspect_image），
- *   全部剔除点记录在 step.md「提示词接入」节；md 源文件保持 verbatim 不变。
+ * OMP 19.6.0 的 prompts/tools/*.md 使用 Jinja2 风格条件渲染（`{% if %}`），
+ * DSH 的 defineTool description 是静态字符串，这里提供：
+ * - `renderOmpPrompt`：完全委托 OMP 自家引擎（`@oh-my-pi/pi-utils` 的
+ *   `prompt.render`）。未传变量按 falsy 取 else 分支；畸形模板 compile 期抛错。
+ * - `sanitize*Prompt`：按工具剔除 DSH 不适用的 OMP 提法（内部协议
+ *   `local://` / `omp://` / `xd://`、browser 工具等）；md 源文件保持 verbatim 不变。
  */
 
 import { prompt as ompPrompt } from '@oh-my-pi/pi-utils'
@@ -29,10 +23,7 @@ export interface OmpPromptVars {
   scoutAvailable?: boolean
 }
 
-/** 渲染 {{#if KEY}}A{{else}}B{{/if}} 与 {{#if KEY}}A{{/if}}——委托 OMP 引擎
- *  （@oh-my-pi/pi-utils prompt.render，strict:false：未传变量按 falsy 取 else
- *  分支；畸形模板 compile 期抛错，注册期 fail-loud）。保留首尾 trim 对齐
- *  既有调用点行为。 */
+/** 渲染 `{% if KEY %}A{% else %}B{% endif %}` 等模板条件——委托 `@oh-my-pi/pi-utils` `prompt.render`。 */
 export function renderOmpPrompt(text: string, vars: OmpPromptVars): string {
   return ompPrompt.render(text, { ...vars }).trim()
 }
@@ -119,9 +110,9 @@ export function sanitizeAstEditPrompt(text: string): string {
   )
 }
 
-/** ast-grep.md：scout 句剔除。 */
+/** ast-grep.md：19.6.0 已用 `{% if eagerDelegation %}` 包裹 scout/Task 句，渲染时自动消失，无需 regex 替换。 */
 export function sanitizeAstGrepPrompt(text: string): string {
-  return text.replace(/\n- Broad cross-subsystem exploration → \{% if scoutAvailable %\}Task tool \+ scout\{% else %\}Task tool\{% endif %\} subagent first\.?/, '')
+  return text.trim()
 }
 
 /** write.md / patch.md / apply-patch.md / replace.md / hashline prompt.md：无 DSH 不适用提法。 */
@@ -129,54 +120,27 @@ export function sanitizeWritePrompt(text: string): string {
   return text.trim()
 }
 /**
- * patch.md：把 <output> 里那三种失败措辞换成引擎**实际**输出的话。
- *
- * 实测（2026-11-22，逐条跑出来的原文）：
- * - 命中多处 → `Found N occurrences ... Add more context lines to disambiguate.`
- *   （提示词原写 "Found multiple matches"）
- * - 上下文对不上 → `Could not find a close enough match in <path> ...`（原写 "No match found"）
- * - diff 体与文件不匹配 → `Failed to find expected lines in <path>: ...`（原写 "Syntax errors in diff format"）
- * 这是上游提示词与上游引擎自己的漂移（diff.ts 的措辞没同步进 md）。模型按提示词去认错误类型会认不出，
- * 所以按实际输出改；引擎不动。
+ * patch 原生描述（OMP 19.6.0 `editDescription('patch')`）：上游已修正 `<output>`
+ * 失败措辞为实际引擎输出（`"Found N matches"/"Found N occurrences"`、
+ * `"Failed to find expected lines"/"Failed to find context"`），无需再改写。
  */
 export function sanitizePatchPrompt(text: string): string {
-  return text
-    .replace(
-      '2. On "Found multiple matches": add context lines, use multiple hunks with separate anchors, or use longer anchor substring',
-      '2. On "Found N occurrences": add context lines, use multiple hunks with separate anchors, or use longer anchor substring',
-    )
-    .replace(
-      '- "Found multiple matches" — anchor/context not unique enough',
-      '- "Found N occurrences" — anchor/context not unique enough',
-    )
-    .replace(
-      '- "No match found" — context lines don\'t exist in file (wrong content or stale read)',
-      '- "Could not find a close enough match" — context lines don\'t exist in file (wrong content or stale read)',
-    )
-    .replace(
-      '- Syntax errors in diff format',
-      '- "Failed to find expected lines" — the diff body does not match the file',
-    )
-    .trim()
+  return text.trim()
 }
 export function sanitizeApplyPatchPrompt(text: string): string {
   return text.trim()
 }
 /**
- * replace.md：删掉「改前没读过就报错」这句**实现承诺**。
- *
- * 实测（2026-11-22）：replace 模式没读过文件也能改成功，把 editEnforceSeenLines 打开也一样
- * （那个开关只对 hashline 生效）。留着这句会让模型以为有一道守卫在兜底，或者反过来每次都
- * 多读一遍文件。行为指引（MUST read ... before editing）保留，只删「会报错」这半句。
+ * replace 原生描述（OMP 19.6.0 `editDescription('replace')`）：上游已移除
+ * `"Tool errors on edit before read."` 假承诺，无需再改写。
  */
 export function sanitizeReplacePrompt(text: string): string {
-  return text
-    .replace(
-      "- MUST read file at least once in conversation before editing. Tool errors on edit before read.",
-      "- MUST read file at least once in conversation before editing.",
-    )
-    .trim()
+  return text.trim()
 }
 export function sanitizeHashlinePrompt(text: string): string {
+  return text.trim()
+}
+
+export function sanitizeSloppyPrompt(text: string): string {
   return text.trim()
 }

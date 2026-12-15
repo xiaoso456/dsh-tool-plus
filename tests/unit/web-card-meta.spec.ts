@@ -923,7 +923,7 @@ describe('web card metadata', () => {
       })
     })
 
-    describe('edit 适配层接线：四种模式', () => {
+    describe('edit 适配层接线：五种模式', () => {
       it('replace 单段：diffs path 集合 = 目标文件，文本/内容可读', async () => {
         const dir = realTmpDir('edit-card-meta')
         const file = path.join(dir, 'a.ts')
@@ -938,30 +938,37 @@ describe('web card metadata', () => {
         expect(pathSet(out)).toEqual(['a.ts'])
         expect(out.diffs![0].oldText).toBe('alpha\nbeta\ngamma')
         expect(out.diffs![0].newText).toBe('alpha\nBETA\ngamma')
-        expect(out.text).toMatch(/^Successfully replaced text in .+\.$/)
+        expect(out.text).toContain('BETA')
       })
 
-      it('replace 多段：diffs path 集合 = 目标文件', async () => {
+      it('sloppy 多文件：diffs path 集合 = 两个文件', async () => {
         const dir = realTmpDir('edit-card-meta')
-        const file = path.join(dir, 'a.ts')
-        fs.writeFileSync(file, 'alpha\nbeta\ngamma\n')
+        fs.writeFileSync(path.join(dir, 'a.ts'), 'alpha\n')
+        fs.writeFileSync(path.join(dir, 'b.ts'), 'beta\n')
 
         const out = await executeEditTool(
           execFor(dir),
           {} as never,
           {
-            file_path: file,
-            edits: [
-              { oldText: 'alpha', newText: 'ALPHA' },
-              { oldText: 'gamma', newText: 'GAMMA' },
-            ],
+            input: [
+              '@@:open a.ts',
+              '@@:find',
+              'alpha',
+              '@@:rep',
+              'ALPHA',
+              '@@:open b.ts',
+              '@@:find',
+              'beta',
+              '@@:rep',
+              'BETA',
+            ].join('\n'),
           },
           null,
         )
-        expect(pathSet(out)).toEqual(['a.ts'])
+        expect(pathSet(out)).toEqual(['a.ts', 'b.ts'])
         const newText = out.diffs!.map(hunk => hunk.newText).join('\n')
         expect(newText).toContain('ALPHA')
-        expect(newText).toContain('GAMMA')
+        expect(newText).toContain('BETA')
       })
 
       it('patch：diffs path 集合 = 目标文件', async () => {

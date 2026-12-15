@@ -19,6 +19,9 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { attachOmpSessionState, persistOmpSessionState } from '../../src/tools/shared/session-state.ts'
+import { resolveConfig } from '../../src/config/settings.ts'
+import { executeEditTool } from '../../src/tools/edit/adapter/index.ts'
+import { executeGrepTool } from '../../src/tools/grep/adapter/index.ts'
 import { executeReadTool } from '../../src/tools/read/adapter/index.ts'
 import { executeWriteTool } from '../../src/tools/write/adapter/index.ts'
 
@@ -118,5 +121,28 @@ describe('冲突注册跨调用（T11-2）', () => {
     await expect(
       executeWriteTool(exec, {} as never, { path: 'conflict://1', content: '@theirs' }),
     ).rejects.toThrow(/Conflict #1 not found/)
+  })
+})
+
+describe('跨工具 EditStore 会话态桥接（grep → hashline edit）', () => {
+  it('grep 签发的 hashline 标签可直接被同一会话的 hashline edit 消费', async () => {
+    const dir = fs.realpathSync.native(tmpDir())
+    const file = path.join(dir, 'sample.ts')
+    fs.writeFileSync(file, 'const alpha = 1\nconst target = 2\nconst omega = 3\n')
+
+    const sessionObj = { header: { cwd: dir } }
+    const exec: any = { agent: { session: sessionObj }, signal: undefined }
+    const cfg = resolveConfig({ editMode: 'hashline', writeBackend: 'native', writeRetryEnabled: false })
+
+    const grepOut = await executeGrepTool(exec, cfg, { pattern: 'target', path: dir })
+    const tagMatch = grepOut.text.match(/sample\.ts#([0-9A-Fa-f]{4})/)
+    expect(tagMatch, `grep 输出应含 hashline 锚点标签，实际输出:\n${grepOut.text}`).not.toBeNull()
+    const tag = tagMatch![1]
+
+    const editOut = await executeEditTool(exec, cfg, {
+      input: `[sample.ts#${tag}]\nPUT 2.=2:\n+const target = 42`,
+    }, null)
+    expect(editOut.text).toContain('sample.ts')
+    expect(fs.readFileSync(file, 'utf8')).toBe('const alpha = 1\nconst target = 42\nconst omega = 3\n')
   })
 })

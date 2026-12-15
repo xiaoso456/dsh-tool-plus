@@ -42,7 +42,7 @@ function definitionFor(overrides: Record<string, unknown> = {}): any {
   return definition
 }
 
-function schemaFor(mode: 'replace' | 'patch' | 'hashline' | 'apply_patch'): any {
+function schemaFor(mode: 'replace' | 'patch' | 'hashline' | 'apply_patch' | 'sloppy'): any {
   return definitionFor({ editMode: mode }).parameters
 }
 
@@ -70,14 +70,56 @@ describe('edit schema 按模式暴露', () => {
     expect(entry.properties.op.enum).toEqual(['update', 'create', 'delete'])
   })
 
-  it('hashline / apply_patch：只暴露必填 input', () => {
-    for (const mode of ['hashline', 'apply_patch'] as const) {
+  it('hashline / apply_patch / sloppy：只暴露必填 input', () => {
+    for (const mode of ['hashline', 'apply_patch', 'sloppy'] as const) {
       const schema = schemaFor(mode)
       expect(Object.keys(schema.properties)).toEqual(['input'])
       expect(schema.required).toEqual(['input'])
       expect(schema.properties.path).toBeUndefined()
       expect(schema.properties.patch).toBeUndefined()
     }
+  })
+})
+
+describe('第五种编辑模式 sloppy 端到端', () => {
+  it('支持 @@:find / @@:rep / @@:after 与多文件编辑', async () => {
+    const dir = tmpDir()
+    const a = path.join(dir, 'a.ts')
+    const b = path.join(dir, 'b.ts')
+    fs.writeFileSync(a, 'const x = 1\nconst y = 2\n')
+    fs.writeFileSync(b, 'export const name = "old"\n')
+
+    const cfg = resolveConfig({ editMode: 'sloppy', writeBackend: 'native', writeRetryEnabled: false })
+    const out = await executeEditTool(execFor(dir), cfg, {
+      input: [
+        '@@:open a.ts',
+        '@@:find',
+        'const x = 1',
+        '@@:rep',
+        'const x = 10',
+        '@@:find',
+        'const y = 2',
+        '@@:after',
+        'const z = 3',
+        '@@:open b.ts',
+        '@@:find',
+        'export const name = "old"',
+        '@@:rep',
+        'export const name = "new"',
+      ].join('\n'),
+    }, null)
+
+    expect(out.text).toContain('a.ts')
+    expect(out.text).toContain('b.ts')
+    expect(fs.readFileSync(a, 'utf8')).toBe('const x = 10\nconst y = 2\nconst z = 3\n')
+    expect(fs.readFileSync(b, 'utf8')).toBe('export const name = "new"\n')
+  })
+
+  it('注册期 sloppy 描述直接取自原生 editDescription("sloppy")', () => {
+    const def = definitionFor({ editMode: 'sloppy' })
+    expect(def.description).toContain('@@:open path')
+    expect(def.description).not.toContain('{{')
+    expect(def.description).not.toContain('{%')
   })
 })
 

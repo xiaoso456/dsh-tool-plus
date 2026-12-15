@@ -19,6 +19,7 @@ import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
 import type { RuntimeConfig } from '../../../config/settings.ts'
 import { ensureArtifactsDir } from '../../shared/artifacts.ts'
 import { renderOmpPrompt, sanitizeGrepPrompt } from '../../shared/omp-prompt.ts'
+import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
 import { Settings } from '../../omp/config/settings.ts'
 import { getDefault } from '../../omp/config/settings-schema.ts'
 import type { ToolSession } from '../../omp/sdk.ts'
@@ -36,7 +37,7 @@ function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
   const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
   const settings = new Settings(cfg, getDefault)
   const sessionId: string = exec?.agent?.session?.id ?? 'anonymous'
-  return {
+  const session: ToolSession = {
     cwd,
     settings,
     hasEditTool: true,
@@ -46,6 +47,8 @@ function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
     // 「cannot materialize read artifacts」而不是抛 IO 异常。
     getArtifactsDir: () => ensureArtifactsDir(sessionId),
   }
+  attachOmpSessionState(session, exec?.agent?.session)
+  return session
 }
 
 /** Extract the text content of an OMP AgentToolResult (throws on isError). */
@@ -124,8 +127,12 @@ export async function executeGrepTool(exec: any, cfg: RuntimeConfig, args: any, 
     params.gitignore = cfg.grepGitignoreDefault
   }
   if (typeof args.skip === 'number') params.skip = args.skip
-  const result = await tool.execute('grep', params as never, exec.signal)
-  return toGrepToolResult(result)
+  try {
+    const result = await tool.execute('grep', params as never, exec.signal)
+    return toGrepToolResult(result)
+  } finally {
+    persistOmpSessionState(exec?.agent?.session, session)
+  }
 }
 
 /**
@@ -139,7 +146,7 @@ export function registerGrep(ctx: Context, getConfig: () => RuntimeConfig): void
     description: renderOmpPrompt(sanitizeGrepPrompt(grepMd), {}),
     parameters: {
       pattern: { type: 'string', required: true, description: 'Regex pattern to search for.' },
-      path: { type: 'string', description: 'File/directory/glob/internal-URL target with optional inline ":N-M" selector, or a ";"-delimited list; omitted = workspace root (".").' },
+      path: { type: 'string', description: 'File/directory/glob/URL target with optional inline ":N-M" selector, or a ";"-delimited list; omitted = workspace root (".").' },
       case: { type: 'boolean', description: 'Case-sensitive search (default: true — pass false to ignore case).' },
       gitignore: { type: 'boolean', description: 'Respect .gitignore (default: true).' },
       skip: { type: 'number', description: 'Files to skip before collecting results (paginate past a prior file limit).' },

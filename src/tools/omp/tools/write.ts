@@ -64,7 +64,7 @@ function assertWriteTargetAddressable(target: string, router: InternalUrlRouter)
 	const canonicalScheme = router.getHandler(scheme) ? scheme : XD_SCHEME_NEAR_MISSES[scheme] ? "xd" : undefined;
 	const suggestion = canonicalScheme
 		? ` Did you mean '${canonicalScheme}://${uriLike[2]}'?`
-		: " Available 'xd://' devices include 'xd://resolve' and 'xd://report_issue'.";
+		: "";
 	throw new ToolError(
 		`Unknown URI-like write target '${trimmed}'.${suggestion} Prefix the path with './' to write it as a filesystem path.`,
 	);

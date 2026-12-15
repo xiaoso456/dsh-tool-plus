@@ -21,6 +21,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
 import type { RuntimeConfig } from '../../../config/settings.ts'
 import { renderOmpPrompt, sanitizeAstGrepPrompt } from '../../shared/omp-prompt.ts'
+import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
 import { Settings } from '../../omp/config/settings.ts'
 import { getDefault } from '../../omp/config/settings-schema.ts'
 import type { ToolSession } from './sdk.ts'
@@ -34,7 +35,9 @@ export type { ToolSession } from './sdk.ts'
 function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
   const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
   const settings = new Settings(cfg, getDefault)
-  return { cwd, settings, hasEditTool: true }
+  const session: ToolSession = { cwd, settings, hasEditTool: true }
+  attachOmpSessionState(session, exec?.agent?.session)
+  return session
 }
 
 /** Extract the text content of an OMP AgentToolResult (throws on isError). */
@@ -101,7 +104,7 @@ export function registerAstGrep(ctx: Context, getConfig: () => RuntimeConfig): (
       pat: { type: 'string', required: true, description: 'ast pattern to match' },
       path: {
         type: 'string',
-        description: 'file, directory, glob, or internal URL to search; semicolon-delimited list',
+        description: 'file, directory, or glob to search; semicolon-delimited list',
       } as any,
       lang: {
         type: 'string',
@@ -132,17 +135,21 @@ export function registerAstGrep(ctx: Context, getConfig: () => RuntimeConfig): (
     async execute(args: any, exec: any) {
       const session = createToolSession(exec, getConfig())
       const tool = new AstGrepTool(session)
-      const result = await tool.execute(
-        'ast_grep',
-        {
-          pat: String(args.pat ?? ''),
-          ...(args.path !== undefined ? { path: String(args.path) } : {}),
-          ...(args.lang !== undefined ? { lang: String(args.lang) } : {}),
-          ...(args.skip !== undefined ? { skip: Number(args.skip) } : {}),
-        },
-        exec.signal,
-      )
-      return toAstGrepToolResult(result)
+      try {
+        const result = await tool.execute(
+          'ast_grep',
+          {
+            pat: String(args.pat ?? ''),
+            ...(args.path !== undefined ? { path: String(args.path) } : {}),
+            ...(args.lang !== undefined ? { lang: String(args.lang) } : {}),
+            ...(args.skip !== undefined ? { skip: Number(args.skip) } : {}),
+          },
+          exec.signal,
+        )
+        return toAstGrepToolResult(result)
+      } finally {
+        persistOmpSessionState(exec?.agent?.session, session)
+      }
     },
     presentCall: (args: any) => ({
       card: 'generic',

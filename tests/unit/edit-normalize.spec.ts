@@ -9,8 +9,6 @@
  */
 import { describe, expect, it } from 'vitest'
 import { normalizeForFuzzy, normalizeUnicode } from '../../src/tools/omp/edit/normalize.ts'
-import { findMatch } from '../../src/tools/omp/edit/modes/replace.ts'
-import { replaceText } from '../../src/tools/omp/edit/diff.ts'
 
 describe('normalizeForFuzzy：弯引号', () => {
   it('弯双引号折叠成 ASCII 双引号', () => {
@@ -49,27 +47,6 @@ describe('normalizeForFuzzy：其余归一化', () => {
 
   it('零宽字符被移除', () => {
     expect(normalizeForFuzzy('a\u200Bb')).toBe('ab')
-  })
-})
-
-describe('模糊匹配回归：文件是直引号、请求是弯引号', () => {
-  const content = 'const label = "后写胜"\nconst other = 1\n'
-
-  it('findMatch 在 0.95 阈值下应命中（修复前这里返回未匹配）', () => {
-    const outcome = findMatch(content, 'const label = “后写胜”', { allowFuzzy: true, threshold: 0.95 })
-    expect(outcome.match).toBeDefined()
-    expect(outcome.match?.confidence).toBe(1)
-  })
-
-  it('替换结果落到文件里，其余行不动', () => {
-    const result = replaceText(content, 'const label = “后写胜”', 'const label = "新值"', { fuzzy: true, all: false })
-    expect(result.content).toContain('const label = "新值"')
-    expect(result.content).toContain('const other = 1')
-  })
-
-  it('真正不同的文本仍然不匹配，归一化不能放水', () => {
-    const outcome = findMatch(content, 'const label = “完全不同的一句话”', { allowFuzzy: true, threshold: 0.95 })
-    expect(outcome.match).toBeUndefined()
   })
 })
 

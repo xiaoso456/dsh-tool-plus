@@ -17,6 +17,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
 import type { RuntimeConfig } from '../../../config/settings.ts'
 import { renderOmpPrompt, sanitizeAstEditPrompt } from '../../shared/omp-prompt.ts'
+import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
 import { Settings } from '../../omp/config/settings.ts'
 import { getDefault } from '../../omp/config/settings-schema.ts'
 import type { ToolSession } from './sdk.ts'
@@ -44,6 +45,7 @@ function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
   const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
   const settings = new Settings(cfg, getDefault)
   const session: ToolSession = { cwd, settings, hasEditTool: true }
+  attachOmpSessionState(session, exec?.agent?.session)
   session.getToolChoiceQueue = () => ({
     registerPendingInvoker: (_id: string, _toolName: string, onInvoked: ResolveInvoker) => {
       // Capture the pending apply; adapter executes it after the preview returns.
@@ -113,7 +115,7 @@ export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): (
         type: 'array',
         required: true,
         items: { type: 'string' },
-        description: 'files, directories, globs, or internal URLs to rewrite',
+        description: 'files, directories, or globs to rewrite',
       } as any,
     },
     output: {
@@ -155,36 +157,40 @@ export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): (
     async execute(args: any, exec: any) {
       const session = createToolSession(exec, getConfig())
       const tool = new AstEditTool(session)
-      const result = await tool.execute(
-        'ast_edit',
-        { ops: Array.isArray(args.ops) ? args.ops : [], paths: Array.isArray(args.paths) ? args.paths : [] },
-        exec.signal,
-      )
-      // Preview/apply (plan.md 拍板#14): the verbatim execute() returned the
-      // preview; if a pending apply was staged (replacements > 0), run it now
-      // so the edits are REALLY written, and surface the applied result.
-      const previewDetails = (result.details ?? {}) as Record<string, unknown>
-      if (session.pendingInvoker) {
-        const applied = await session.pendingInvoker()
-        // The resolve wrapper puts the engine's details under
-        // `details.sourceResultDetails` (ResolveDetails); older/plain results
-        // carry them directly.
-        const resolveDetails = (applied.details ?? {}) as Record<string, unknown>
-        const appliedDetails =
-          typeof resolveDetails.sourceResultDetails === 'object' && resolveDetails.sourceResultDetails !== null
-            ? (resolveDetails.sourceResultDetails as Record<string, unknown>)
-            : resolveDetails
-        // 应用腿的 details 不带 displayContent，预览腿才有——卡片用预览的显示文本。
-        const card = projectAstEditCardMeta({
-          ...appliedDetails,
-          displayContent: appliedDetails.displayContent ?? previewDetails.displayContent,
-        })
-        const text = toText(applied)
+      try {
+        const result = await tool.execute(
+          'ast_edit',
+          { ops: Array.isArray(args.ops) ? args.ops : [], paths: Array.isArray(args.paths) ? args.paths : [] },
+          exec.signal,
+        )
+        // Preview/apply (plan.md 拍板#14): the verbatim execute() returned the
+        // preview; if a pending apply was staged (replacements > 0), run it now
+        // so the edits are REALLY written, and surface the applied result.
+        const previewDetails = (result.details ?? {}) as Record<string, unknown>
+        if (session.pendingInvoker) {
+          const applied = await session.pendingInvoker()
+          // The resolve wrapper puts the engine's details under
+          // `details.sourceResultDetails` (ResolveDetails); older/plain results
+          // carry them directly.
+          const resolveDetails = (applied.details ?? {}) as Record<string, unknown>
+          const appliedDetails =
+            typeof resolveDetails.sourceResultDetails === 'object' && resolveDetails.sourceResultDetails !== null
+              ? (resolveDetails.sourceResultDetails as Record<string, unknown>)
+              : resolveDetails
+          // 应用腿的 details 不带 displayContent，预览腿才有——卡片用预览的显示文本。
+          const card = projectAstEditCardMeta({
+            ...appliedDetails,
+            displayContent: appliedDetails.displayContent ?? previewDetails.displayContent,
+          })
+          const text = toText(applied)
+          return card === null ? { text } : { text, ...astEditCardFields(card) }
+        }
+        const card = projectAstEditCardMeta(previewDetails)
+        const text = toText(result)
         return card === null ? { text } : { text, ...astEditCardFields(card) }
+      } finally {
+        persistOmpSessionState(exec?.agent?.session, session)
       }
-      const card = projectAstEditCardMeta(previewDetails)
-      const text = toText(result)
-      return card === null ? { text } : { text, ...astEditCardFields(card) }
     },
     presentCall: (args: any) => ({
       card: 'generic',

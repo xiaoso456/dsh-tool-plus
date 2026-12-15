@@ -10,11 +10,14 @@
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
-import { DEFAULT_FUZZY_THRESHOLD } from "../../omp/edit/modes/replace.ts";
 import { DEFAULT_MAX_COLUMN } from "../../omp/session/streaming-output.ts";
 import { resolveOutputMaxColumns } from "../../omp/tools/output-meta.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
+import type { EditMode } from "../../omp/utils/edit-mode.ts";
 import type { EditPolicy } from "./index.ts";
+
+/** Default similarity threshold for fuzzy matching (mirrors upstream `pi-edit`). */
+export const DEFAULT_FUZZY_THRESHOLD = 0.95;
 
 /** Optional overrides for {@link buildHashlineEditPolicy}. */
 export interface HashlinePolicyOptions {
@@ -141,13 +144,14 @@ function resolveMaxColumns(session: ToolSession): number {
  * - `rawInput`          — see {@link HashlinePolicyOptions.rawInput}.
  */
 
-export function buildHashlineEditPolicy(
+export function buildNativeEditPolicy(
 	session: ToolSession,
+	mode: EditMode,
 	options: HashlinePolicyOptions = {},
 ): EditPolicy {
 	return {
 		cwd: canonicalCwd(session.cwd),
-		mode: "hashline",
+		mode,
 		allowFuzzy: session.settings.get("edit.fuzzyMatch") !== false,
 		fuzzyThreshold: resolveFuzzyThreshold(session.settings.get("edit.fuzzyThreshold")),
 		enforceSeenLines: session.settings.get("edit.enforceSeenLines") === true,
@@ -160,4 +164,11 @@ export function buildHashlineEditPolicy(
 		homeDir: os.homedir(),
 		rawInput: options.rawInput ?? false,
 	};
+}
+
+export function buildHashlineEditPolicy(
+	session: ToolSession,
+	options: HashlinePolicyOptions = {},
+): EditPolicy {
+	return buildNativeEditPolicy(session, "hashline", options);
 }

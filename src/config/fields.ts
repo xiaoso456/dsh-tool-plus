@@ -197,6 +197,7 @@ export const TOOL_PLUS_FIELDS: readonly ToolPlusField[] = [
     { value: 'patch', labelKey: 'optPatch' },
     { value: 'hashline', labelKey: 'optHashline' },
     { value: 'apply_patch', labelKey: 'optApplyPatch' },
+    { value: 'sloppy', labelKey: 'optSloppy' },
   ] },
   { name: 'editFuzzyMatch', kind: 'boolean', default: true, labelKey: 'editFuzzyMatch', hintKey: 'editFuzzyMatchHint', group: 'editMode', tool: 'writeEdit' },
   { name: 'editFuzzyThreshold', kind: 'number', default: 0.95, labelKey: 'editFuzzyThreshold', hintKey: 'editFuzzyThresholdHint', group: 'editMode', tool: 'writeEdit', visibility: { requiresEnabled: 'editFuzzyMatch' } },
@@ -225,16 +226,13 @@ export const TOOL_PLUS_FIELDS: readonly ToolPlusField[] = [
   { name: 'astEditEnabled', kind: 'boolean', default: false, labelKey: 'astEditEnabled', hintKey: 'astEditEnabledHint', group: 'ast', tool: 'astEdit' },
 
   // 实验性 tab：默认关闭为主，打开后才启用对应实验实现（文档见 docs/experimental/）。
-  // 例外：detailedMatchFailure 只往报错里补信息、不改结果，默认开启；
-  // writeRetryEnabled 只重试可恢复的写盘竞争，失败模式不变，默认开启。
+  // 例外：writeBackend 默认 DSH 原子写；writeRetryEnabled 只重试可恢复的写盘竞争，失败模式不变，默认开启。
   { name: 'writeBackend', kind: 'select', default: 'dsh', labelKey: 'writeBackend', hintKey: 'writeBackendHint', tipKey: 'writeBackendTip', group: 'experimental', tool: 'experimental', options: [
     { value: 'dsh', labelKey: 'optWriteDsh' },
     { value: 'native', labelKey: 'optWriteNative' },
   ] },
   { name: 'writeRetryEnabled', kind: 'boolean', default: true, labelKey: 'writeRetryEnabled', hintKey: 'writeRetryEnabledHint', tipKey: 'writeRetryTip', group: 'experimental', tool: 'experimental' },
   { name: 'writeRetryCount', kind: 'number', default: 3, labelKey: 'writeRetryCount', hintKey: 'writeRetryCountHint', tipKey: 'writeRetryCountTip', group: 'experimental', tool: 'experimental', visibility: { requiresEnabled: 'writeRetryEnabled' } },
-  { name: 'multiEditPreflight', kind: 'boolean', default: false, labelKey: 'multiEditPreflight', hintKey: 'multiEditPreflightHint', tipKey: 'multiEditPreflightTip', group: 'experimental', tool: 'experimental' },
-  { name: 'detailedMatchFailure', kind: 'boolean', default: true, labelKey: 'detailedMatchFailure', hintKey: 'detailedMatchFailureHint', tipKey: 'detailedMatchFailureTip', group: 'experimental', tool: 'experimental' },
 ]
 
 /** Tool tabs in nav order; empty `fields` = no configurable settings. */

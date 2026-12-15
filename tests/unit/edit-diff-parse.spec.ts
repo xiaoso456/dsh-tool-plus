@@ -1,25 +1,16 @@
 /**
  * `edit` 卡片 diff 解析对拍（计划 §4.2 / §8.2 #1）。
  *
- * 引擎把 diff 算好放在 `details.diff` 里，行的形态是 `<sign><行号>|<内容>`
- * （`omp/edit/diff.ts:54` `formatNumberedDiffLine`）：
- *  - replace / hashline → `generateDiffString`：只有编号行，没有 `@@` 头；
- *  - patch / apply_patch → `generateUnifiedDiffString`：`@@ -x,y +a,b @@` 头 +
- *    同样的编号行。
+ * 原生 `EditSession`（`@oh-my-pi/pi-natives`）把 diff 算好放在 `details.diff` 里，
+ * 行的形态是 `<sign><行号>|<内容>`（`editDiffString`）：
+ *  - numbered 形态：只有编号行，没有 `@@` 头；
+ *  - unified 形态：`@@ -x,y +a,b @@` 头 + 同样的编号行。
  *
- * 仓库现成的 `parseDiffHunks` 是给 apply_patch **应用补丁**用的：它按"行内容
- * 不带行号栏"的输入格式工作，`stripLineNumberPrefixes` 只认 `12 内容`
- * （空格分隔）不认引擎输出的 `12|内容`（竖线分隔），所以纯展示场景会把行号
- * 栏整条留在内容里。本文件把这条结论钉死（对拍），再验证展示用最小解析器
- * `parseNumberedDiffHunks`：剥掉行号栏、按 `@@` 头 / 空行 / 行号断裂切 hunk，
- * 行内容一字不改。
+ * 本文件验证展示用最小解析器 `parseNumberedDiffHunks`：剥掉行号栏、按 `@@` 头 /
+ * 空行 / 行号断裂切 hunk，行内容一字不改。
  */
 import { describe, expect, it } from 'vitest'
-import {
-  generateDiffString,
-  generateUnifiedDiffString,
-  parseDiffHunks,
-} from '../../src/tools/omp/edit/diff.ts'
+import { editDiffString } from '../../src/tools/hashline/native/index.ts'
 import { parseNumberedDiffHunks } from '../../src/web/host/edit.ts'
 
 const BEFORE = 'alpha\nbeta\ngamma\n'
@@ -34,14 +25,14 @@ function expectNoLineNumberGutter(hunks: ReturnType<typeof parseNumberedDiffHunk
   }
 }
 
-describe('edit diff 对拍：引擎形态与 parseDiffHunks 的边界', () => {
-  it('replace 形态：引擎输出带行号栏、没有 @@ 头', () => {
-    const numbered = generateDiffString(BEFORE, AFTER).diff
+describe('edit diff 对拍：原生 editDiffString 形态', () => {
+  it('numbered 形态：引擎输出带行号栏、没有 @@ 头', () => {
+    const numbered = editDiffString(BEFORE, AFTER).diff
     expect(numbered.split('\n')).toEqual([' 1|alpha', '-2|beta', '+2|BETA', ' 3|gamma'])
   })
 
-  it('patch 形态：引擎输出 @@ 头 + 同一套行号栏', () => {
-    const unified = generateUnifiedDiffString(BEFORE, AFTER).diff
+  it('unified 形态：@@ 头 + 同一套行号栏', () => {
+    const unified = `@@ -1,3 +1,3 @@\n${editDiffString(BEFORE, AFTER).diff}`
     expect(unified.split('\n')).toEqual([
       '@@ -1,3 +1,3 @@',
       ' 1|alpha',
@@ -50,20 +41,11 @@ describe('edit diff 对拍：引擎形态与 parseDiffHunks 的边界', () => {
       ' 3|gamma',
     ])
   })
-
-  it('对拍结论：parseDiffHunks 把 `N|` 行号栏留在内容里 → 不能用于展示', () => {
-    const unified = generateUnifiedDiffString(BEFORE, AFTER).diff
-    const hunks = parseDiffHunks(unified)
-    expect(hunks).toHaveLength(1)
-    // stripLineNumberPrefixes 只认 `12 内容`（空格），`2|beta` 原样留下。
-    expect(hunks[0].oldLines).toEqual(['1|alpha', '2|beta', '3|gamma'])
-    expect(hunks[0].newLines).toEqual(['1|alpha', '2|BETA', '3|gamma'])
-  })
 })
 
 describe('parseNumberedDiffHunks：展示用最小解析器', () => {
-  it('replace 形态：剥行号栏，上下文两侧都有', () => {
-    const hunks = parseNumberedDiffHunks(generateDiffString(BEFORE, AFTER).diff)
+  it('numbered 形态：剥行号栏，上下文两侧都有', () => {
+    const hunks = parseNumberedDiffHunks(editDiffString(BEFORE, AFTER).diff)
     expect(hunks).toHaveLength(1)
     expect(hunks[0].changed).toBe(true)
     expect(hunks[0].oldLines).toEqual(['alpha', 'beta', 'gamma'])
@@ -71,8 +53,8 @@ describe('parseNumberedDiffHunks：展示用最小解析器', () => {
     expectNoLineNumberGutter(hunks)
   })
 
-  it('patch 形态：@@ 头被丢掉，内容与 replace 形态一致', () => {
-    const hunks = parseNumberedDiffHunks(generateUnifiedDiffString(BEFORE, AFTER).diff)
+  it('unified 形态：@@ 头被丢掉，内容与 numbered 形态一致', () => {
+    const hunks = parseNumberedDiffHunks(`@@ -1,3 +1,3 @@\n${editDiffString(BEFORE, AFTER).diff}`)
     expect(hunks).toHaveLength(1)
     expect(hunks[0].oldLines).toEqual(['alpha', 'beta', 'gamma'])
     expect(hunks[0].newLines).toEqual(['alpha', 'BETA', 'gamma'])
@@ -92,7 +74,7 @@ describe('parseNumberedDiffHunks：展示用最小解析器', () => {
     changed[9] = 'LINE 10'
     const newText = changed.join('\n')
 
-    const hunks = parseNumberedDiffHunks(generateDiffString(oldText, newText).diff)
+    const hunks = parseNumberedDiffHunks(editDiffString(oldText, newText).diff)
     expect(hunks.length).toBeGreaterThanOrEqual(2)
     expect(hunks.every(hunk => hunk.changed)).toBe(true)
     expectNoLineNumberGutter(hunks)
@@ -106,7 +88,7 @@ describe('parseNumberedDiffHunks：展示用最小解析器', () => {
   })
 
   it('纯新增（新建文件）：oldLines 为空 —— 投影层据此给 oldText:null', () => {
-    const hunks = parseNumberedDiffHunks(generateUnifiedDiffString('', 'x\ny\n').diff)
+    const hunks = parseNumberedDiffHunks(editDiffString('', 'x\ny\n').diff)
     expect(hunks).toHaveLength(1)
     expect(hunks[0].oldLines).toEqual([])
     expect(hunks[0].newLines).toEqual(['x', 'y'])

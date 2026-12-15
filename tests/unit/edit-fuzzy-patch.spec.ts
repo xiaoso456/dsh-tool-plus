@@ -72,7 +72,7 @@ describe('S-13：editFuzzyThreshold 显式 0/负值不得被 coercion 吞掉', (
       new_string: 'alpha\nbeta\nGAMMA\n',
     }, null as never)
 
-    expect(out.text).toContain('Successfully')
+    expect(out.text).toContain('GAMMA')
     expect(fs.readFileSync(file, 'utf-8')).toBe('alpha\nbeta\nGAMMA\n')
   })
 

@@ -19,6 +19,7 @@
  */
 import type { RuntimeConfig } from '../../../config/settings.ts'
 import { OMP_KEY_TO_FIELD } from '../../../config/omp-settings.ts'
+import type { EditMode } from '../utils/edit-mode.ts'
 
 export type SettingPath = string
 
@@ -76,7 +77,7 @@ export class Settings {
   set(_path: string, _value: unknown): void {}
 
   /** OMP edit-variant override hook; DSH resolves the mode from config directly. */
-  getEditVariantForModel(_model: string | undefined): 'replace' | 'patch' | 'hashline' | 'apply_patch' | null {
+  getEditVariantForModel(_model: string | undefined): EditMode | null {
     return null
   }
 }
