@@ -10,11 +10,11 @@
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
-import { DEFAULT_MAX_COLUMN } from "../../omp/session/streaming-output.ts";
-import { resolveOutputMaxColumns } from "../../omp/tools/output-meta.ts";
-import type { ToolSession } from "../../omp/sdk.ts";
-import type { EditMode } from "../../omp/utils/edit-mode.ts";
-import type { EditPolicy } from "./index.ts";
+import { DEFAULT_MAX_COLUMN } from "../session/streaming-output.ts";
+import { resolveOutputMaxColumns } from "../tools/output-meta.ts";
+import type { ToolSession } from "../sdk.ts";
+import type { EditMode } from "../utils/edit-mode.ts";
+import type { EditPolicy } from "../../hashline/native/index.ts";
 
 /** Default similarity threshold for fuzzy matching (mirrors upstream `pi-edit`). */
 export const DEFAULT_FUZZY_THRESHOLD = 0.95;

@@ -24,7 +24,7 @@ import type { ToolSession } from "../../src/tools/omp/sdk.ts";
 import { canonicalSnapshotKey } from "../../src/tools/omp/edit/file-snapshot-store.ts";
 import { executeHashlineSingle } from "../../src/tools/omp/edit/hashline/execute.ts";
 import { MismatchError } from "../../src/tools/hashline/native/index.ts";
-import { buildHashlineEditPolicy } from "../../src/tools/hashline/native/policy.ts";
+import { buildHashlineEditPolicy } from "../../src/tools/omp/edit/native-policy.ts";
 import { attachOmpSessionState, persistOmpSessionState } from "../../src/tools/shared/session-state.ts";
 import type { RuntimeConfig } from "../../src/config/settings.ts";
 

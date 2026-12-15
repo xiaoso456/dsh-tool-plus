@@ -17,8 +17,8 @@ import {
 	type EditApplyOutcome,
 	type EditFileOutcome,
 } from "../../hashline/native/index.ts";
-import { buildNativeEditPolicy } from "../../hashline/native/policy.ts";
-import { createHashlineWriter } from "../../hashline/native/writer.ts";
+import { buildNativeEditPolicy } from "./native-policy.ts";
+import { createHashlineWriter } from "./native-writer.ts";
 import type { ToolSession } from "../tools/index.ts";
 import type { WritethroughCallback } from "../tools/writethrough.ts";
 import type { EditMode } from "../utils/edit-mode.ts";

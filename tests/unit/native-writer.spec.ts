@@ -31,7 +31,7 @@ import { getDefault } from "../../src/tools/omp/config/settings-schema.ts";
 import { Settings } from "../../src/tools/omp/config/settings.ts";
 import type { NotebookDocument } from "../../src/tools/omp/edit/notebook.ts";
 import type { ToolSession } from "../../src/tools/omp/sdk.ts";
-import { createHashlineWriter } from "../../src/tools/hashline/native/writer.ts";
+import { createHashlineWriter } from "../../src/tools/omp/edit/native-writer.ts";
 import type { EditWriteRequest } from "../../src/tools/hashline/native/index.ts";
 import type { RuntimeConfig } from "../../src/config/settings.ts";
 

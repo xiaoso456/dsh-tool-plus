@@ -41,16 +41,16 @@
  * what landed.
  */
 import * as fs from "node:fs/promises";
-import { assertEditableFile } from "../../omp/tools/auto-generated-guard.ts";
-import type { ToolSession } from "../../omp/sdk.ts";
+import { assertEditableFile } from "../tools/auto-generated-guard.ts";
+import type { ToolSession } from "../sdk.ts";
 import {
 	invalidateFsScanAfterDelete,
 	invalidateFsScanAfterRename,
 	invalidateFsScanAfterWrite,
-} from "../../omp/tools/fs-cache-invalidation.ts";
-import { ToolError } from "../../omp/tools/tool-errors.ts";
-import type { WritethroughCallback } from "../../omp/tools/writethrough.ts";
-import type { EditWriteRequest, EditWriteResponse } from "./index.ts";
+} from "../tools/fs-cache-invalidation.ts";
+import { ToolError } from "../tools/tool-errors.ts";
+import type { WritethroughCallback } from "../tools/writethrough.ts";
+import type { EditWriteRequest, EditWriteResponse } from "../../hashline/native/index.ts";
 
 /** Wiring for {@link createHashlineWriter}. */
 export interface HashlineWriterOptions {

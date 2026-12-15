@@ -31,7 +31,7 @@ import { getFileSnapshotStore } from "../../src/tools/omp/edit/file-snapshot-sto
 import { executeHashlineSingle } from "../../src/tools/omp/edit/hashline/execute.ts";
 import type { ToolSession } from "../../src/tools/omp/sdk.ts";
 import { MismatchError, type EditWriteRequest } from "../../src/tools/hashline/native/index.ts";
-import { createHashlineWriter } from "../../src/tools/hashline/native/writer.ts";
+import { createHashlineWriter } from "../../src/tools/omp/edit/native-writer.ts";
 import type { WritethroughCallback } from "../../src/tools/omp/tools/writethrough.ts";
 import type { RuntimeConfig } from "../../src/config/settings.ts";
 
