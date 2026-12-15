@@ -5,6 +5,24 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.2-beta.0] - 2026-12-15
+
+> 测试版：内核升级到官方 `@oh-my-pi/pi-natives@19.6.0`，统一 5 种 `edit` 模式（新增 `sloppy`），并修复工具卡片降级与空文件渲染问题。
+
+### Changed
+
+- **上游内核与原生绑定升到 `19.6.0`**：同步更新 `@oh-my-pi/pi-natives`、`pi-agent-core`、`pi-ai`、`pi-tui`、`pi-utils`、`omptype`、`pi-catalog` 与各平台原生包至 `19.6.0`。
+- **统一 5 种 `edit` 模式到原生 Rust `EditSession`**：`replace`、`patch`、`apply_patch`、`hashline`、`sloppy` 全部走统一原生执行链路，移除旧版 18.x TS 兜底引擎。
+- **提示词与设置页对齐**：修正 `apply_patch` 提示词里的工具名引用为 `edit`，对齐 `glob` 上限说明与预设标签。
+- **独立 `dsh-cmds` CLI**：将兜底命令集合拆出为独立 CLI 入口。
+
+### Fixed
+
+- **输入信封模式 `edit` 的卡片降级与链接**：`apply_patch`、`sloppy`、`hashline` 在运行中、失败或降级模式下不再显示原始协议头（如 `*** Begin Patch`），改为提取目标文件路径并支持单文件点击跳转。
+- **`write` 写入空文件时的卡片渲染**：`content: ""` 不再被误判为空参数而退回通用卡片，正常展示 `0 行` 预览卡片。
+
+[对比 0.3.1](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.3.1...tool-plus-v0.3.2-beta.0)
+
 ## [0.3.1] - 2026-12-13
 
 > 正式版：跟随 dsh 0.3.0-rc.1 适配，本版只支持 dsh 0.3.x 线。

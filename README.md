@@ -13,7 +13,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@xiaoso/dsh-tool-plus?logo=npm)](https://www.npmjs.com/package/@xiaoso/dsh-tool-plus)
 [![License: MIT](https://img.shields.io/github/license/xiaoso456/dsh-tool-plus)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D24.9-339933?logo=nodedotjs)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%3E%3D24.22.3-339933?logo=nodedotjs)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-windows%20%7C%20macos%20%7C%20linux-lightgrey)]()
 
 </div>
@@ -63,8 +63,8 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
   - zip/tar、SQLite、notebook、PDF 直接读
   - PNG / JPEG / WebP / GIF 图片直读，超大图自动缩放
   - 可抓网页（含页内图片），SPA 站点改用本机浏览器渲染后再抓
-- **write**：原子写入并返回 diff；支持补丁式写入，可直接写归档成员与 SQLite 数据
-- **edit**：replace 默认，另支持 patch / hashline / apply-patch；唯一性校验、空白模糊匹配
+- **write**：原子写入并返回 diff
+- **edit**：replace 默认，另支持 patch / apply_patch / hashline / sloppy 共 5 种模式；唯一性校验、空白模糊匹配
 
 ### 搜索
 
