@@ -82,7 +82,7 @@ const PRESETS = [
     order: 20,
     label: 'Tool Plus 标准增强版',
     description:
-      '标准模式全部能力 + tool-plus 增强：文件/Shell 工具集替换为 @xiaoso/dsh-tool-plus（移植 oh-my-pi：read 单参数 file_path 内联行选择器、edit 三模式、bash/grep/glob）；pwsh 默认禁用。',
+      '标准模式全部能力 + tool-plus 增强：文件/Shell 工具集替换为 @xiaoso/dsh-tool-plus（移植 oh-my-pi：read 单参数 path 内联行选择器、edit 五模式、bash/grep/glob）；pwsh 默认禁用。',
   },
   {
     id: 'tool-plus-ptc',
@@ -90,7 +90,7 @@ const PRESETS = [
     order: 21,
     label: 'Tool Plus PTC 增强版',
     description:
-      'PTC 模式全部能力 + tool-plus 增强：文件/Shell 工具集替换为 @xiaoso/dsh-tool-plus（移植 oh-my-pi：read 单参数 file_path 内联行选择器、edit 三模式、bash/grep/glob），经 Code Mode SDK 以 run_code 组合多步操作；pwsh 默认禁用。',
+      'PTC 模式全部能力 + tool-plus 增强：文件/Shell 工具集替换为 @xiaoso/dsh-tool-plus（移植 oh-my-pi：read 单参数 path 内联行选择器、edit 五模式、bash/grep/glob），经 Code Mode SDK 以 run_code 组合多步操作；pwsh 默认禁用。',
   },
 ]
 

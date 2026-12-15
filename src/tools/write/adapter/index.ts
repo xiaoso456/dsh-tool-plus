@@ -69,23 +69,26 @@ export async function executeWriteTool(exec: any, cfg: RuntimeConfig, args: any,
   // ctx 在场时按 writeBackend 选通道；直调/单测无 ctx 时退回 OMP 原生直写。
   const writethrough: WritethroughCallback = ctx ? createWriteChannel(ctx, exec, cfg) : writethroughNoop
   const tool = new WriteTool(session, writethrough)
-  const result = await tool.execute(
-    'write',
-    { path: String(args.path ?? ''), content: String(args.content ?? '') },
-    exec.signal,
-  )
-  // 引擎可能惰性新建了 ConflictHistory / EditStore 等状态，写回共享
-  // 存储供下次调用恢复（T11-2 / A-4：快照库随会话跨调用保持，write.ts 会
-  // 对其 invalidate）。
-  persistOmpSessionState(exec?.agent?.session, session)
-  const text = toText(result)
-  const details = (result.details ?? {}) as Record<string, unknown>
-  // 卡片投影只读 resolvedPath/args.path 与扩展名表：不读 before、不算 diff。
-  const card = projectWriteCardMeta({ resolvedPath: details.resolvedPath }, args)
-  return {
-    path: String(details.resolvedPath ?? args.path ?? ''),
-    text,
-    ...(card !== null && card.lang !== undefined ? { lang: card.lang } : {}),
+  try {
+    const result = await tool.execute(
+      'write',
+      { path: String(args.path ?? ''), content: String(args.content ?? '') },
+      exec.signal,
+    )
+    const text = toText(result)
+    const details = (result.details ?? {}) as Record<string, unknown>
+    // 卡片投影只读 resolvedPath/args.path 与扩展名表：不读 before、不算 diff。
+    const card = projectWriteCardMeta({ resolvedPath: details.resolvedPath }, args)
+    return {
+      path: String(details.resolvedPath ?? args.path ?? ''),
+      text,
+      ...(card !== null && card.lang !== undefined ? { lang: card.lang } : {}),
+    }
+  } finally {
+    // 引擎可能惰性新建了 ConflictHistory / EditStore 等状态，写回共享
+    // 存储供下次调用恢复（T11-2 / A-4：快照库随会话跨调用保持，write.ts 会
+    // 对其 invalidate）。
+    persistOmpSessionState(exec?.agent?.session, session)
   }
 }
 
