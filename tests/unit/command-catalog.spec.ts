@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { KNOWN_BUILTIN_COUNT, OMP_PROCESS_COMMANDS, OMP_UTILITY_COMMANDS, PLUGIN_ADDED_COMMANDS, builtinOrigin } from '../../src/tools/bash/builtin-commands.ts'
-import { buildCatalog, parseScanOutput, scanCommands, splitPathEntries } from '../../src/tools/bash/command-catalog.ts'
+import { buildCatalog, debugCommand, inspectShellEnv, parseProbeOutput, parseScanOutput, probeCommand, scanCommands, splitPathEntries } from '../../src/tools/bash/command-catalog.ts'
 
 describe('builtin origin tables', () => {
   it('account for every builtin the panel expects', () => {
@@ -86,5 +86,49 @@ describe('scanCommands (live omp-shell)', () => {
     expect(byOrigin.omp).toBeGreaterThanOrEqual(80)
     expect(byOrigin.new).toBeGreaterThanOrEqual(10)
     expect(byOrigin.sys).toBeGreaterThan(50)
+  }, 30_000)
+})
+
+describe('parseProbeOutput & live debugger', () => {
+  it('parses structured type -a chain, resolved identity, and version exit code', () => {
+    const raw = [
+      '__TP_T__',
+      'awk is a shell builtin',
+      'awk is C:\\Program Files\\Git\\usr\\bin/awk',
+      '__TP_V__',
+      'awk',
+      '__TP_X__',
+      'awk 1.32.0',
+      '__TP_C__0',
+      '__TP_END__',
+    ].join('\n')
+    const parsed = parseProbeOutput(raw, 12)
+    expect(parsed.resolutions).toEqual([
+      { kind: 'builtin', detail: 'awk is a shell builtin', active: true },
+      { kind: 'file', detail: 'awk is C:\\Program Files\\Git\\usr\\bin/awk', active: false },
+    ])
+    expect(parsed.resolved).toBe('awk')
+    expect(parsed.versionLines).toEqual(['awk 1.32.0'])
+    expect(parsed.versionExitCode).toBe(0)
+    expect(parsed.durationMs).toBe(12)
+  })
+
+  it('probes awk live, runs debugCommand with stdin, and inspects shell env', async () => {
+    const probed = await probeCommand('awk')
+    expect(probed.resolutions[0]?.kind).toBe('builtin')
+    expect(probed.resolutions[0]?.active).toBe(true)
+    expect(probed.resolved).toBe('awk')
+
+    const dbg = await debugCommand({
+      name: 'awk',
+      args: "'{s+=$2} END{print s}'",
+      stdin: 'a 10\nb 25\n',
+    })
+    expect(dbg.primary.exitCode).toBe(0)
+    expect(dbg.primary.output.trim()).toBe('35')
+
+    const env = await inspectShellEnv()
+    expect(env.pathEntries.length).toBeGreaterThan(0)
+    expect(Array.isArray(env.overrides)).toBe(true)
   }, 30_000)
 })

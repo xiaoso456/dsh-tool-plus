@@ -22,6 +22,7 @@ import {
   type CommandListValue,
   type CommandProbeValue,
 } from '../tools/shared/browser-rpc-channel.ts'
+import { CommandDebugger, ShellEnvView } from './CommandDebugger.tsx'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
 import { ClippedText } from './tooltip.tsx'
@@ -222,7 +223,37 @@ html[data-tp-pointer] .tpc-input:focus-visible{outline:none}
 .tpc-impactRow b{font-weight:400;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--tpc-ink-accent)}
 .tpc-impactRow em{margin-left:auto;font-style:normal;font-size:var(--tpc-fs-xs);color:var(--dsw-alias-label-secondary)}
 .tpc-console{margin:0;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-top-color:color-mix(in srgb,var(--dsw-alias-label-primary) 14%,transparent);border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,var(--dsw-alias-bg-layer-1));padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--tpc-fs-sm);line-height:1.7;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere;min-height:74px;max-height:180px;overflow-y:auto}
-.tpc-detailScroll .tpc-console{flex:1 1 auto;min-height:140px;height:auto;max-height:none}
+.tpc-detailScroll .tpc-console{flex:1 1 auto;min-height:110px;height:auto;max-height:240px}
+.tpc-consoleCompact{min-height:48px !important;max-height:140px !important}
+.tpc-dbgWrap{display:flex;flex-direction:column;gap:10px}
+.tpc-dbgCard{border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 2%,var(--dsw-alias-bg-layer-1));padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.tpc-dbgBox{display:flex;flex-direction:column;gap:6px;min-width:0}
+.tpc-dbgBox[data-accent='true'] .tpc-console{border-color:color-mix(in srgb,var(--tpc-ink-accent) 40%,var(--dsw-alias-border-l2))}
+.tpc-dbgBoxHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tpc-dbgBoxTitle{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--tpc-fs-xs);color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tpc-dbgMeta{display:flex;align-items:center;gap:6px;flex:none}
+.tpc-dbgBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tpc-dbgCmdPrefix{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--tpc-fs-sm);color:var(--tpc-ink-accent);padding:0 4px;white-space:nowrap}
+.tpc-dbgArgsInput{flex:1 1 160px;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.tpc-textarea{box-sizing:border-box;width:100%;border:1px solid var(--dsw-alias-border-l3);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--tpc-fs-xs);line-height:1.5;padding:8px 10px;resize:vertical}
+.tpc-textarea:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
+.tpc-linkBtn{appearance:none;border:0;background:none;padding:0;color:var(--tpc-ink-accent);font:inherit;font-size:var(--tpc-fs-xs);cursor:pointer}
+.tpc-resList{display:flex;flex-direction:column;gap:5px}
+.tpc-resRow{display:flex;align-items:center;gap:8px;min-width:0}
+.tpc-resRow[data-active='true'] .tpc-resCode{color:var(--dsw-alias-label-primary);font-weight:500}
+.tpc-resCode{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--tpc-fs-xs);color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;word-break:break-word}
+.tpc-resVer{display:flex;flex-direction:column;gap:4px}
+.tpc-badge[data-tone='ok']{color:var(--dsw-alias-state-success-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 40%,var(--dsw-alias-border-l2))}
+.tpc-badge[data-tone='err']{color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,var(--dsw-alias-border-l2))}
+.tpc-badge[data-tone='warn']{color:var(--dsw-alias-state-warn-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 40%,var(--dsw-alias-border-l2))}
+.tpc-dbgCompareWrap{display:flex;flex-direction:column;gap:8px}
+.tpc-dbgCompareBanner{display:flex;align-items:center;gap:8px}
+.tpc-dbgCompareGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tpc-envScroll{flex:1;min-height:0;display:flex;flex-direction:column}
+.tpc-envGrid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px}
+.tpc-envSide{display:flex;flex-direction:column;gap:12px}
+.tpc-envPathList{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--tpc-fs-xs);color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+@media (max-width:900px){.tpc-dbgCompareGrid,.tpc-envGrid{grid-template-columns:minmax(0,1fr)}}
 .tpc-formField{display:flex;flex-direction:column;gap:5px}
 .tpc-formLabel{font-size:var(--tpc-fs-sm);color:var(--dsw-alias-label-tertiary)}
 .tpc-formHint{font-size:var(--tpc-fs-xs);line-height:17px;color:var(--dsw-alias-label-tertiary)}
@@ -330,8 +361,10 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
   const [customPath, setCustomPath] = useState('')
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
-  const [probeLines, setProbeLines] = useState<string[] | null>(null)
+  const [probeResult, setProbeResult] = useState<CommandProbeValue | null>(null)
+  const [probeError, setProbeError] = useState<string | null>(null)
   const [probing, setProbing] = useState(false)
+  const [envOpen, setEnvOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [addName, setAddName] = useState('')
   const [addPath, setAddPath] = useState('')
@@ -497,7 +530,8 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
     // Only the transient bits (probe, confirm, toast) are keyed to the name.
     if (lastSelected.current !== selectedEntry.name) {
       lastSelected.current = selectedEntry.name
-      setProbeLines(null)
+      setProbeResult(null)
+      setProbeError(null)
       setRemoveConfirm(false)
       if (keepToast.current) keepToast.current = false
       else setToast(null)
@@ -542,17 +576,18 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
   const runProbe = useCallback(async (): Promise<void> => {
     if (selected === null) return
     setProbing(true)
-    setProbeLines(null)
+    setProbeResult(null)
+    setProbeError(null)
     try {
       const rpc = createWebConnectionRpc()
       const result = await rpc.call(TOOL_PLUS_RPC_CHANNEL, COMMAND_PROBE_ENDPOINT, { name: selected })
       if (!result.ok) {
-        setProbeLines([fill(t('cmdSaveFailed'), { reason: result.error.message })])
+        setProbeError(fill(t('cmdSaveFailed'), { reason: result.error.message }))
         return
       }
-      setProbeLines((result.value as CommandProbeValue).lines)
+      setProbeResult(result.value as CommandProbeValue)
     } catch (error) {
-      setProbeLines([error instanceof Error ? error.message : String(error)])
+      setProbeError(error instanceof Error ? error.message : String(error))
     } finally {
       setProbing(false)
     }
@@ -744,6 +779,9 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
         {variant === 'inline' ? <p className="tpc-note">{t('cmdIntro')}</p> : null}
         {toast !== null ? <p className="tpc-toast" data-tone={toast.tone} role="status" aria-live="polite">{toast.text}</p> : null}
 
+        {envOpen ? (
+          <ShellEnvView t={t} />
+        ) : (
         <div className="tpc-surface">
           <div className="tpc-railCol" role="group" aria-label={t('cmdRailFilter')}>
             {railGroups.map(group => (
@@ -1021,12 +1059,19 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
                         <dt>{t('cmdActive')}</dt>
                         <dd>{activeLabel(t, selectedEntry)}</dd>
                       </dl>
-                      <pre key={probeLines === null ? 'idle' : probeLines.join('\n')} className="tpc-console">{probeLines === null ? t('cmdProbeEmpty') : probeLines.join('\n')}</pre>
+                      <CommandDebugger
+                        t={t}
+                        entry={selectedEntry}
+                        probe={probeResult}
+                        probeError={probeError}
+                        probing={probing}
+                      />
                     </div>
                   </div>
                 )}
           </div>
         </div>
+        )}
       </div>
       {/* 常驻挂载、用 open 开关：Modal 的层级登记与关闭后焦点归还都靠它自己
           的 layout effect 收尾，跟着 pickerFor 一起卸载会丢掉归还的目标。 */}
@@ -1064,15 +1109,18 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
       <div className="tpc-dialog" data-closing={closing ? 'true' : undefined} role="dialog" aria-modal="true" aria-label={t('cmdPanelTitle')}>
         <div className="tpc-dialogHead">
           <h3 className="tpc-dialogTitle">{t('cmdPanelTitle')}</h3>
+          <button type="button" className="tpc-btn" style={{ marginLeft: 'auto' }} onClick={() => setEnvOpen(open => !open)}>
+            {envOpen ? t('cmdEnvBack') : t('cmdEnvBtn')}
+          </button>
           {closeConfirm
             ? (
               <>
-                <span className="tpc-confirmText">{t('cmdCloseHint')}</span>
+                <span className="tpc-confirmText" style={{ marginLeft: 0 }}>{t('cmdCloseHint')}</span>
                 <button ref={keepEditingRef} type="button" className="tpc-btn" onClick={() => setCloseConfirm(false)}>{t('cmdCloseKeep')}</button>
                 <button type="button" className="tpc-btn tpc-btnDanger" onClick={() => { setCloseConfirm(false); onClose?.() }}>{t('cmdCloseDiscard')}</button>
               </>
             )
-            : <button ref={closeBtnRef} type="button" className="tpc-btn" onClick={requestClose}>{t('cmdClose')}</button>}
+            : <button ref={closeBtnRef} type="button" className="tpc-btn" style={{ marginLeft: 0 }} onClick={requestClose}>{t('cmdClose')}</button>}
         </div>
         {shell}
       </div>

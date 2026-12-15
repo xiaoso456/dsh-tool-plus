@@ -337,6 +337,12 @@ export const COMMAND_LIST_ENDPOINT = 'command/list'
 /** Endpoint that probes one command (type -a / command -v / --version). */
 export const COMMAND_PROBE_ENDPOINT = 'command/probe'
 
+/** Endpoint that runs a command or short shell pipeline in a read-only debug shell. */
+export const COMMAND_DEBUG_ENDPOINT = 'command/debug'
+
+/** Endpoint that inspects the live omp-shell PATH, overrides, and init status. */
+export const COMMAND_ENV_ENDPOINT = 'command/env'
+
 /** Endpoint that writes one per-command override. */
 export const COMMAND_APPLY_ENDPOINT = 'command/apply'
 
@@ -407,8 +413,56 @@ export interface CommandProbePayload {
 }
 
 /** command/probe result: the raw lines the shell printed. */
+/** One resolution candidate returned by `type -a`. */
+export interface CommandResolutionStep {
+  kind: 'alias' | 'function' | 'builtin' | 'file' | 'keyword' | 'other'
+  detail: string
+  active: boolean
+}
+
+/** command/probe result: structured resolution chain + raw lines fallback. */
 export interface CommandProbeValue {
   lines: string[]
+  resolutions: CommandResolutionStep[]
+  resolved: string
+  versionLines: string[]
+  versionExitCode: number | null
+  durationMs: number
+}
+
+/** One execution result from command/debug. */
+export interface CommandDebugRunResult {
+  output: string
+  exitCode: number | null
+  durationMs: number
+  truncated: boolean
+  timedOut: boolean
+}
+
+/** command/debug request: either single command + args/stdin or a full shell script. */
+export interface CommandDebugPayload {
+  name?: string
+  args?: string
+  stdin?: string
+  script?: string
+  compareWithSystem?: boolean
+  systemPath?: string
+}
+
+/** command/debug result. */
+export interface CommandDebugValue {
+  primary: CommandDebugRunResult
+  systemCompare?: CommandDebugRunResult
+}
+
+/** command/env result: live shell PATH, active overrides, and init/env flags. */
+export interface CommandEnvValue {
+  pathEntries: string[]
+  overrides: Array<{ name: string; mode: 'builtin' | 'system' | 'custom'; path?: string }>
+  initScriptEnabled: boolean
+  initScriptPath?: string
+  initScriptExists: boolean
+  disabledOmpFlags: Array<{ key: string; value: string }>
 }
 
 /** command/apply request: one of the three sources, or back to default. */

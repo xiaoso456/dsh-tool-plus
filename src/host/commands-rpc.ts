@@ -11,16 +11,18 @@ import * as fs from 'node:fs'
 import {
   COMMAND_APPLY_ENDPOINT,
   COMMAND_BROWSE_ENDPOINT,
+  COMMAND_DEBUG_ENDPOINT,
+  COMMAND_ENV_ENDPOINT,
   COMMAND_LIST_ENDPOINT,
   COMMAND_PROBE_ENDPOINT,
   type CommandApplyPayload,
   type CommandApplyValue,
   type CommandBrowsePayload,
+  type CommandDebugPayload,
   type CommandListValue,
-  type CommandProbeValue,
 } from '../tools/shared/browser-rpc-channel.ts'
 import { browseDirectory } from './command-browse.ts'
-import { invalidateCommandCatalog, probeCommand, scanCommands } from '../tools/bash/command-catalog.ts'
+import { debugCommand, inspectShellEnv, invalidateCommandCatalog, probeCommand, scanCommands } from '../tools/bash/command-catalog.ts'
 import { readCommandSettings, writeCommandSettings, type CommandSettings } from '../tools/bash/command-config.ts'
 import { cleanupSnapshots } from '../tools/bash/shell-snapshot.ts'
 
@@ -107,8 +109,16 @@ export async function handleCommandEndpoint(endpoint: string, payload: unknown):
     if (endpoint === COMMAND_PROBE_ENDPOINT) {
       const name = (payload as { name?: unknown } | undefined)?.name
       if (typeof name !== 'string') throw new Error('缺少命令名')
-      const lines = await probeCommand(name)
-      const value: CommandProbeValue = { lines }
+      const value = await probeCommand(name)
+      return { ok: true, value }
+    }
+    if (endpoint === COMMAND_DEBUG_ENDPOINT) {
+      const request = (payload ?? {}) as CommandDebugPayload
+      const value = await debugCommand(request)
+      return { ok: true, value }
+    }
+    if (endpoint === COMMAND_ENV_ENDPOINT) {
+      const value = await inspectShellEnv()
       return { ok: true, value }
     }
     if (endpoint === COMMAND_BROWSE_ENDPOINT) {

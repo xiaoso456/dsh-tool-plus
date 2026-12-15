@@ -20,6 +20,15 @@ import * as path from 'node:path'
 import { createWarmShell } from './bash-executor.ts'
 import { OMP_BUILTIN_CANDIDATES, builtinOrigin } from './builtin-commands.ts'
 import { readCommandSettings, shellQuote, type CommandOverride } from './command-config.ts'
+import { defaultInitScriptPath } from './init-script.ts'
+import type {
+  CommandDebugPayload,
+  CommandDebugRunResult,
+  CommandDebugValue,
+  CommandEnvValue,
+  CommandProbeValue,
+  CommandResolutionStep,
+} from '../shared/browser-rpc-channel.ts'
 
 /** Where one row's code lives, as the panel labels it. */
 export type CommandOrigin = 'new' | 'omp' | 'bash' | 'sys' | 'fn' | 'custom'
@@ -309,23 +318,185 @@ export async function scanCommands(force = false): Promise<CommandCatalog> {
   return catalog
 }
 
+const PROBE_MARK = {
+  typeAll: '__TP_T__',
+  resolved: '__TP_V__',
+  version: '__TP_X__',
+  code: '__TP_C__',
+  end: '__TP_END__',
+} as const
+
+const COMMAND_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
+const DEBUG_TIMEOUT_MS = 10_000
+const DEBUG_MAX_OUTPUT_BYTES = 64 * 1024
+
 /** The probe script for one name; `--version` is best-effort and capped. */
 export function probeScript(name: string): string {
   const quoted = shellQuote(name)
   return [
-    "printf '%s\\n' '__TP_T__'",
-    'type -a ' + quoted + ' 2>&1 || true',
-    "printf '%s\\n' '__TP_V__'",
-    'command -v ' + quoted + ' 2>&1 || true',
-    "printf '%s\\n' '__TP_X__'",
-    quoted + ' --version 2>&1 | head -3 || true',
-    "printf '%s\\n' '__TP_END__'",
+    `printf '%s\\n' '${PROBE_MARK.typeAll}'`,
+    `type -a ${quoted} 2>&1 || true`,
+    `printf '%s\\n' '${PROBE_MARK.resolved}'`,
+    `command -v ${quoted} 2>&1 || true`,
+    `printf '%s\\n' '${PROBE_MARK.version}'`,
+    `${quoted} --version 2>&1 | head -3; printf '\\n${PROBE_MARK.code}%s\\n' "\${PIPESTATUS[0]:-$?}"`,
+    `printf '%s\\n' '${PROBE_MARK.end}'`,
   ].join('\n')
 }
 
-/** Run the probe for one name and return its raw output lines. */
-export async function probeCommand(name: string): Promise<string[]> {
-  if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name)) throw new Error('命令名不合法')
+function classifyResolutionLine(line: string, index: number): CommandResolutionStep {
+  let kind: CommandResolutionStep['kind'] = 'other'
+  if (/\bis a shell builtin\b/i.test(line)) kind = 'builtin'
+  else if (/\bis aliased to\b/i.test(line)) kind = 'alias'
+  else if (/\bis a function\b/i.test(line)) kind = 'function'
+  else if (/\bis a shell keyword\b/i.test(line)) kind = 'keyword'
+  else if (/\bis\s+([A-Za-z]:[\\/]|\/)/.test(line)) kind = 'file'
+  return { kind, detail: line, active: index === 0 }
+}
+
+/** Parse structured probe output into resolution chain, resolved identity, and version lines. */
+export function parseProbeOutput(output: string, durationMs: number): CommandProbeValue {
+  const sections: Record<string, string[]> = {
+    [PROBE_MARK.typeAll]: [],
+    [PROBE_MARK.resolved]: [],
+    [PROBE_MARK.version]: [],
+  }
+  let current: string[] | undefined
+  let versionExitCode: number | null = null
+  for (const raw of output.split(/\r?\n/)) {
+    const line = raw.trimEnd()
+    if (line === PROBE_MARK.end) break
+    if (line.startsWith(PROBE_MARK.code)) {
+      const parsed = Number.parseInt(line.slice(PROBE_MARK.code.length), 10)
+      if (!Number.isNaN(parsed)) versionExitCode = parsed
+      continue
+    }
+    if (line in sections) {
+      current = sections[line]
+      continue
+    }
+    if (current !== undefined && line.trim().length > 0) current.push(line)
+  }
+  const typeLines = sections[PROBE_MARK.typeAll] ?? []
+  const resolvedLines = sections[PROBE_MARK.resolved] ?? []
+  const versionLines = sections[PROBE_MARK.version] ?? []
+  const resolutions = typeLines.map((line, index) => classifyResolutionLine(line, index))
+  return {
+    lines: [...typeLines, ...resolvedLines, ...versionLines],
+    resolutions,
+    resolved: resolvedLines[0] ?? '',
+    versionLines,
+    versionExitCode,
+    durationMs,
+  }
+}
+
+/** Run the probe for one name and return structured resolution + version info. */
+export async function probeCommand(name: string): Promise<CommandProbeValue> {
+  if (!COMMAND_NAME_RE.test(name)) throw new Error('命令名不合法')
+  const started = Date.now()
   const output = await runScript(probeScript(name), 15_000)
-  return output.split(/\r?\n/).filter(line => line.length > 0 && !line.startsWith('__TP_'))
+  return parseProbeOutput(output, Date.now() - started)
+}
+
+async function execDebugCommand(command: string): Promise<CommandDebugRunResult> {
+  const shell = await createWarmShell({ snapshotEnabled: true, initScriptEnabled: true, initScriptPath: undefined })
+  if (shell === null) throw new Error('无法创建用于调试的 shell（初始化失败）')
+  let output = ''
+  let truncated = false
+  const started = Date.now()
+  try {
+    const result = await shell.run(
+      { command, cwd: process.cwd(), env: {}, timeoutMs: DEBUG_TIMEOUT_MS },
+      (_error: unknown, chunk: string) => {
+        if (truncated || typeof chunk !== 'string') return
+        if (output.length + chunk.length > DEBUG_MAX_OUTPUT_BYTES) {
+          output += chunk.slice(0, Math.max(0, DEBUG_MAX_OUTPUT_BYTES - output.length))
+          truncated = true
+        } else {
+          output += chunk
+        }
+      },
+    )
+    return {
+      output,
+      exitCode: result.exitCode ?? null,
+      durationMs: Date.now() - started,
+      truncated,
+      timedOut: result.timedOut === true,
+    }
+  } finally {
+    void shell.abort().catch(() => undefined)
+  }
+}
+
+function wrapWithStdin(command: string, stdin?: string): string {
+  if (stdin === undefined || stdin.length === 0) return command
+  const b64 = Buffer.from(stdin, 'utf8').toString('base64')
+  return `printf '%s' ${shellQuote(b64)} | base64 -d | (${command})`
+}
+
+/** Run one command (with optional args/stdin and optional system comparison) or a raw pipeline script. */
+export async function debugCommand(payload: CommandDebugPayload): Promise<CommandDebugValue> {
+  if (typeof payload.script === 'string') {
+    const trimmed = payload.script.trim()
+    if (trimmed.length === 0) throw new Error('请输入要执行的命令')
+    const primary = await execDebugCommand(wrapWithStdin(trimmed, payload.stdin))
+    return { primary }
+  }
+  const name = payload.name?.trim() ?? ''
+  if (!COMMAND_NAME_RE.test(name)) throw new Error('命令名不合法')
+  const argsText = payload.args?.trim() ?? ''
+  const primaryCmd = argsText.length > 0 ? `${shellQuote(name)} ${argsText}` : shellQuote(name)
+  const primary = await execDebugCommand(wrapWithStdin(primaryCmd, payload.stdin))
+  if (payload.compareWithSystem === true && typeof payload.systemPath === 'string' && payload.systemPath.trim().length > 0) {
+    const sysPath = payload.systemPath.trim()
+    const sysCmd = argsText.length > 0 ? `${shellQuote(sysPath)} ${argsText}` : shellQuote(sysPath)
+    const systemCompare = await execDebugCommand(wrapWithStdin(sysCmd, payload.stdin))
+    return { primary, systemCompare }
+  }
+  return { primary }
+}
+
+const OMP_DISABLE_ENV_KEYS = [
+  'PI_DISABLE_UUTILS_BUILTINS',
+  'PI_DISABLE_UUTILS_DESTRUCTIVE',
+  'PI_DISABLE_RM_BUILTIN',
+  'PI_DISABLE_MV_BUILTIN',
+] as const
+
+/** Inspect the live omp-shell PATH, active command overrides, init script, and OMP disable flags. */
+export async function inspectShellEnv(): Promise<CommandEnvValue> {
+  let rawPath = process.env.PATH ?? process.env.Path ?? ''
+  try {
+    const out = await runScript("printf '%s\\n' \"$PATH\"", 10_000)
+    const first = out.split(/\r?\n/).find(line => line.trim().length > 0)
+    if (first !== undefined) rawPath = first.trim()
+  } catch {
+    // Fallback to host PATH when shell probe fails.
+  }
+  const pathEntries = splitPathEntries(rawPath)
+  const settings = readCommandSettings()
+  const overrides = Object.entries(settings.commands)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, ov]) => ({
+      name,
+      mode: ov.mode,
+      ...(ov.path === undefined ? {} : { path: ov.path }),
+    }))
+  const initScriptPath = defaultInitScriptPath()
+  const initScriptExists = fs.existsSync(initScriptPath)
+  const disabledOmpFlags: Array<{ key: string; value: string }> = []
+  for (const key of OMP_DISABLE_ENV_KEYS) {
+    const value = process.env[key]
+    if (value !== undefined && value.length > 0) disabledOmpFlags.push({ key, value })
+  }
+  return {
+    pathEntries,
+    overrides,
+    initScriptEnabled: true,
+    initScriptPath,
+    initScriptExists,
+    disabledOmpFlags,
+  }
 }
