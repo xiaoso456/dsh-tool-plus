@@ -910,10 +910,25 @@ export interface BunShimSurface {
  * of the exit code, and `kill()`. Bun also exposes `stdin`, `ref`/`unref` and
  * `resourceUsage`; nothing here needs them, and inventing them would be untested
  * surface.
+ *
+ * `windowsHide` follows Bun's default (`true`), unlike Node's spawn default
+ * (`false`): OMP's `ptree` always passes `windowsHide: true`, and a console
+ * child started from a console-less GUI host (DSH desktop) would otherwise be
+ * free to create a visible console window.
+ *
+ * `spawnImpl` is a test seam for asserting the node spawn boundary without
+ * starting real processes.
  */
-function bunSpawn(
+export function bunSpawn(
   argv: readonly string[],
-  options: { cwd?: string; env?: Record<string, string | undefined>; stdout?: 'pipe'; stderr?: 'pipe' } = {},
+  options: {
+    cwd?: string
+    env?: Record<string, string | undefined>
+    stdout?: 'pipe'
+    stderr?: 'pipe'
+    windowsHide?: boolean
+  } = {},
+  spawnImpl: typeof nodeSpawn = nodeSpawn,
 ): {
   pid: number | undefined
   stdout: ReadableStream<Uint8Array> | null
@@ -923,10 +938,11 @@ function bunSpawn(
 } {
   const [command, ...args] = argv
   if (command === undefined) throw new Error('Bun.spawn: argv must not be empty')
-  const child = nodeSpawn(command, args, {
+  const child = spawnImpl(command, args, {
     cwd: options.cwd,
     env: options.env as NodeJS.ProcessEnv | undefined,
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: options.windowsHide ?? true,
   })
   // Resolve on close (not exit) so every byte already written to the pipes has
   // been delivered before the caller awaits the streams and the exit code together.

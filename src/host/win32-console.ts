@@ -3,8 +3,9 @@
  *
  * 宿主是 GUI 子系统镜像（`DeepSeek Harness.exe` + `ELECTRON_RUN_AS_NODE=1`），
  * Windows 从不给它分配控制台；父进程没有控制台时子进程会**新建**一个，而默认
- * 终端是 Windows Terminal → 每条命令闪一个窗口。宿主自己 `AllocConsole()` +
- * `SW_HIDE` 之后，子进程就只是继承它，不再新建。
+ * 终端是 Windows Terminal → 每条命令闪一个窗口。宿主拥有一个不可见控制台之后
+ * （Windows 11 24H2+ 无窗口分配，旧系统附加到无窗口控制台），子进程只是继承它，
+ * 不再新建。
  *
  * Win32 原生侧已与 `@oh-my-pi/pi-natives` 解耦，改为按需加载独立可选的
  * `@xiaoso/win32-hidden-console` 包；未安装或调用失败时静默降级，不影响插件运行。
@@ -32,7 +33,7 @@ function isNativeOutcome(value: string): value is NativeOutcome {
   return (NATIVE_OUTCOMES as readonly string[]).includes(value)
 }
 
-/** 补丁 0007 新增的导出；上游 `.d.ts` 没有，故按结构收窄。 */
+/** 独立可选包 `@xiaoso/win32-hidden-console` 的唯一导出。 */
 interface HostConsoleNative {
   hideHostConsole?: () => string
 }
@@ -63,12 +64,14 @@ export function installHiddenHostConsole(
 
 /**
  * 尝试加载独立可选的 win32 隐藏控制台原生包；未安装时返回 undefined 并静默降级。
+ * `requireModule` 注入供单测在模块边界断言，生产路径走当前模块的 createRequire。
  */
-function loadHostConsoleCall(): (() => string) | undefined {
+export function loadHostConsoleCall(
+  requireModule: (id: string) => unknown = createRequire(import.meta.url),
+): (() => string) | undefined {
   try {
-    const req = createRequire(import.meta.url)
-    const bindings = req('@xiaoso/win32-hidden-console') as HostConsoleNative
-    const fn = bindings.hideHostConsole
+    const bindings = requireModule('@xiaoso/win32-hidden-console') as HostConsoleNative | undefined
+    const fn = bindings?.hideHostConsole
     return typeof fn === 'function' ? () => fn() : undefined
   } catch {
     return undefined

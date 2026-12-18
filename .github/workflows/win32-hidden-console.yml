@@ -1,0 +1,117 @@
+name: Build & Publish win32-hidden-console
+
+on:
+  push:
+    tags:
+      - "win32-hidden-console-v*"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish @xiaoso/win32-hidden-console to npm"
+        type: boolean
+        default: false
+      version:
+        description: "Override package version (defaults to Cargo.toml version)"
+        type: string
+        default: ""
+      tag:
+        description: "Optional npm dist-tag (auto-defaults to beta for prerelease versions)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    name: Build win32-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+            runner: windows-2022
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build release addon
+        run: cargo build --release --manifest-path crates/win32-hidden-console/Cargo.toml --target ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win32-hidden-console-bin-win32-${{ matrix.arch }}
+          path: crates/win32-hidden-console/target/${{ matrix.target }}/release/win32_hidden_console.dll
+
+  package-and-publish:
+    name: Assemble & publish @xiaoso/win32-hidden-console
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: win32-hidden-console-bin-*
+          path: build/win32-hidden-console-raw
+
+      - name: Organize binaries and assemble package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/win32-hidden-console-bins
+          for dir in build/win32-hidden-console-raw/win32-hidden-console-bin-win32-*; do
+            arch="${dir##*-win32-}"
+            mkdir -p "build/win32-hidden-console-bins/win32-$arch"
+            cp "$dir"/*.dll "build/win32-hidden-console-bins/win32-$arch/hidden-console.node"
+          done
+
+          VERSION_ARG=""
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VERSION_ARG="--version ${{ inputs.version }}"
+          elif [[ "${GITHUB_REF_NAME}" == win32-hidden-console-v* ]]; then
+            VERSION_ARG="--version ${GITHUB_REF_NAME#win32-hidden-console-v}"
+          fi
+
+          node scripts/build-win32-hidden-console-packages.mjs \
+            --binaries-dir build/win32-hidden-console-bins \
+            --out-dir build/win32-hidden-console-npm \
+            $VERSION_ARG
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win32-hidden-console-npm-package
+          path: build/win32-hidden-console-npm/win32-hidden-console
+
+      - name: Publish @xiaoso/win32-hidden-console to npm
+        if: startsWith(github.ref, 'refs/tags/win32-hidden-console-v') || inputs.publish == true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          PKG_DIR="build/win32-hidden-console-npm/win32-hidden-console"
+          PKG_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('$PKG_DIR/package.json','utf8')).version")"
+          TAG="${{ inputs.tag }}"
+          if [[ -z "$TAG" && "$PKG_VERSION" == *-* ]]; then
+            TAG="beta"
+          fi
+          TAG_ARGS=()
+          if [[ -n "$TAG" ]]; then
+            TAG_ARGS=(--tag "$TAG")
+          fi
+          echo "Publishing @xiaoso/win32-hidden-console@$PKG_VERSION ${TAG_ARGS[*]:-} ..."
+          npm publish "$PKG_DIR" --access public --provenance --registry=https://registry.npmjs.org/ "${TAG_ARGS[@]}"

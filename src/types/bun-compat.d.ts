@@ -86,7 +86,13 @@ declare global {
     }
     function spawn(
       argv: readonly string[],
-      options?: { cwd?: string; env?: Record<string, string | undefined>; stdout?: 'pipe'; stderr?: 'pipe' },
+      options?: {
+        cwd?: string
+        env?: Record<string, string | undefined>
+        stdout?: 'pipe'
+        stderr?: 'pipe'
+        windowsHide?: boolean
+      },
     ): Subprocess
 
     const hash: {

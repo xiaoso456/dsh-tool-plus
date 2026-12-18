@@ -1,5 +1,5 @@
 /**
- * 宿主隐藏控制台（Win32 那半在 Rust，见本地补丁 0007）的行为契约。
+ * 宿主隐藏控制台（Win32 那半在独立可选包 @xiaoso/win32-hidden-console，见 crates/win32-hidden-console）的行为契约。
  *
  * TS 这层只剩四个决定：非 win32 不碰原生、addon 没有该导出时降级、把原生侧的三种
  * 已知结果原样往上递、以及任何异常/未知值都折算成 `native-unavailable`——最后一条是
@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
-import { installHiddenHostConsole } from '../../src/host/win32-console.ts'
+import { installHiddenHostConsole, loadHostConsoleCall } from '../../src/host/win32-console.ts'
 
 describe('installHiddenHostConsole', () => {
   it('非 win32：直接跳过，连原生都不调', () => {
@@ -38,5 +38,23 @@ describe('installHiddenHostConsole', () => {
   it('原生返回未知字符串（JS 侧比 addon 新）：当不可用，别当成功', () => {
     expect(installHiddenHostConsole('win32', () => '')).toBe('native-unavailable')
     expect(installHiddenHostConsole('win32', () => 'console-hidden')).toBe('native-unavailable')
+  })
+})
+
+describe('loadHostConsoleCall', () => {
+  it('从模块边界取出 hideHostConsole 并转发调用', () => {
+    const native = vi.fn(() => 'allocated')
+    const call = loadHostConsoleCall((id) => {
+      expect(id).toBe('@xiaoso/win32-hidden-console')
+      return { hideHostConsole: native }
+    })
+    expect(call?.()).toBe('allocated')
+    expect(native).toHaveBeenCalledTimes(1)
+  })
+
+  it('模块缺失、返回空值或没有该导出时返回 undefined 交给降级', () => {
+    expect(loadHostConsoleCall(() => { throw new Error('MODULE_NOT_FOUND') })).toBeUndefined()
+    expect(loadHostConsoleCall(() => undefined)).toBeUndefined()
+    expect(loadHostConsoleCall(() => ({}))).toBeUndefined()
   })
 })

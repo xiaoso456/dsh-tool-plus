@@ -141,7 +141,8 @@
     "@oh-my-pi/pi-natives-linux-x64": "19.6.0",
     "@oh-my-pi/pi-natives-win32-arm64": "19.6.0",
     "@oh-my-pi/pi-natives-win32-x64": "19.6.0",
-    "@xiaoso/dsh-tool-plus-cmds": "0.1.0"
+    "@xiaoso/dsh-tool-plus-cmds": "0.1.0",
+    "@xiaoso/win32-hidden-console": "0.1.0"
   },
   "devDependencies": {
     "@ai-sdk/openai-compatible": "^3.0.67",

@@ -80,3 +80,6 @@ analysis/shell-speed/fixtures/
 # Standalone dsh-cmds Rust build artifacts
 crates/dsh-cmds/target/
 
+# Windows hidden-console helper Rust build artifacts
+crates/win32-hidden-console/target/
+

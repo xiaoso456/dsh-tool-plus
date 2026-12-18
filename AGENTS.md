@@ -6,11 +6,12 @@
 
 `@xiaoso/dsh-tool-plus`：DeepSeek Harness 基础工具增强——持久 bash、结构化 read、多模式 edit、原子 write、双引擎 grep/glob、图像直读，一个插件全覆盖（Oh My Pi 内核移植，可选 ast_grep/ast_edit）。
 
-**只发一个包**：根包 `@xiaoso/dsh-tool-plus`。仓库里的 `presets/` 目录随根包的 `files` 一起发布，但**交付方式已改**：不再是"首次启动写目录"，而是两个补丁文件（`presets/tool-plus-{standard,ptc}.patch.yml`）挂在 `package.json` 的 `dsh.bundle.patch` 数组里，各插入一条 `@deepseek-ai/dsh-agent-preset` 声明行。装上插件即声明两个预设，**启动时零写入**。
+**主包是根包 `@xiaoso/dsh-tool-plus`**；另有一个 Windows-only 的可选 helper 包 `@xiaoso/win32-hidden-console`（见「Windows 隐藏控制台 helper」）。仓库里的 `presets/` 目录随根包的 `files` 一起发布，但**交付方式已改**：不再是"首次启动写目录"，而是两个补丁文件（`presets/tool-plus-{standard,ptc}.patch.yml`）挂在 `package.json` 的 `dsh.bundle.patch` 数组里，各插入一条 `@deepseek-ai/dsh-agent-preset` 声明行。装上插件即声明两个预设，**启动时零写入**。
 
 | 包 | 目录 | 状态 |
 |---|---|---|
-| `@xiaoso/dsh-tool-plus` | 仓库根 | **唯一在发的包** |
+| `@xiaoso/dsh-tool-plus` | 仓库根 | 主插件包 |
+| `@xiaoso/win32-hidden-console` | `crates/win32-hidden-console/` | Windows-only 可选 helper，根包 `optionalDependencies` 引用 |
 | `@xiaoso/dsh-tool-plus-presets` | `presets/` | **已退役**：不再发新版（旧版已 `npm deprecate`）；目录随根包发布，但已不是"模板目录"，而是生成出来的补丁文件 |
 
 `publishConfig` 已配 `tag: latest` / `access: public`——发布直接落在 latest 标签，`dsh plugin add`（不带 tag）默认安装与 dsh 当前版本匹配。**发预发布必须显式带 tag**（如 `npm publish --tag beta`），否则会推到 latest，把 beta 塞给所有默认安装的用户。
@@ -59,6 +60,13 @@ gh release create tool-plus-v<ver> --title "v<ver>" --notes-file <notes 文件>
 ```
 
 发布标签：dsh npm `latest` 与 `next` 经常错开，桌面端 app 自带的 dsh 还可能领先两者。pin 到非 `latest` 版本的插件版本只能发 `next`/`beta`——发 `latest` 会让所有默认安装的用户失去这个插件（较新的宿主会显式报 `incompatible-version` 并提示豁免命令，不再是无声跳过）。
+
+## Windows 隐藏控制台 helper（`@xiaoso/win32-hidden-console`）
+
+- 只读 win32 的独立可选包：Rust N-API crate 在 `crates/win32-hidden-console/`（导出 `hideHostConsole()`），`os: ["win32"]`，一个包内含 `bin/win32-x64/hidden-console.node` 与 `bin/win32-arm64/hidden-console.node`；根包 `optionalDependencies` 必须与 crate 版本一致（`tests/unit/win32-hidden-console-package.spec.ts` 钉住）。
+- 目标是给 DSH 桌面这类无控制台的 GUI 宿主补一个隐藏控制台，让 OMP 内部未加 `CREATE_NO_WINDOW` 的 `where git` 等 console 子进程继承它而不再开窗。分配策略：Windows 11 24H2 / Server 2025+ 用 `AllocConsoleWithOptions(ALLOC_CONSOLE_MODE_NO_WINDOW)`；旧系统用 `CREATE_NO_WINDOW` 的 `cmd.exe` 捐赠者 + `AttachConsole`；最后才退回 `AllocConsole` + `ShowWindow(SW_HIDE)`。所有路径都先存后还标准句柄，失败只返回状态不抛。
+- 本机 x64 构建与单架构验证：`cargo build --release --manifest-path crates/win32-hidden-console/Cargo.toml --target x86_64-pc-windows-msvc`；把 `crates/win32-hidden-console/target/x86_64-pc-windows-msvc/release/win32_hidden_console.dll` 复制为 `build/win32-hidden-console-bins/win32-x64/hidden-console.node`，运行 `node scripts/build-win32-hidden-console-packages.mjs --allow-partial`，再把 `build/win32-hidden-console-npm/win32-hidden-console` junction 到 `node_modules/@xiaoso/win32-hidden-console`。`build/` 与 crate `target/` 都不入库。
+- 完整双架构打包/发布由 `.github/workflows/win32-hidden-console.yml` 负责（tag `win32-hidden-console-v*` 或 workflow_dispatch）；helper 必须先于根包发版。本机手动发 npm 时按仓库约定加 `--registry=https://registry.npmjs.org/`。
 
 ## 端到端测试（真宿主 + 假供应商）
 
