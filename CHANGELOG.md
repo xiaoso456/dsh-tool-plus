@@ -5,6 +5,25 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0-beta.1] - 2026-12-18
+
+> 测试版：补齐 Windows 隐藏控制台 helper，修复首次 bash 闪窗；命令面板升级为 Shell 命令调试器。
+
+### Added
+
+- **Windows 隐藏控制台 helper**：新增独立可选包 `@xiaoso/win32-hidden-console@0.1.0`（Windows x64/arm64），根包通过 `optionalDependencies` 引入。它给无控制台的 GUI 宿主提供隐藏控制台，使 OMP 首次执行 `where git` 等命令时不再闪出终端窗口。Windows 11 24H2+ 用 `AllocConsoleWithOptions(ALLOC_CONSOLE_MODE_NO_WINDOW)`，旧系统用隐藏的 `cmd.exe` 捐赠者 + `AttachConsole`，最后才退回 `AllocConsole` + `SW_HIDE`；加载失败时静默降级。
+- **Shell 命令调试器**：命令面板升级为 Shell 命令调试器，展示命令解析链路（当前生效、被遮蔽、实际命中、版本输出），支持输入参数和 stdin 运行命令、10 秒超时与 64KB 输出截断，并可与系统 PATH 上的同名命令对比输出。
+- **`omp-shell` 运行环境视图**：实时查看生效的 `$PATH` 顺序、`commands.json` 覆写规则、初始化与快照状态、`PI_DISABLE_*` 禁用开关，并提供管道沙箱执行整句 bash 命令。
+
+### Fixed
+
+- **桌面端首次 bash 闪窗**：补齐隐藏控制台后，无控制台的 Windows GUI 宿主首次创建 OMP Shell 时不再弹出 `WindowsTerminal` / `where` 控制台窗口。
+- **`bunSpawn` 转发 `windowsHide`**：默认 `true`，与 Bun 语义一致，避免通过 Bun 运行库启动的子进程弹出窗口。
+- **命令目录扫描与面板状态**：恢复实时 `omp-shell` 命令扫描，区分 bash 内置、OMP 内置、系统 PATH、函数与别名；修正命令来源标识与内置/系统模式的切换、重置逻辑，并更新原生引擎状态文案。
+- **命令面板样式热更新**：已存在的插件样式标签会就地更新，命令面板打开时样式改动无需重启即可生效。
+
+[对比 0.4.0-beta.0](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.4.0-beta.0...tool-plus-v0.4.0-beta.1)
+
 ## [0.4.0-beta.0] - 2026-12-15
 
 > 测试版：内核升级到官方 `@oh-my-pi/pi-natives@19.6.0`，统一 5 种 `edit` 模式（新增 `sloppy`），拆出独立跨平台 Rust CLI 包 `@xiaoso/dsh-tool-plus-cmds@0.1.0`，并修复工具卡片降级与空文件渲染问题。
