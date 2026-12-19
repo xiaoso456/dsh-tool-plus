@@ -13,7 +13,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@xiaoso/dsh-tool-plus?logo=npm)](https://www.npmjs.com/package/@xiaoso/dsh-tool-plus)
 [![License: MIT](https://img.shields.io/github/license/xiaoso456/dsh-tool-plus)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D24.22.3-339933?logo=nodedotjs)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-339933?logo=nodedotjs)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-windows%20%7C%20macos%20%7C%20linux-lightgrey)]()
 
 </div>
@@ -22,17 +22,15 @@ Essential tools enhancement for DeepSeek Harness: bash takes over the shell work
 
 ![dsh tool plus: dsh on Windows, now with bash and common Linux commands](./assets/hero.en.png)
 
-> ⚠️ **0.3.0 notice**: this release changes the tool surface, default configuration and output shapes fairly aggressively, and includes some experimental features. It differs substantially from 0.2.x — read the [CHANGELOG](CHANGELOG.md) before upgrading.
-
 ## Installation
 
 > ⚠️ **Restart dsh after the first install and after every upgrade.**
 
 ### Requirements
 
-- **dsh**: `v0.3.0-rc.1` or newer (pre-release; interfaces may change)
+- **dsh**: `>=0.3.0-0 <0.4.0-0` (0.3.x only, pre-releases included; interfaces may change)
 - **Node.js** `^24.22.3 || >=26.13.1`
-- **Git Bash** (recommended on Windows): bash itself is built into the plugin; Git Bash only adds common Linux tools beyond the built-in commands (such as `awk`)
+- **Git Bash** (recommended on Windows): bash itself is built into the plugin; Git Bash adds common programs beyond the built-in commands (such as `git`, `ssh`, `less`)
 - **Permissions**: `danger-full-access` is recommended, so sandboxed modes do not block file writes by mistake
 
 ### Web
@@ -49,7 +47,7 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
 
 ### Shell
 
-- **bash**: powered by Oh My Pi `omp-shell` (Bash 5.3 compatible) with built-in `ls`, `grep`, `sed`, `awk`, `perl`, `jq`, `strings` and more — no reliance on system binaries of the same name
+- **bash**: powered by Oh My Pi `omp-shell` (mostly compatible with Bash 5.3 syntax) with built-in `ls`, `grep`, `sed`, `awk`, `perl`, `jq`, `strings` and more — no reliance on system binaries of the same name
   - Paired with the standalone `dsh-cmds` fallback CLI covering 18 commonly missing utilities (`zip`, `tree`, `bc`, `gzip`/`zstd`/`xz`, `envsubst`, `hexdump`/`hd`, `uuidgen`, `rev`, `free`, etc.) without shadowing user-installed versions ([details](docs/shell-commands/README.md))
   - The working directory follows `cd` across calls
   - Verbose logs (git/npm/cargo…) are condensed; overlong output keeps only head and tail, with the full content written to disk for later retrieval

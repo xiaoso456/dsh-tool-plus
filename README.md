@@ -13,7 +13,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@xiaoso/dsh-tool-plus?logo=npm)](https://www.npmjs.com/package/@xiaoso/dsh-tool-plus)
 [![License: MIT](https://img.shields.io/github/license/xiaoso456/dsh-tool-plus)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D24.22.3-339933?logo=nodedotjs)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-339933?logo=nodedotjs)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-windows%20%7C%20macos%20%7C%20linux-lightgrey)]()
 
 </div>
@@ -22,17 +22,15 @@ DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell �
 
 ![dsh tool plus：Windows 上的 dsh 也能使用 bash 与常用 Linux 命令](./assets/hero.zh.png)
 
-> ⚠️ **0.3.0 版本提示**：这一版对工具面、默认配置和输出形式的调整比较激进，并包含一些实验性功能，和 0.2.x 相比变化较大。升级前建议先读 [CHANGELOG](CHANGELOG.md)。
-
 ## 安装
 
 > ⚠️ **首次安装和每次升级后，都要重启一次 dsh。**
 
 ### 环境要求
 
-- **dsh**：`v0.3.0-rc.1` 及以上（pre-release，接口可能变动）
+- **dsh**：`>=0.3.0-0 <0.4.0-0`（限 0.3.x，含 pre-release；接口可能变动）
 - **Node.js** `^24.22.3 || >=26.13.1`
-- **Git Bash**（Windows 推荐）：bash 本身由插件内置，Git Bash 用于补充内置命令之外的系统工具（如 `zip`、`tree`、`bc` 等）
+- **Git Bash**（Windows 推荐）：bash 本身由插件内置，Git Bash 用于补充内置命令之外的常见程序（如 `git`、`ssh`、`less` 等）
 - **权限**：建议在 `danger-full-access` 下使用，避免沙箱模式误拦文件写入
 
 ### Web 端
@@ -49,7 +47,7 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 ### Shell
 
-- **bash**：基于 Oh My Pi `omp-shell`（Bash 5.3 兼容），内置 `ls`、`grep`、`sed`、`awk`、`perl`、`jq`、`strings` 等常用工具，不依赖系统里的同名程序；并配套独立 `dsh-cmds` 兜底 CLI（在系统缺失时自动补齐 `zip`、`tree`、`bc`、`gzip`/`zstd`/`xz`、`envsubst`、`hexdump`/`hd`、`uuidgen`、`rev`、`free` 等 18 条常用命令，不覆盖用户自装版本）
+- **bash**：基于 Oh My Pi `omp-shell`（兼容大部分 Bash 5.3 语法），内置 `ls`、`grep`、`sed`、`awk`、`perl`、`jq`、`strings` 等常用工具，不依赖系统里的同名程序；并配套独立 `dsh-cmds` 兜底 CLI（在系统缺失时自动补齐 `zip`、`tree`、`bc`、`gzip`/`zstd`/`xz`、`envsubst`、`hexdump`/`hd`、`uuidgen`、`rev`、`free` 等 18 条常用命令，不覆盖用户自装版本）
   - 工作目录跟随 `cd` 跨调用保持
   - 冗长日志（git/npm/cargo…）自动压缩；超长输出只留头尾，完整内容落盘可回读
   - 长命令自动转后台
