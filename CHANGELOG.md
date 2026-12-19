@@ -5,6 +5,18 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0-beta.2] - 2026-12-19
+
+> 测试版：补齐 Shell 命令调试器终端化改版，并同步更新 README 与宣传图。
+
+### Changed
+
+- **Shell 命令调试器**：改为终端式界面。顶部显示当前生效命令，可展开完整解析链并标出被遮蔽的程序；输入框支持参数与 Enter 试跑，提供常用命令示例、可折叠的 stdin 编辑器，以及保留与系统 PATH 同名命令的 A/B 输出对照。结果区显示退出码、耗时、超时/截断标记，并支持复制输出。
+- **bash 函数解析**：`type -a` 输出中的多行 bash 函数定义聚合为单条解析步骤，函数体收入详情，不再拆成多条。
+- **README 与宣传图**：README 更新 dsh/Node 版本要求与 Git Bash 示例，删除旧版本提示；宣传图内核口径改为 Oh My Pi (`omp-shell`)，语法兼容说明改为「兼容大部分 Bash 5.3 语法」。
+
+[对比 0.4.0-beta.1](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.4.0-beta.1...tool-plus-v0.4.0-beta.2)
+
 ## [0.4.0-beta.1] - 2026-12-18
 
 > 测试版：补齐 Windows 隐藏控制台 helper，修复首次 bash 闪窗；命令面板升级为 Shell 命令调试器。
