@@ -1,10 +1,10 @@
 /**
- * Structured command probe view, interactive runner (args + stdin + A/B system
- * comparison), and live omp-shell environment inspector + pipeline sandbox.
+ * Terminal-cockpit command debugger (resolution chain + inline prompt + presets +
+ * collapsible stdin + A/B system comparison) and live omp-shell environment view.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   COMMAND_DEBUG_ENDPOINT,
   COMMAND_ENV_ENDPOINT,
@@ -20,48 +20,133 @@ import type { BashPlusLocaleKey } from './locales.ts'
 
 type Translate = (key: BashPlusLocaleKey) => string
 
+interface DebugPreset {
+  label: string
+  args: string
+  stdin?: string
+}
+
 function fill(template: string, values: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => (key in values ? String(values[key]) : whole))
 }
 
-function RunResultBox(props: {
+function presetsFor(name: string): readonly DebugPreset[] {
+  switch (name) {
+    case 'awk':
+      return [
+        { label: '--version', args: '--version' },
+        { label: '{print $2}', args: "'{print $2}'", stdin: 'apple 120\nbanana 85\ncherry 240\n' },
+        { label: 'sum', args: "'{s+=$2} END{print \"total=\" s}'", stdin: 'apple 120\nbanana 85\ncherry 240\n' },
+      ]
+    case 'jq':
+      return [
+        { label: '--version', args: '--version' },
+        { label: '.items[].name', args: "'.items[].name'", stdin: '{"items":[{"name":"awk","ms":18},{"name":"sed","ms":12}]}\n' },
+      ]
+    case 'bc':
+      return [
+        { label: '--version', args: '--version' },
+        { label: 'scale=6', args: '-l', stdin: 'scale=6; 355 / 113\n' },
+        { label: '2^32', args: '', stdin: '2^32\n' },
+      ]
+    case 'sed':
+      return [
+        { label: '--version', args: '--version' },
+        { label: 's/foo/bar/g', args: "'s/foo/bar/g'", stdin: 'foo 1\nfoo 2\n' },
+      ]
+    case 'grep':
+      return [
+        { label: '--version', args: '--version' },
+        { label: '-n error', args: '-n error', stdin: 'ok line\nerror: failed\ndone\n' },
+      ]
+    case 'wc':
+      return [
+        { label: '-l', args: '-l', stdin: 'alpha\nbeta\ngamma\n' },
+        { label: '--version', args: '--version' },
+      ]
+    case 'sort':
+      return [
+        { label: '-n', args: '-n', stdin: '42\n7\n100\n13\n' },
+        { label: '--version', args: '--version' },
+      ]
+    default:
+      return [
+        { label: '--version', args: '--version' },
+        { label: '--help', args: '--help' },
+      ]
+  }
+}
+
+function copyText(text: string): void {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(text).catch(() => {})
+    return
+  }
+  if (typeof document === 'undefined') return
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  try { document.execCommand('copy') } catch { /* ignore */ }
+  document.body.removeChild(ta)
+}
+
+function OutputPane(props: {
   t: Translate
-  title: string
   result: CommandDebugRunResult
-  accent?: boolean
 }): ReactNode {
-  const { t, title, result, accent = false } = props
+  const { t, result } = props
+  const [copied, setCopied] = useState(false)
   const exitOk = result.exitCode === 0
+
+  useEffect(() => {
+    setCopied(false)
+  }, [result])
+
+  const handleCopy = () => {
+    copyText(result.output)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1400)
+  }
+
   return (
-    <div className="tpc-dbgBox" data-accent={accent ? 'true' : undefined}>
-      <div className="tpc-dbgBoxHead">
-        <span className="tpc-dbgBoxTitle">{title}</span>
-        <span className="tpc-dbgMeta">
-          <span className="tpc-badge" data-tone={exitOk ? 'ok' : 'err'}>
+    <div className="tpc-termOutBody">
+      <div className="tpc-termOutMeta">
+        <div className="tpc-dbgMeta">
+          <span className="tpc-termExit" data-tone={exitOk ? 'ok' : 'err'}>
             {fill(t('cmdDbgExit'), { code: result.exitCode ?? '?' })}
           </span>
-          <span className="tpc-badge">{result.durationMs} ms</span>
-          {result.timedOut ? <span className="tpc-badge" data-tone="err">{t('cmdDbgTimeout')}</span> : null}
-          {result.truncated ? <span className="tpc-badge" data-tone="warn">{t('cmdDbgTruncated')}</span> : null}
-        </span>
+          <span className="tpc-termMs">{result.durationMs} ms</span>
+          {result.timedOut ? <span className="tpc-termExit" data-tone="err">{t('cmdDbgTimeout')}</span> : null}
+          {result.truncated ? <span className="tpc-termExit" data-tone="warn">{t('cmdDbgTruncated')}</span> : null}
+        </div>
+        <button type="button" className="tpc-termCopy" onClick={handleCopy}>
+          {copied ? t('cmdDbgCopied') : t('cmdDbgCopy')}
+        </button>
       </div>
-      <pre className="tpc-console">{result.output.length > 0 ? result.output : t('cmdDbgEmptyOut')}</pre>
+      <pre className="tpc-termPre">{result.output.length > 0 ? result.output : t('cmdDbgEmptyOut')}</pre>
     </div>
   )
 }
 
-/** Structured resolution chain + interactive args/stdin/A-B runner for one command. */
+/** Terminal-cockpit debugger: resolution header + unified prompt + presets + stdin + output/A-B diff. */
 export function CommandDebugger(props: {
   t: Translate
   entry: CommandEntryValue
+  activeSummary: string
   probe: CommandProbeValue | null
   probeError: string | null
   probing: boolean
+  onProbe: () => void
 }): ReactNode {
-  const { t, entry, probe, probeError, probing } = props
+  const { t, entry, activeSummary, probe, probeError, probing, onProbe } = props
+  const presets = useMemo(() => presetsFor(entry.name), [entry.name])
   const [args, setArgs] = useState('--version')
   const [stdinOpen, setStdinOpen] = useState(false)
   const [stdin, setStdin] = useState('')
+  const [chainOpen, setChainOpen] = useState(false)
   const [running, setRunning] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
   const [debugResult, setDebugResult] = useState<CommandDebugValue | null>(null)
@@ -70,21 +155,34 @@ export function CommandDebugger(props: {
     setArgs('--version')
     setStdin('')
     setStdinOpen(false)
+    setChainOpen(false)
     setRunError(null)
     setDebugResult(null)
   }, [entry.name])
 
+  // Auto-open chain when a fresh probe lands (e.g. user clicked top-right "试跑").
+  useEffect(() => {
+    if (probe !== null && probe.resolutions.length > 0) {
+      setChainOpen(true)
+    }
+  }, [probe])
+
   const canCompare = entry.systemPath !== undefined && !(entry.origin === 'sys' && entry.active === 'path')
 
-  const execute = useCallback(async (compareWithSystem: boolean): Promise<void> => {
+  const execute = useCallback(async (
+    compareWithSystem: boolean,
+    override?: { args: string; stdin: string },
+  ): Promise<void> => {
+    const runArgs = override !== undefined ? override.args : args
+    const runStdin = override !== undefined ? override.stdin : stdin
     setRunning(true)
     setRunError(null)
     try {
       const rpc = createWebConnectionRpc()
       const result = await rpc.call(TOOL_PLUS_RPC_CHANNEL, COMMAND_DEBUG_ENDPOINT, {
         name: entry.name,
-        args,
-        ...(stdin.length > 0 ? { stdin } : {}),
+        args: runArgs,
+        ...(runStdin.length > 0 ? { stdin: runStdin } : {}),
         ...(compareWithSystem && entry.systemPath !== undefined
           ? { compareWithSystem: true, systemPath: entry.systemPath }
           : {}),
@@ -101,136 +199,224 @@ export function CommandDebugger(props: {
     }
   }, [entry.name, entry.systemPath, args, stdin])
 
+  const toggleChain = () => {
+    if (!chainOpen && probe === null && !probing) {
+      onProbe()
+    }
+    setChainOpen(open => !open)
+  }
+
+  const activeStep = probe?.resolutions.find(step => step.active) ?? probe?.resolutions[0]
+  const shadowedCount = probe !== null
+    ? probe.resolutions.filter(step => !step.active).length
+    : (canCompare ? 1 : 0)
+  const headerTarget = activeStep?.detail
+    ?? (entry.customPath ?? (entry.origin === 'sys' ? (entry.systemPath ?? 'PATH') : activeSummary))
+
   const outputsMatch = debugResult?.systemCompare !== undefined
     && debugResult.primary.output.replace(/\r\n/g, '\n').trim() === debugResult.systemCompare.output.replace(/\r\n/g, '\n').trim()
     && debugResult.primary.exitCode === debugResult.systemCompare.exitCode
 
   return (
-    <div className="tpc-dbgWrap">
-      {probeError !== null ? (
-        <p className="tpc-toast" data-tone="error">{probeError}</p>
-      ) : probe !== null ? (
-        <div className="tpc-impact">
-          <div className="tpc-dbgBoxHead">
-            <span className="tpc-impactTitle">{t('cmdResChain')}</span>
-            <span className="tpc-badge">{probe.durationMs} ms</span>
-          </div>
-          {probe.resolutions.length > 0 ? (
-            <div className="tpc-resList">
+    <div className="tpc-term">
+      {/* Integrated resolution status bar */}
+      <div className="tpc-termHead">
+        <button type="button" className="tpc-termHeadMain" onClick={toggleChain}>
+          <span className="tpc-termDot" />
+          <span className="tpc-termHeadLabel">{t('cmdDbgActiveLabel')}:</span>
+          <span className="tpc-termHeadTarget">{headerTarget}</span>
+          {shadowedCount > 0 ? (
+            <span className="tpc-termShadowPill">{fill(t('cmdDbgShadowCount'), { count: shadowedCount })}</span>
+          ) : null}
+        </button>
+        <button type="button" className="tpc-termHeadToggle" onClick={toggleChain}>
+          {probing
+            ? t('cmdProbing')
+            : chainOpen
+              ? `${t('cmdDbgChainHide')} ▴`
+              : `${t('cmdDbgChainToggle')} ▾`}
+        </button>
+      </div>
+
+      {/* Collapsible type -a resolution chain drawer */}
+      {chainOpen ? (
+        <div className="tpc-termChain">
+          {probeError !== null ? (
+            <p className="tpc-toast" data-tone="error">{probeError}</p>
+          ) : probing && probe === null ? (
+            <span className="tpc-note">{t('cmdProbing')}</span>
+          ) : probe !== null && probe.resolutions.length > 0 ? (
+            <>
               {probe.resolutions.map((step, index) => (
-                <div className="tpc-resRow" key={index} data-active={step.active ? 'true' : undefined}>
-                  <span className="tpc-badge" data-tone={step.active ? 'ok' : undefined}>
+                <div className="tpc-termChainRow" key={index} data-active={step.active ? 'true' : undefined}>
+                  <span className="tpc-termChainIdx">#{index + 1}</span>
+                  <span className="tpc-termChainKind" data-active={step.active ? 'true' : undefined}>
                     {step.active ? t('cmdResWinner') : t('cmdResShadowed')}
                   </span>
-                  <code className="tpc-resCode">{step.detail}</code>
+                  <code className="tpc-termChainPath">{step.detail}</code>
                 </div>
               ))}
-            </div>
-          ) : null}
-          {probe.resolved.length > 0 ? (
-            <span className="tpc-impactRow">
-              <i>{t('cmdResCommandV')}</i>
-              <b>{probe.resolved}</b>
-            </span>
-          ) : null}
-          {probe.versionLines.length > 0 ? (
-            <div className="tpc-resVer">
-              <span className="tpc-fieldLabel">
-                {t('cmdResVersion')}
-                {probe.versionExitCode !== null ? ` · ${fill(t('cmdDbgExit'), { code: probe.versionExitCode })}` : ''}
-              </span>
-              <pre className="tpc-console tpc-consoleCompact">{probe.versionLines.join('\n')}</pre>
-            </div>
-          ) : null}
+              {probe.resolved.length > 0 ? (
+                <div className="tpc-termChainMeta">
+                  <span>{t('cmdResCommandV')}: <code>{probe.resolved}</code></span>
+                  <span>{probe.durationMs} ms</span>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <span className="tpc-note">{activeSummary}</span>
+          )}
         </div>
-      ) : probing ? (
-        <div className="tpc-impact"><span className="tpc-note">{t('cmdProbing')}</span></div>
       ) : null}
 
-      <div className="tpc-dbgCard">
-        <div className="tpc-dbgBoxHead">
-          <span className="tpc-fieldLabel">{t('cmdDbgTitle')}</span>
-          <button
-            type="button"
-            className="tpc-linkBtn"
-            onClick={() => setStdinOpen(open => !open)}
-          >
-            {stdinOpen ? `▾ ${t('cmdDbgStdinToggle')}` : `▸ ${t('cmdDbgStdinToggle')}`}
-          </button>
-        </div>
-        <div className="tpc-dbgBar">
-          <span className="tpc-dbgCmdPrefix">{entry.name}</span>
-          <input
-            className="tpc-input tpc-dbgArgsInput"
-            value={args}
-            spellCheck={false}
-            placeholder={t('cmdDbgArgsPlaceholder')}
-            onChange={event => setArgs(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !running) {
-                event.preventDefault()
-                void execute(false)
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="tpc-btn tpc-btnPrimary"
-            disabled={running}
-            onClick={() => { void execute(false) }}
-          >
-            {running ? t('cmdDbgRunning') : t('cmdDbgRun')}
-          </button>
+      {/* Unified terminal prompt line */}
+      <div className="tpc-termPrompt">
+        <span className="tpc-termDollar" aria-hidden="true">$</span>
+        <span className="tpc-termCmd">{entry.name}</span>
+        <input
+          className="tpc-termInput"
+          value={args}
+          spellCheck={false}
+          placeholder={t('cmdDbgArgsPlaceholder')}
+          onChange={event => setArgs(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !running) {
+              event.preventDefault()
+              void execute(false)
+            }
+          }}
+        />
+        <div className="tpc-termActions">
           {canCompare ? (
             <button
               type="button"
-              className="tpc-btn"
+              className="tpc-termBtn"
               disabled={running}
               onClick={() => { void execute(true) }}
             >
               {t('cmdDbgCompare')}
             </button>
           ) : null}
+          <button
+            type="button"
+            className="tpc-termRunBtn"
+            disabled={running}
+            onClick={() => { void execute(false) }}
+          >
+            <span>{running ? t('cmdDbgRunning') : t('cmdDbgRun')}</span>
+            {!running ? <span className="tpc-termEnter" aria-hidden="true">↵</span> : null}
+          </button>
         </div>
-        {stdinOpen ? (
+      </div>
+
+      {/* Compact presets + stdin toggle strip */}
+      <div className="tpc-termStrip">
+        <div className="tpc-termPresets">
+          <span className="tpc-termStripLabel">{t('cmdDbgPresets')}</span>
+          {presets.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              className="tpc-termChip"
+              disabled={running}
+              onClick={() => {
+                const nextStdin = preset.stdin ?? ''
+                setArgs(preset.args)
+                setStdin(nextStdin)
+                setStdinOpen(nextStdin.length > 0)
+                void execute(false, { args: preset.args, stdin: nextStdin })
+              }}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="tpc-termStdinBtn"
+          data-open={stdinOpen ? 'true' : undefined}
+          onClick={() => setStdinOpen(open => !open)}
+        >
+          <span>{stdinOpen ? t('cmdDbgStdinHide') : t('cmdDbgStdinShow')}</span>
+          {!stdinOpen && stdin.length > 0 ? <span className="tpc-termStdinDot" /> : null}
+        </button>
+      </div>
+
+      {/* Seamless collapsible stdin drawer */}
+      {stdinOpen ? (
+        <div className="tpc-termStdin">
+          <div className="tpc-termStdinHead">
+            <span>STDIN</span>
+            {stdin.length > 0 ? (
+              <button type="button" className="tpc-termCopy" onClick={() => setStdin('')}>
+                {t('cmdDbgStdinClear')}
+              </button>
+            ) : null}
+          </div>
           <textarea
-            className="tpc-textarea"
+            className="tpc-termTextarea"
             rows={3}
             value={stdin}
             spellCheck={false}
             placeholder={t('cmdDbgStdinPlaceholder')}
             onChange={event => setStdin(event.target.value)}
           />
-        ) : null}
-        {runError !== null ? <p className="tpc-toast" data-tone="error">{runError}</p> : null}
-        {debugResult !== null ? (
+        </div>
+      ) : null}
+
+      {/* Seamless output viewport */}
+      <div className="tpc-termOut">
+        {runError !== null ? (
+          <p className="tpc-toast" data-tone="error">{runError}</p>
+        ) : debugResult !== null ? (
           debugResult.systemCompare !== undefined ? (
-            <div className="tpc-dbgCompareWrap">
-              <div className="tpc-dbgCompareBanner">
-                <span className="tpc-badge" data-tone={outputsMatch ? 'ok' : 'warn'}>
-                  {outputsMatch ? t('cmdDbgMatch') : t('cmdDbgDiff')}
+            <div className="tpc-termCompare">
+              <div className="tpc-termCompareHead">
+                <span className="tpc-termCompareVerdict" data-match={outputsMatch ? 'true' : 'false'}>
+                  {outputsMatch ? `✓ ${t('cmdDbgMatch')}` : `△ ${t('cmdDbgDiff')}`}
+                </span>
+                <span className="tpc-termMs">
+                  {debugResult.primary.durationMs} ms vs {debugResult.systemCompare.durationMs} ms
                 </span>
               </div>
               <div className="tpc-dbgCompareGrid">
-                <RunResultBox
-                  t={t}
-                  title={fill(t('cmdDbgPrimary'), { name: entry.name })}
-                  result={debugResult.primary}
-                  accent
-                />
-                <RunResultBox
-                  t={t}
-                  title={fill(t('cmdDbgSystem'), { path: entry.systemPath ?? 'PATH' })}
-                  result={debugResult.systemCompare}
-                />
+                <div className="tpc-termPane" data-accent="true">
+                  <div className="tpc-termPaneHead">
+                    <span className="tpc-termPaneTitle">{fill(t('cmdDbgPrimary'), { name: entry.name })}</span>
+                    <span className="tpc-termMs">
+                      {fill(t('cmdDbgExit'), { code: debugResult.primary.exitCode ?? '?' })} · {debugResult.primary.durationMs} ms
+                    </span>
+                  </div>
+                  <pre className="tpc-termPre">{debugResult.primary.output.length > 0 ? debugResult.primary.output : t('cmdDbgEmptyOut')}</pre>
+                </div>
+                <div className="tpc-termPane">
+                  <div className="tpc-termPaneHead">
+                    <span className="tpc-termPaneTitle">{fill(t('cmdDbgSystem'), { path: entry.systemPath ?? 'PATH' })}</span>
+                    <span className="tpc-termMs">
+                      {fill(t('cmdDbgExit'), { code: debugResult.systemCompare.exitCode ?? '?' })} · {debugResult.systemCompare.durationMs} ms
+                    </span>
+                  </div>
+                  <pre className="tpc-termPre">{debugResult.systemCompare.output.length > 0 ? debugResult.systemCompare.output : t('cmdDbgEmptyOut')}</pre>
+                </div>
               </div>
             </div>
           ) : (
-            <RunResultBox t={t} title={entry.name} result={debugResult.primary} />
+            <OutputPane t={t} result={debugResult.primary} />
           )
-        ) : probe === null && probeError === null && !probing ? (
-          <pre className="tpc-console tpc-consoleCompact">{t('cmdProbeEmpty')}</pre>
-        ) : null}
+        ) : probe !== null && probe.versionLines.length > 0 ? (
+          <OutputPane
+            t={t}
+            result={{
+              output: probe.versionLines.join('\n'),
+              exitCode: probe.versionExitCode,
+              durationMs: probe.durationMs,
+              timedOut: false,
+              truncated: false,
+            }}
+          />
+        ) : (
+          <div className="tpc-termIdle">{t('cmdDbgIdleHint')}</div>
+        )}
       </div>
     </div>
   )
@@ -303,11 +489,18 @@ export function ShellEnvView(props: { t: Translate }): ReactNode {
       </div>
 
       <div className="tpc-detailScroll">
-        <div className="tpc-dbgCard">
-          <span className="tpc-fieldLabel">{t('cmdSandboxTitle')}</span>
-          <div className="tpc-dbgBar">
+        <div className="tpc-term">
+          <div className="tpc-termHead">
+            <div className="tpc-termHeadMain">
+              <span className="tpc-termDot" />
+              <span className="tpc-termHeadLabel">{t('cmdSandboxTitle')}</span>
+            </div>
+            <span className="tpc-termMs">omp-shell</span>
+          </div>
+          <div className="tpc-termPrompt">
+            <span className="tpc-termDollar" aria-hidden="true">$</span>
             <input
-              className="tpc-input tpc-dbgArgsInput"
+              className="tpc-termInput"
               value={script}
               spellCheck={false}
               placeholder={t('cmdSandboxPlaceholder')}
@@ -319,12 +512,27 @@ export function ShellEnvView(props: { t: Translate }): ReactNode {
                 }
               }}
             />
-            <button type="button" className="tpc-btn tpc-btnPrimary" disabled={evalRunning} onClick={() => { void runSandbox() }}>
-              {evalRunning ? t('cmdDbgRunning') : t('cmdSandboxRun')}
-            </button>
+            <div className="tpc-termActions">
+              <button
+                type="button"
+                className="tpc-termRunBtn"
+                disabled={evalRunning}
+                onClick={() => { void runSandbox() }}
+              >
+                <span>{evalRunning ? t('cmdDbgRunning') : t('cmdSandboxRun')}</span>
+                {!evalRunning ? <span className="tpc-termEnter" aria-hidden="true">↵</span> : null}
+              </button>
+            </div>
           </div>
-          {evalError !== null ? <p className="tpc-toast" data-tone="error">{evalError}</p> : null}
-          {evalResult !== null ? <RunResultBox t={t} title="omp-shell" result={evalResult} /> : null}
+          {evalError !== null || evalResult !== null ? (
+            <div className="tpc-termOut">
+              {evalError !== null ? (
+                <p className="tpc-toast" data-tone="error">{evalError}</p>
+              ) : evalResult !== null ? (
+                <OutputPane t={t} result={evalResult} />
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         {error !== null ? <p className="tpc-toast" data-tone="error">{error}</p> : null}

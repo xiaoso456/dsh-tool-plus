@@ -354,6 +354,49 @@ function classifyResolutionLine(line: string, index: number): CommandResolutionS
   return { kind, detail: line, active: index === 0 }
 }
 
+/**
+ * Group multi-line bash function definitions emitted by `type -a`
+ * (`name is a function` + `name () { ... }`) into a single resolution step.
+ */
+function groupTypeAllLines(typeLines: string[]): CommandResolutionStep[] {
+  const steps: CommandResolutionStep[] = []
+  let i = 0
+  while (i < typeLines.length) {
+    const line = typeLines[i]!
+    const step = classifyResolutionLine(line, steps.length)
+    i += 1
+
+    if (step.kind === 'function' && i < typeLines.length && /\(\)\s*$/.test(typeLines[i]!.trim())) {
+      i += 1 // consume `name ()`
+      const bodyLines: string[] = []
+      if (i < typeLines.length && typeLines[i]!.trim() === '{') {
+        let depth = 0
+        while (i < typeLines.length) {
+          const cur = typeLines[i]!
+          const trimmed = cur.trim()
+          for (const ch of trimmed) {
+            if (ch === '{') depth += 1
+            else if (ch === '}') depth -= 1
+          }
+          i += 1
+          if (trimmed !== '{' && trimmed !== '}') {
+            bodyLines.push(trimmed)
+          }
+          if (depth <= 0) break
+        }
+      }
+      if (bodyLines.length === 1) {
+        step.detail = `${line} → ${bodyLines[0]}`
+      } else if (bodyLines.length > 1) {
+        step.detail = `${line} { ${bodyLines.join('; ')} }`
+      }
+    }
+
+    steps.push(step)
+  }
+  return steps
+}
+
 /** Parse structured probe output into resolution chain, resolved identity, and version lines. */
 export function parseProbeOutput(output: string, durationMs: number): CommandProbeValue {
   const sections: Record<string, string[]> = {
@@ -380,7 +423,7 @@ export function parseProbeOutput(output: string, durationMs: number): CommandPro
   const typeLines = sections[PROBE_MARK.typeAll] ?? []
   const resolvedLines = sections[PROBE_MARK.resolved] ?? []
   const versionLines = sections[PROBE_MARK.version] ?? []
-  const resolutions = typeLines.map((line, index) => classifyResolutionLine(line, index))
+  const resolutions = groupTypeAllLines(typeLines)
   return {
     lines: [...typeLines, ...resolvedLines, ...versionLines],
     resolutions,

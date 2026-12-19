@@ -113,6 +113,37 @@ describe('parseProbeOutput & live debugger', () => {
     expect(parsed.durationMs).toBe(12)
   })
 
+  it('collapses multi-line function definitions in type -a into a single resolution step', () => {
+    const raw = [
+      '__TP_T__',
+      'bc is a function',
+      'bc ()',
+      '{',
+      '    D:/code/node_modules/@xiaoso/dsh-tool-plus-cmds/bin/win32-x64/dsh-cmds.exe bc "$@"',
+      '}',
+      'bc is C:\\Program Files\\Git\\usr\\bin\\bc.exe',
+      '__TP_V__',
+      'bc',
+      '__TP_X__',
+      'dsh-cmds bc 0.1.0',
+      '__TP_C__0',
+      '__TP_END__',
+    ].join('\n')
+    const parsed = parseProbeOutput(raw, 8)
+    expect(parsed.resolutions).toEqual([
+      {
+        kind: 'function',
+        detail: 'bc is a function → D:/code/node_modules/@xiaoso/dsh-tool-plus-cmds/bin/win32-x64/dsh-cmds.exe bc "$@"',
+        active: true,
+      },
+      {
+        kind: 'file',
+        detail: 'bc is C:\\Program Files\\Git\\usr\\bin\\bc.exe',
+        active: false,
+      },
+    ])
+  })
+
   it('probes awk live, runs debugCommand with stdin, and inspects shell env', async () => {
     const probed = await probeCommand('awk')
     expect(probed.resolutions[0]?.kind).toBe('builtin')
