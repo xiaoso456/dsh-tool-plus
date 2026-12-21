@@ -70,12 +70,16 @@ export default function ReadRow(props: RowProps) {
 function ReadCard(props: RowProps & { title: string }) {
   const { t, block, cwd, inspect, openFile, title, toolName } = props
   const args = parseCardArgs(block)
-  const meta = narrowReadCardMeta(cardMeta(block))
+  // A PTC dispatch child's text window stays on the generic card, mirroring
+  // the shipped read row (its read-card model declines nested calls). The
+  // image branch is different: the shipped read_image view renders its image
+  // card at nested calls too, and this read row took over that branch when
+  // read_image was folded into read. So only the text window declines a sub-call.
+  const meta = isSubCall(block) ? null : narrowReadCardMeta(cardMeta(block))
   // Derived once per frozen node. The hook runs before this component's early
   // returns, and the derivation is cheap enough for the text path to pay it.
   const material = useMemo(() => imageCardMaterial(block, cwd), [block, cwd])
-  // A Code Dispatch child's window is drawn by its parent card's own body.
-  if (isSubCall(block) || isErrorResult(block)) {
+  if (isErrorResult(block)) {
     return <GenericCard t={t} title={title} block={block} args={args} toolName={toolName} cwd={cwd} openFile={openFile} inspect={inspect} />
   }
   if (meta === null) {

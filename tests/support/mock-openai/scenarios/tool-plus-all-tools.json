@@ -156,6 +156,28 @@
       },
       "reasoning": "图像信封回到了这一轮：说明这条路由被当成能看图，没有降级成 metadata 文本。",
       "text": "MOCK_E2E_IMG_FINAL"
+    },
+    {
+      "name": "ptcimg-01-run",
+      "match": { "requestIndex": 0, "firstUserMessageContains": "E2E-PTCIMG" },
+      "reasoning": "在 PTC 模式里用 run_code 调 read，读一张图标。",
+      "toolCalls": [
+        {
+          "id": "call_ptc_read_image",
+          "name": "run_code",
+          "arguments": "{\"code\":\"const r = await tools.read({ path: '<assets>/icon.png' });\\ninspect('PTC_IMAGE_SUBCALL_OK', 'read complete');\",\"description\":\"Read an icon inside a PTC program\"}"
+        }
+      ]
+    },
+    {
+      "name": "ptcimg-02-final",
+      "match": {
+        "requestIndex": 1,
+        "firstUserMessageContains": "E2E-PTCIMG",
+        "toolResultContains": "PTC_IMAGE_SUBCALL_OK"
+      },
+      "reasoning": "PTC 子调用 read 已经返回图片，收尾。",
+      "text": "MOCK_E2E_PTCIMG_FINAL"
     }
   ],
   "fallback": {

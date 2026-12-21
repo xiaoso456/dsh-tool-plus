@@ -307,9 +307,10 @@ export interface GenericCardProps {
  * The generic card: every row's degradation path.
  *
  * A card is only drawn once its metadata passed a `narrow*` guard, so anything
- * else — a running call, a window-truncated call, a Code Dispatch child, a
- * failure, a payload from another plugin version — lands here with the call's
- * own title, run state, the fact its arguments state, and result text.
+ * else — a running call, a window-truncated call, a Code Dispatch child
+ * (except the read image branch), a failure, a payload from another plugin
+ * version — lands here with the call's own title, run state, the fact its
+ * arguments state, and result text.
  * @param props - see {@link GenericCardProps}.
  * @returns the generic shell.
  */

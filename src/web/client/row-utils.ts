@@ -213,7 +213,9 @@ export function cardMeta(block: CardBlockView): unknown {
  * Whether the call was dispatched by another tool (a Code Dispatch child).
  * The card rows fall back to the generic shell for those, mirroring the
  * shipped rows: a child diff/read/search inside a parent card would nest a
- * surface inside the parent's own body.
+ * surface inside the parent's own body. The read row's image branch is the
+ * exception: it stands in for the shipped `read_image` view, which renders
+ * its image card at nested PTC calls too.
  */
 export function isSubCall(block: CardBlockView): boolean {
   return typeof block.parentCallId === 'string'

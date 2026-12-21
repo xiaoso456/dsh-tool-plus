@@ -82,6 +82,7 @@ const SCENARIO_PATH = path.join(REPO_ROOT, 'tests', 'support', 'mock-openai', 's
 const TOKENS = {
   '<scratch>': path.join(RUNTIME_ROOT, 'scratch').replace(/\\/g, '/'),
   '<fixtures>': path.join(REPO_ROOT, 'e2e', 'fixtures').replace(/\\/g, '/'),
+  '<assets>': path.join(REPO_ROOT, 'assets').replace(/\\/g, '/'),
 }
 const READY_TIMEOUT_MS = Number(process.env.START_APP_TIMEOUT_MS ?? '180000')
 const TOKEN_URL = /http:\/\/127\.0\.0\.1:\d+\/\?token=\S+/u
