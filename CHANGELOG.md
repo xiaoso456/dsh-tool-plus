@@ -5,6 +5,16 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0-beta.3] - 2026-12-21
+
+> 测试版：修复 PTC 子调用里 `read` 图片卡被通用卡替代的问题。
+
+### Fixed
+
+- **PTC 子调用里的 `read` 图片卡**：在 `run_code` 等程序调用的子调用中读图时，不再降级成只有文字的通用卡，现在会显示缩略图并可点击打开原图灯箱。文字 `read` 子调用与根调用的行为不变。
+
+[对比 0.4.0-beta.2](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.4.0-beta.2...tool-plus-v0.4.0-beta.3)
+
 ## [0.4.0-beta.2] - 2026-12-19
 
 > 测试版：补齐 Shell 命令调试器终端化改版，并同步更新 README 与宣传图。
