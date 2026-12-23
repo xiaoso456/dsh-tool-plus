@@ -80,15 +80,20 @@ export function bashInitEndpoints(enabled: () => boolean): RpcEndpoints {
     const { error, ...script } = readInitScript(process.env, enabled())
     return { ...script, lastError: error ?? readLogTail() }
   }
+  /** The recorded errors belong to the script being replaced. */
+  const afterChange = (): BashInitStatusValue => {
+    fs.rmSync(initLogPath(), { force: true })
+    return status()
+  }
   return {
     [BASH_INIT_STATUS_ENDPOINT]: status,
     [BASH_INIT_SAVE_ENDPOINT]: (payload) => {
       writeScript(defaultInitScriptPath(process.env), scriptContent(asRecord(payload)?.content))
-      return status()
+      return afterChange()
     },
     [BASH_INIT_RESET_ENDPOINT]: () => {
       fs.rmSync(defaultInitScriptPath(process.env), { force: true })
-      return status()
+      return afterChange()
     },
     [BASH_INIT_TEST_ENDPOINT]: (payload) => {
       const content = asRecord(payload)?.content

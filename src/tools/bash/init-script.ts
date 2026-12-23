@@ -10,6 +10,7 @@
  * @module @xiaoso/dsh-tool-plus/bash/init-script
  */
 
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -130,13 +131,15 @@ export function computePathPrefix(
   return value
 }
 
-/** Where the shell writes init-script errors (settings row shows the tail). */
-export function initLogPath(): string {
-  return process.env.TOOL_PLUS_INIT_LOG?.trim() || path.join(os.tmpdir(), 'tool-plus-bash-init.log')
+/** What the script printed to stderr the last time a shell ran it; the settings row shows it. One file per script. */
+export function initLogPath(scriptPath: string = defaultInitScriptPath()): string {
+  const id = createHash('sha256').update(scriptPath).digest('hex').slice(0, 12)
+  return path.join(os.tmpdir(), `tool-plus-bash-init-${id}.log`)
 }
 
 /**
- * The line appended to the shell snapshot. Errors go to the log and never
+ * The line appended to the shell snapshot. Errors go to the log, replacing those
+ * of the previous shell so a fixed script stops looking broken, and never
  * abort the session: `|| true` keeps a broken user script from turning every
  * command into a failure (the settings dialog's 试运行 is where errors surface).
  */
@@ -144,7 +147,7 @@ export function buildInitSourceLine(
   scriptPath: string,
   logPath: string = initLogPath(),
 ): string {
-  return `source ${quoteShellArg(scriptPath)} 2>>${quoteShellArg(logPath)} || true`
+  return `source ${quoteShellArg(scriptPath)} 2>${quoteShellArg(logPath)} || true`
 }
 
 /** Cache file the built-in default is materialized to when no user copy exists. */

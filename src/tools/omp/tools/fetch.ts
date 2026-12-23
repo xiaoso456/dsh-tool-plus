@@ -20,12 +20,16 @@ import type { OutputMeta } from "./output-meta";
 import { isRawSelector } from "./read-selector";
 import { ToolAbortError, ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
-import { clampTimeout } from "./tool-timeouts";
 import { binaryNotice, renderUrlPayload, shouldSkipBody, urlExtension } from "./url-payload";
 import { normalizeUrl, parseReadUrlTarget } from "./url-target";
 import type { AgentToolResult } from "./tool-types.ts";
 
 const FETCH_DEFAULT_MAX_LINES = 300;
+
+/** Seconds one web request may take: the setting where it is given, within what a waiting model can bear. */
+function requestTimeoutSeconds(configured: number): number {
+	return configured > 0 ? Math.min(45, Math.max(1, configured)) : 30;
+}
 
 export interface ReadUrlToolDetails {
 	kind: "url";
@@ -79,7 +83,7 @@ export async function fetchReadUrl(
 	const { settings } = session;
 	const { raw = false } = params;
 	const target = parseHttpUrl(params.path);
-	const timeoutMs = clampTimeout("fetch", 30, settings.get("tools.maxTimeout")) * 1000;
+	const timeoutMs = requestTimeoutSeconds(settings.get("fetch.timeoutSeconds")) * 1000;
 	const preference = settings.get("providers.fetch");
 	const githubToken = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
 	const browser = !raw && settings.get("browser.readerEnabled") !== false;

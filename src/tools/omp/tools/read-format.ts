@@ -1,7 +1,6 @@
 import * as path from "node:path";
 import { formatHashlineHeader, formatNumberedLine, formatNumberedLines, normalizeToLF, splitAddressableFileLines } from "../edit/hashline-format.ts";
 import { canonicalSnapshotKey, getEditStore, recordSeenLines } from "../../omp/edit/file-snapshot-store.ts";
-import { isMarkdownPath } from "../../omp/utils/lang-from-path.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
 import {
 	DEFAULT_MAX_BYTES,
@@ -607,21 +606,4 @@ export function prependSuffixResolutionNotice(text: string, suffixResolution?: {
 
 	const notice = `[Path '${suffixResolution.from}' not found; resolved to '${suffixResolution.to}' via suffix match]`;
 	return text ? `${notice}\n${text}` : notice;
-}
-/**
- * Tag Markdown reads for the TUI's formatted preview, gated on the opt-in
- * `read.renderMarkdown` setting. Off by default; when disabled, no local
- * read is tagged `text/markdown`, so the renderer output is identical to
- * the pre-setting behavior. Internal-URL reads keep their protocol-supplied
- * `contentType` and render as Markdown regardless of the setting.
- */
-export function markMarkdownContentType(
-	session: ToolSession,
-	details: ReadToolDetails,
-	filePath: string,
-): ReadToolDetails {
-	if (!details.contentType && session.settings.get("read.renderMarkdown") && isMarkdownPath(filePath)) {
-		details.contentType = "text/markdown";
-	}
-	return details;
 }

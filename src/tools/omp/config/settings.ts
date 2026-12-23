@@ -9,7 +9,6 @@ export interface EngineSettings {
 	"edit.enforceSeenLines": boolean;
 	readLineNumbers: boolean;
 	"read.defaultLimit": number;
-	"read.renderMarkdown": boolean;
 	"read.summarize.enabled": boolean;
 	"read.summarize.prose": boolean;
 	"read.summarize.minBodyLines": number;
@@ -22,10 +21,10 @@ export interface EngineSettings {
 	"fetch.enabled": boolean;
 	"providers.fetch": "auto" | "parallel" | "jina" | "browser";
 	"browser.readerEnabled": boolean;
-	"tools.maxTimeout": number;
 	"images.autoResize": boolean;
 	"images.blockImages": boolean;
 	// Upstream has these as constants or environment variables; here they are settings.
+	"fetch.timeoutSeconds": number;
 	"glob.limitDefault": number;
 	"glob.limitMax": number;
 	"images.excludeWebp": boolean;

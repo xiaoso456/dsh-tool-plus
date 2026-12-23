@@ -95,7 +95,6 @@ import {
 	type HashlineHeaderContext,
 	hashlineHeaderContext,
 	lineNumbersFromSpans,
-	markMarkdownContentType,
 	prependHashlineHeader,
 	prependSuffixResolutionNotice,
 	RANGE_LEADING_CONTEXT_LINES,
@@ -1179,20 +1178,14 @@ export class ReadTool {
 				// because only `truncateHead` was being applied.
 				if (isMultiRange(parsed) && parsed.kind === "lines") {
 					return buildInMemoryMultiRangeResult(this.session, renderedContent, parsed.ranges, {
-						details: {
-							resolvedPath: absolutePath,
-							contentType: this.session.settings.get("read.renderMarkdown") ? "text/markdown" : undefined,
-						},
+						details: { resolvedPath: absolutePath },
 						sourcePath: absolutePath,
 						entityLabel: "document",
 					});
 				}
 				const { offset, limit } = selToOffsetLimit(parsed);
 				return buildInMemoryTextResult(this.session, renderedContent, offset, limit, {
-					details: {
-						resolvedPath: absolutePath,
-						contentType: this.session.settings.get("read.renderMarkdown") ? "text/markdown" : undefined,
-					},
+					details: { resolvedPath: absolutePath },
 					sourcePath: absolutePath,
 					entityLabel: "document",
 					raw: isRawSelector(parsed),
@@ -1582,7 +1575,6 @@ export class ReadTool {
 		}
 
 		details.fileSize = fileSize;
-		markMarkdownContentType(this.session, details, absolutePath);
 		if (suffixResolution) {
 			details.suffixResolution = suffixResolution;
 			// Inline resolution notice into first text block so the model sees the actual path

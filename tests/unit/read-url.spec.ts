@@ -204,6 +204,13 @@ describe('HttpSession', () => {
     expect(seen[1]!.authorization).toBeUndefined()
   })
 
+  it.each([[0, 30], [40, 40], [900, 45]])('a timeout setting of %i gives each request %i seconds', async (fetchMaxTimeoutSeconds, seconds) => {
+    const request = vi.spyOn(HttpSession.prototype, 'request')
+    await read('/lines.txt', { fetchMaxTimeoutSeconds })
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: seconds * 1000 }))
+    request.mockRestore()
+  })
+
   it('retries a rate limit once, caps the body, and reports a timeout instead of throwing', async () => {
     let calls = 0
     const limited = await serve((_req, res) => void (++calls === 1 ? res.writeHead(429, { 'retry-after': '0' }).end() : res.end('x'.repeat(5_000))))

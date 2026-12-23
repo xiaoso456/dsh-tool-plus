@@ -8,7 +8,6 @@ import {
 	buildInMemoryMultiRangeResult,
 	buildInMemoryTextResult,
 	decodeUtf8Text,
-	markMarkdownContentType,
 	prependSuffixResolutionNotice,
 } from "./read-format";
 import {
@@ -123,14 +122,10 @@ export async function readArchive(
 	const archive = await openArchive(resolvedArchivePath.absolutePath);
 	throwIfAborted(signal);
 
-	const details: ReadToolDetails = markMarkdownContentType(
-		session,
-		{
-			resolvedPath: resolvedArchivePath.absolutePath,
-			suffixResolution: resolvedArchivePath.suffixResolution,
-		},
-		resolvedArchivePath.archiveSubPath,
-	);
+	const details: ReadToolDetails = {
+		resolvedPath: resolvedArchivePath.absolutePath,
+		suffixResolution: resolvedArchivePath.suffixResolution,
+	};
 
 	let archiveSubPath = resolvedArchivePath.archiveSubPath;
 	let sel = parsedSel;

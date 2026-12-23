@@ -518,7 +518,7 @@ function ToolTabPanel(props: {
       })}
       {/* 「全局」tab 的第二个分组：预设清单。它不进表单（没有设置键），自带
           RPC 状态与动作，所以在这里单独挂，而不是在字段表里插一个假字段。 */}
-      {tab.id === 'bash' && !commandsView
+      {tab.id === 'bash' && bashSubtab === 'behavior'
         ? (
           <BashInitPanel
             t={t}
@@ -851,7 +851,8 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
     })()
   }, [t])
 
-  useEffect(() => { injectSectionCss(); injectSettingsRowsCss() }, [])
+  // Before the layout effects below: they measure the page, which has to be styled by then.
+  useLayoutEffect(() => { injectSectionCss(); injectSettingsRowsCss() }, [])
 
   const active = TOOL_TABS.find(row => row.id === activeId)?.id ?? TOOL_TABS[0]?.id
 

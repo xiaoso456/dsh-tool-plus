@@ -156,10 +156,9 @@ const FIELDS = [
   ] },
   { name: 'outputTruncateLineHeadLines', kind: 'number', default: 50, labelKey: 'outputTruncateLineHeadLines', hintKey: 'outputTruncateLineHeadLinesHint', group: 'truncation', tool: 'bash', visibility: { requiresSelect: { field: 'outputTruncateStrategy', value: 'lines' }, hideWhenSelect: { field: 'outputTruncateLineMode', value: 'tail' } } },
   { name: 'outputTruncateLineTailLines', kind: 'number', default: 100, labelKey: 'outputTruncateLineTailLines', hintKey: 'outputTruncateLineTailLinesHint', group: 'truncation', tool: 'bash', visibility: { requiresSelect: { field: 'outputTruncateStrategy', value: 'lines' }, hideWhenSelect: { field: 'outputTruncateLineMode', value: 'head' } } },
-  // Read: 读取基础（OMP readLineNumbers/read.defaultLimit/read.renderMarkdown）
+  // Read: 读取基础（OMP readLineNumbers/read.defaultLimit）
   { name: 'readDefaultLimit', kind: 'number', default: 300, labelKey: 'readDefaultLimit', hintKey: 'readDefaultLimitHint', group: 'reading', tool: 'read' },
   { name: 'readLineNumbers', kind: 'boolean', default: false, labelKey: 'readLineNumbers', hintKey: 'readLineNumbersHint', group: 'reading', tool: 'read' },
-  { name: 'readRenderMarkdown', kind: 'boolean', default: false, labelKey: 'readRenderMarkdown', hintKey: 'readRenderMarkdownHint', group: 'reading', tool: 'read' },
   { name: 'readConcurrentSafe', kind: 'boolean', default: true, labelKey: 'readConcurrentSafe', hintKey: 'readConcurrentSafeHint', group: 'reading', tool: 'read' },
   // Read: 代码摘要（readSummarizeEnabled 主开关 + 从属字段）
   { name: 'readSummarizeEnabled', kind: 'boolean', default: true, labelKey: 'readSummarizeEnabled', hintKey: 'readSummarizeEnabledHint', group: 'summary', tool: 'read' },
@@ -172,13 +171,13 @@ const FIELDS = [
   // Read: 抓取（fetchEnabled 主开关 + 超时联动）
   { name: 'fetchEnabled', kind: 'boolean', default: true, labelKey: 'fetchEnabled', hintKey: 'fetchEnabledHint', group: 'fetch', tool: 'read' },
   { name: 'fetchMaxTimeoutSeconds', kind: 'number', default: 0, labelKey: 'fetchMaxTimeoutSeconds', hintKey: 'fetchMaxTimeoutSecondsHint', group: 'fetch', tool: 'read', visibility: { requiresEnabled: 'fetchEnabled' } },
-  { name: 'fetchReader', kind: 'select', default: 'auto', labelKey: 'fetchReader', hintKey: 'fetchReaderHint', group: 'fetch', tool: 'read', options: [
+  { name: 'fetchReader', kind: 'select', default: 'auto', labelKey: 'fetchReader', hintKey: 'fetchReaderHint', group: 'fetch', tool: 'read', visibility: { requiresEnabled: 'fetchEnabled' }, options: [
     { value: 'auto', labelKey: 'optReaderAuto' },
     { value: 'parallel', labelKey: 'optReaderParallel' },
     { value: 'jina', labelKey: 'optReaderJina' },
     { value: 'browser', labelKey: 'optReaderBrowser' },
   ], retired: { native: 'auto', trafilatura: 'auto', lynx: 'auto' } },
-  { name: 'browserReaderEnabled', kind: 'boolean', default: true, labelKey: 'browserReaderEnabled', hintKey: 'browserReaderEnabledHint', group: 'fetch', tool: 'read' },
+  { name: 'browserReaderEnabled', kind: 'boolean', default: true, labelKey: 'browserReaderEnabled', hintKey: 'browserReaderEnabledHint', group: 'fetch', tool: 'read', visibility: { requiresEnabled: 'fetchEnabled' } },
   { name: 'browserProbe', kind: 'action', default: '', labelKey: 'browserProbe', hintKey: 'browserProbeHint', group: 'fetch', tool: 'read', actionKey: 'browser/detect' },
   // Read: 图片（拍板#22 融合 + 2026-08-28 配置扩充：新键默认全=上游常量，不配零行为变化）
   { name: 'imagesBlockImages', kind: 'boolean', default: false, labelKey: 'imagesBlockImages', hintKey: 'imagesBlockImagesHint', group: 'images', tool: 'read' },

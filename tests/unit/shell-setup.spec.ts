@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveConfig } from '../../src/config/settings.ts'
 import { closeSessionShells, executeBash, getShellConfig } from '../../src/tools/bash/bash-executor.ts'
-import { computePathPrefix, DEFAULT_INIT_SCRIPT, defaultInitScriptPath, readInitScript } from '../../src/tools/bash/init-script.ts'
+import { computePathPrefix, DEFAULT_INIT_SCRIPT, defaultInitScriptPath, initLogPath, readInitScript } from '../../src/tools/bash/init-script.ts'
 import { buildNonInteractiveEnv } from '../../src/tools/bash/non-interactive-env.ts'
 import { rmSafeStatus } from '../../src/tools/bash/rm-safe-status.ts'
 import { rmSafeFunction } from '../../src/tools/bash/rm-safe.ts'
@@ -122,11 +122,20 @@ describe('the init script', () => {
 
   it('runs before the command when on, not at all when off, and cannot break the shell', async () => {
     vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': 'export INIT_SPEC=ran\nno-such-command-in-init' }))
-    vi.stubEnv('TOOL_PLUS_INIT_LOG', path.join(tempDir(), 'init.log'))
     const on = await runWith('echo "[$INIT_SPEC]"', { initScriptEnabled: true })
     const off = await runWith('echo "[$INIT_SPEC]"', { initScriptEnabled: false })
     expect(on).toMatchObject({ exitCode: 0, output: '[ran]\n' })
     expect(off.output).toBe('[]\n')
+  })
+
+  it('shows the errors of the last run only, so a fixed script stops looking broken', async () => {
+    vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': 'no-such-command-in-init' }))
+    await runWith('true', { initScriptEnabled: true })
+    expect(fs.readFileSync(initLogPath(), 'utf8')).toContain('no-such-command-in-init')
+    fs.writeFileSync(defaultInitScriptPath(), 'export FIXED=1')
+    await runWith('true', { initScriptEnabled: true })
+    expect(fs.readFileSync(initLogPath(), 'utf8')).toBe('')
+    fs.rmSync(initLogPath())
   })
 
   it('the built-in one succeeds with nothing to do', async () => {
