@@ -4,8 +4,8 @@
  * 设计要点（照抄 pi 的 `test/support/mock-openai/scenario.ts`）：
  * 1. **轮次由 `match` 谓词选择，不是靠计数器**。计数器会被任何一次额外请求（最典型的是
  *    会话标题请求）带偏，而谓词看的是这次请求长什么样。
- * 2. **按会话分桶**（`bucketBy`）。标题请求没有 user 消息，用 `firstUserMessage` 分桶就天然
- *    和主对话分在不同的队列里，互不消耗。
+ * 2. **按首条 user 消息分桶**。标题请求的首条消息是它自己的提示词，所以天然和主对话分在
+ *    不同的队列里，互不消耗；几套剧本也因此能放进同一个场景文件。
  * 3. 除 `loadScenarioFile` 外全是纯函数，方便单测。
  *
  * @module tests/support/mock-openai
@@ -13,23 +13,6 @@
 
 import { readFileSync } from 'node:fs'
 import type { MockUsage } from './protocol.ts'
-
-/** 可注入的故障类型。 */
-export type MockFaultKind = 'httpError' | 'errorChunk' | 'abortMidStream' | 'delay'
-
-const FAULT_KINDS: readonly MockFaultKind[] = ['httpError', 'errorChunk', 'abortMidStream', 'delay']
-
-/** 一次注入的故障。 */
-export interface MockFault {
-  kind: MockFaultKind
-  /** httpError：HTTP 状态码，默认 500。 */
-  status?: number
-  message?: string
-  /** errorChunk / abortMidStream：第几帧之后触发，默认 1。 */
-  afterChunks?: number
-  /** delay：毫秒。 */
-  delayMs?: number
-}
 
 /** 轮次匹配谓词；给出的每一项都必须成立。 */
 export interface MockTurnMatch {
@@ -66,7 +49,6 @@ export interface MockTurn {
   /** 省略 = 按内容推导；`null` = 不发 usage 尾包。 */
   usage?: Partial<MockUsage> | null
   chunkSize?: number
-  fault?: MockFault
 }
 
 /** 场景级默认值。 */
@@ -74,20 +56,11 @@ export interface MockScenarioDefaults {
   chunkSize?: number
 }
 
-/** 轮次队列的分桶键来源；默认 `firstUserMessage`（标题请求与主对话天然分桶）。 */
-export type MockBucketBy = 'header' | 'model' | 'firstUserMessage' | 'none'
-
-const BUCKET_KINDS: readonly MockBucketBy[] = ['header', 'model', 'firstUserMessage', 'none']
-
 /** 一个场景。 */
 export interface MockScenario {
   name: string
   /** `/v1/models` 对外宣告的模型 id，默认 `["mock-model"]`。 */
   models?: string[]
-  /** 轮次队列分桶方式，默认 `firstUserMessage`。 */
-  bucketBy?: MockBucketBy
-  /** `bucketBy === "header"` 时读取的 header 名；`x-mock-session` 始终最高优先。 */
-  bucketHeader?: string
   turns: MockTurn[]
   /** 没有轮次匹配时兜底；不配则回结构化 500。 */
   fallback?: MockTurn
@@ -121,7 +94,6 @@ export interface ResolvedTurn {
   finishReason: string
   usage: MockUsage | null
   chunkSize: number
-  fault: MockFault | null
 }
 
 /** 没有轮次匹配（且无 fallback）时抛这个，服务器据此回结构化 500。 */
@@ -172,19 +144,6 @@ function parseMatch(raw: unknown, where: string): MockTurnMatch | undefined {
   return match
 }
 
-function parseFault(raw: unknown, where: string): MockFault | undefined {
-  if (raw === undefined) return undefined
-  const source = objectOf(raw, where)
-  const kind = stringOf(source.kind, `${where}.kind`) as MockFaultKind
-  if (!FAULT_KINDS.includes(kind)) throw new Error(`mock-openai: ${where}.kind 非法：${kind}`)
-  const fault: MockFault = { kind }
-  if (source.status !== undefined) fault.status = numberOr(source.status, `${where}.status`, 500)
-  if (source.message !== undefined) fault.message = stringOf(source.message, `${where}.message`)
-  if (source.afterChunks !== undefined) fault.afterChunks = numberOr(source.afterChunks, `${where}.afterChunks`, 1)
-  if (source.delayMs !== undefined) fault.delayMs = numberOr(source.delayMs, `${where}.delayMs`, 0)
-  return fault
-}
-
 function parseToolCalls(raw: unknown, where: string): MockTurnToolCall[] | undefined {
   if (raw === undefined) return undefined
   if (!Array.isArray(raw)) throw new Error(`mock-openai: ${where} 必须是数组`)
@@ -223,10 +182,9 @@ function parseTurn(raw: unknown, where: string): MockTurn {
     finishReason: optionalString(source.finishReason, `${where}.finishReason`),
     usage: parseUsage(source.usage, `${where}.usage`),
     chunkSize: source.chunkSize === undefined ? undefined : numberOr(source.chunkSize, `${where}.chunkSize`, 0),
-    fault: parseFault(source.fault, `${where}.fault`),
   }
-  if (turn.text === undefined && turn.toolCalls === undefined && turn.fault === undefined) {
-    throw new Error(`mock-openai: ${where} 至少要给出 text / toolCalls / fault 之一`)
+  if (turn.text === undefined && turn.toolCalls === undefined) {
+    throw new Error(`mock-openai: ${where} 至少要给出 text / toolCalls 之一`)
   }
   return turn
 }
@@ -237,10 +195,6 @@ export function normalizeScenario(raw: unknown, where = 'scenario'): MockScenari
   if (!Array.isArray(source.turns) || source.turns.length === 0) {
     throw new Error(`mock-openai: ${where}.turns 必须是非空数组`)
   }
-  const bucketBy = source.bucketBy === undefined ? undefined : stringOf(source.bucketBy, `${where}.bucketBy`) as MockBucketBy
-  if (bucketBy !== undefined && !BUCKET_KINDS.includes(bucketBy)) {
-    throw new Error(`mock-openai: ${where}.bucketBy 非法：${bucketBy}`)
-  }
   const models = source.models === undefined
     ? undefined
     : (Array.isArray(source.models) ? source.models.map((id, index) => stringOf(id, `${where}.models[${String(index)}]`)) : (() => {
@@ -249,8 +203,6 @@ export function normalizeScenario(raw: unknown, where = 'scenario'): MockScenari
   return {
     name: stringOf(source.name, `${where}.name`),
     models,
-    bucketBy,
-    bucketHeader: optionalString(source.bucketHeader, `${where}.bucketHeader`),
     turns: source.turns.map((turn, index) => parseTurn(turn, `${where}.turns[${String(index)}]`)),
     fallback: source.fallback === undefined ? undefined : parseTurn(source.fallback, `${where}.fallback`),
     defaults: source.defaults === undefined
@@ -333,30 +285,9 @@ export function buildRequestView(body: unknown, requestIndex: number): MockReque
   }
 }
 
-/**
- * 算这次请求落在哪个轮次队列。
- * `x-mock-session` 头始终最高优先（同一个进程里跑多会话时用它隔离）。
- * @param scenario - 场景。
- * @param sessionHeader - `x-mock-session` 的值，缺省 undefined。
- * @param view - 请求视图。
- * @param bucketHeaderValue - `bucketBy === "header"` 时 `bucketHeader` 指定的那个头的值；缺省视为没给。
- * @returns 队列 key。
- */
-export function resolveBucketKey(
-  scenario: MockScenario,
-  sessionHeader: string | undefined,
-  view: MockRequestView,
-  bucketHeaderValue?: string | undefined,
-): string {
-  if (sessionHeader !== undefined && sessionHeader !== '') return sessionHeader
-  switch (scenario.bucketBy ?? 'firstUserMessage') {
-    case 'none': return 'default'
-    case 'model': return `model:${view.model}`
-    case 'firstUserMessage': return `user:${view.firstUserMessage.slice(0, 120)}`
-    case 'header': return bucketHeaderValue === undefined || bucketHeaderValue === ''
-      ? 'default'
-      : `header:${bucketHeaderValue}`
-  }
+/** 这次请求落在哪个轮次队列。 */
+export function bucketKeyOf(view: MockRequestView): string {
+  return view.firstUserMessage.slice(0, 120)
 }
 
 /** 新建一份队列状态。 */
@@ -427,6 +358,5 @@ export function resolveTurn(turn: MockTurn, defaults: MockScenarioDefaults | und
     finishReason,
     usage,
     chunkSize,
-    fault: turn.fault ?? null,
   }
 }

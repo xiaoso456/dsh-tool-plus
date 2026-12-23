@@ -1,7 +1,7 @@
 /**
  * DSH bun:sqlite shim (node:sqlite implementation).
  *
- * OMP tool code (copied verbatim into adapter/omp) imports `bun:sqlite` and
+ * OMP tool code (ported into tools/omp) imports `bun:sqlite` and
  * relies on Bun's synchronous SQLite API. Node 22 exposes the same SQLite
  * engine through `node:sqlite` (`DatabaseSync` / `StatementSync`, experimental
  * but flag-free since 22.13); this module re-implements the Bun API subset the

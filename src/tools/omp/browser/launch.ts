@@ -21,13 +21,6 @@ import * as path from "node:path";
 import { $which, ptree } from "@oh-my-pi/pi-utils";
 import { runtimeLogger } from "../../shared/logger.ts";
 
-/**
- * Per-CDP-message timeout applied to every puppeteer launch/connect. Set above
- * the fetch tool timeout (30s) so the tool wall-clock is the canonical limit;
- * this constant only catches genuinely stuck CDP sockets.
- */
-export const BROWSER_PROTOCOL_TIMEOUT_MS = 60_000;
-
 function isExecutableFile(p: string): boolean {
 	try {
 		const st = fs.statSync(p);
@@ -189,12 +182,6 @@ export async function ensureChromiumExecutable(): Promise<string | undefined> {
 	}
 }
 
-/** Reset the cached executable resolution (test seam). */
-export function resetChromiumExecutableForTest(): void {
-	chromiumExecutablePromise = undefined;
-	resolvedChromium = undefined;
-}
-
 /** Exposes executable candidates for detection tests (OMP parity export). */
 export function systemChromiumCandidatesForTest(
 	platform: NodeJS.Platform = process.platform,
@@ -202,14 +189,4 @@ export function systemChromiumCandidatesForTest(
 	which?: (name: string) => string | null | undefined,
 ): string[] {
 	return systemChromiumCandidates(platform, home, which);
-}
-
-/** Expose the Linux probe for tests (OMP parity export). */
-export async function chromiumExecutableProbeForTest(executablePath: string): Promise<boolean> {
-	return isChromiumExecutable(executablePath);
-}
-
-/** Expose the executable-file check for tests. */
-export function isExecutableFileForTest(p: string): boolean {
-	return isExecutableFile(p);
 }

@@ -1,7 +1,6 @@
 {
   "name": "tool-plus-all-tools",
   "models": ["mock-model"],
-  "bucketBy": "firstUserMessage",
   "defaults": { "chunkSize": 24 },
   "turns": [
     {

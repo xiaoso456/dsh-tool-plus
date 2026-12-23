@@ -63,7 +63,7 @@ const OWN_COMPONENTS: ReadonlySet<unknown> = new Set([
  * The file tools come first, so a partially installed batch is still a readable
  * one (this order is the registration order the tests pin).
  */
-const CARD_ROWS: ReadonlyArray<readonly [CardToolKey, unknown]> = [
+export const CARD_ROWS: ReadonlyArray<readonly [CardToolKey, unknown]> = [
   ['write', WriteRow],
   ['edit', FileMutationRow],
   ['ast_edit', AstEditRow],

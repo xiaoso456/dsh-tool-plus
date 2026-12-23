@@ -61,12 +61,8 @@ export default defineConfig([
     // resolves alias replacements against the importer, not the cwd).
     alias: {
       'bun:sqlite': SHIM('src/tools/shared/bun-sqlite-shim.ts'),
-      'node:fs/promises': SHIM('src/tools/shared/fs-promises-shim.ts'),
       'bun': SHIM('src/tools/shared/bun-named-shim.ts'),
       'bun:ffi': SHIM('src/tools/shared/bun-ffi-shim.ts'),
-      // Thin adapter over the upstream Rust hashline engine (pi-natives); the
-      // former in-repo TypeScript engine was deleted once upstream moved it.
-      '@oh-my-pi/hashline': SHIM('src/tools/hashline/native/index.ts'),
     },
     deps: {
       // @deepseek-ai/* resolve through node_modules (workspace links / profile
@@ -77,12 +73,6 @@ export default defineConfig([
       neverBundle: [/^@deepseek-ai\//, /^sharp$/, /^puppeteer-core$/, /^trash$/],
       alwaysBundle: [
         /^@oh-my-pi\/pi-utils/,
-        /^@oh-my-pi\/pi-tui/,
-        /^@oh-my-pi\/pi-agent-core/,
-        /^@oh-my-pi\/pi-ai/,
-        /^@oh-my-pi\/pi-catalog/,
-        /^@oh-my-pi\/pi-wire/,
-        /^@oh-my-pi\/hashline/,
         /^@oh-my-pi\/pi-natives/,
       ],
     },

@@ -26,7 +26,7 @@ import {
   Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TOOL_PLUS_GROUP_LABELS } from '../config/fields.ts'
-import { TOOL_PLUS_RPC_CHANNEL } from '../tools/shared/browser-rpc-channel.ts'
+import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { injectSettingsRowsCss } from './rows.tsx'
 import { ModalShell, type ModalPosition } from './modal-shell.tsx'
@@ -35,6 +35,16 @@ import {
   PRESET_ACTION_ENDPOINT,
   PRESET_COMPARE_ENDPOINT,
   PRESET_STATUS_ENDPOINT,
+  type PresetActionPayload,
+  type PresetActionResultValue,
+  type PresetActionValue,
+  type PresetComparePayload,
+  type PresetCompareValue,
+  type PresetStatusListValue,
+  type PresetStatusValue,
+  type PresetTemplateValue,
+} from '../rpc/presets.ts'
+import {
   presetActionHint,
   presetActionNeedsConfirm,
   presetActionText,
@@ -42,20 +52,13 @@ import {
   presetCompareIndicator,
   presetConfirmText,
   presetDiffRows,
+  presetLabel,
   presetNotes,
-  presetOptionLabel,
   presetPendingText,
   presetResultText,
-  presetTemplateLabel,
   presetToolIndicator,
   resolveSelectedPresetId,
   resolveSelectedTemplateId,
-  type PresetAction,
-  type PresetActionResult,
-  type PresetCompare,
-  type PresetStatus,
-  type PresetStatusResult,
-  type PresetTemplate,
 } from './preset-panel.ts'
 
 /**
@@ -136,8 +139,8 @@ type OpenPicker = 'preset' | 'template' | null
 export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): ReactNode {
   const { t } = props
   const [phase, setPhase] = useState<PresetPhase>('loading')
-  const [presets, setPresets] = useState<readonly PresetStatus[]>([])
-  const [templates, setTemplates] = useState<readonly PresetTemplate[]>([])
+  const [presets, setPresets] = useState<readonly PresetStatusValue[]>([])
+  const [templates, setTemplates] = useState<readonly PresetTemplateValue[]>([])
   /**
    * 本部署有没有可编辑的 profile（宿主 `configEditor` 是否在场）。没有时面板
    * 只读 —— 一个动作都不给，说明行会讲清原因。
@@ -152,7 +155,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
   const [templateId, setTemplateId] = useState<string | undefined>(undefined)
   /** 用户手动挑过模板之后就不再自动跟随预设（否则他刚选的会被覆盖掉）。 */
   const [templatePinned, setTemplatePinned] = useState(false)
-  const [compare, setCompare] = useState<PresetCompare | null>(null)
+  const [compare, setCompare] = useState<PresetCompareValue | null>(null)
   const [diffOpen, setDiffOpen] = useState(false)
   const [openPicker, setOpenPicker] = useState<OpenPicker>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -161,7 +164,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
    * 待二次确认的动作（动作 + 目标预设 + 卡片落点）。`align` / `rebase` /
    * `revert` 会动到已有内容，都得先问一句。
    */
-  const [confirming, setConfirming] = useState<{ id: string; action: PresetAction; position: ModalPosition } | null>(null)
+  const [confirming, setConfirming] = useState<{ id: string; action: PresetActionValue; position: ModalPosition } | null>(null)
   /** 触发确认的按钮：滚动时按它的实时矩形重算位置，滚出视口就收起。 */
   const confirmAnchor = useRef<HTMLElement | null>(null)
   /** 确认卡里的安全项（取消）；卡片出现时焦点落这里。 */
@@ -174,7 +177,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
    * 长文案换行后超出可视区就被裁掉（用户实测"被遮挡/看不全"）。fixed + portal 才不会
    * 被任何祖先裁切；层高 1100 也在抽屉遮罩（1000）之上。
    */
-  const [hinted, setHinted] = useState<{ action: PresetAction; top: number; right: number; above: boolean } | null>(null)
+  const [hinted, setHinted] = useState<{ action: PresetActionValue; top: number; right: number; above: boolean } | null>(null)
   /** 说明卡的 380ms 停留计时与"刚看过"时间戳（见 scheduleHint）。 */
   const hintTimer = useRef<number | null>(null)
   const hintShownAt = useRef(0)
@@ -186,7 +189,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
   }
 
   /** 把说明卡放到按钮下方（视口底部放不下时翻到上方），右缘与按钮右缘对齐。 */
-  const showHint = (action: PresetAction, target: HTMLElement): void => {
+  const showHint = (action: PresetActionValue, target: HTMLElement): void => {
     const rect = target.getBoundingClientRect()
     const above = rect.bottom + 110 > window.innerHeight
     setHinted({
@@ -213,7 +216,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
    * 键盘聚焦立刻出（键盘用户没有"悬停"这一步）；1.5s 内刚看过一张就直接出，
    * 免得逐个按钮看时每张都要再等一次。
    */
-  const scheduleHint = (action: PresetAction, target: HTMLElement, immediate: boolean): void => {
+  const scheduleHint = (action: PresetActionValue, target: HTMLElement, immediate: boolean): void => {
     if (confirming !== null) return
     clearHintTimer()
     if (immediate || Date.now() - hintShownAt.current < 1500) {
@@ -312,7 +315,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
   const refresh = useCallback(async (): Promise<void> => {
     try {
       const result = await createWebConnectionRpc().call(TOOL_PLUS_RPC_CHANNEL, PRESET_STATUS_ENDPOINT, {})
-      const value = result.ok ? result.value as PresetStatusResult | undefined : undefined
+      const value = result.ok ? result.value as PresetStatusListValue | undefined : undefined
       if (value === undefined || !Array.isArray(value.presets)) {
         setPhase('unavailable')
         return
@@ -358,8 +361,8 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
         const result = await createWebConnectionRpc().call(TOOL_PLUS_RPC_CHANNEL, PRESET_COMPARE_ENDPOINT, {
           presetId,
           templateId,
-        })
-        if (!cancelled) setCompare(result.ok ? result.value as PresetCompare : null)
+        } satisfies PresetComparePayload)
+        if (!cancelled) setCompare(result.ok ? result.value as PresetCompareValue : null)
       } catch {
         if (!cancelled) setCompare(null)
       }
@@ -368,7 +371,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
   }, [presetId, templateId, revision])
 
   /** 执行一个动作；成功后重新拉状态与比较（结果行保留，直到下一次动作）。 */
-  const runAction = useCallback((preset: PresetStatus, action: PresetAction): void => {
+  const runAction = useCallback((preset: PresetStatusValue, action: PresetActionValue): void => {
     setConfirming(null)
     setBusyId(preset.id)
     setResults(prev => ({ ...prev, [preset.id]: null }))
@@ -377,7 +380,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
         const result = await createWebConnectionRpc().call(
           TOOL_PLUS_RPC_CHANNEL,
           PRESET_ACTION_ENDPOINT,
-          { id: preset.id, action, templateId },
+          { id: preset.id, action, templateId } satisfies PresetActionPayload,
         )
         if (!result.ok) {
           setResults(prev => ({
@@ -394,7 +397,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
           }))
           return
         }
-        const value = result.value as PresetActionResult
+        const value = result.value as PresetActionResultValue
         setResults(prev => ({ ...prev, [preset.id]: { ok: value.ok, text: presetResultText(t, value, action) } }))
         if (value.ok) {
           void refresh()
@@ -410,11 +413,11 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
 
   const selected = presets.find(preset => preset.id === presetId)
   const selectedTemplate = templates.find(template => template.id === templateId)
-  const selectedTemplateLabel = selectedTemplate === undefined ? t('presetEmpty') : presetTemplateLabel(selectedTemplate)
+  const selectedTemplateLabel = selectedTemplate === undefined ? t('presetEmpty') : presetLabel(selectedTemplate)
   const toolDot = presetToolIndicator(t, compare)
   const compareDot = presetCompareIndicator(t, compare)
   const diffRows = presetDiffRows(t, compare)
-  const canDiff = compare !== null && compare.status === 'ok' && !compare.identical
+  const canDiff = compare !== null && compare.items.length > 0
 
   /** 一个选择器行：标题 + 宿主药丸下拉。 */
   const picker = (
@@ -455,7 +458,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
 
   /** 选中那份的详情：名称/来源 → 动作 → 说明 → 待改 → 结果。
       二次确认是锚在动作按钮旁的浮层（见根节点），不在这段正文流里。 */
-  const detail = (preset: PresetStatus): ReactNode => {
+  const detail = (preset: PresetStatusValue): ReactNode => {
     const notes = presetNotes(t, preset, writable)
     const actions = presetActions(preset, writable)
     const pending = presetPendingText(t, preset)
@@ -504,7 +507,7 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
                     }}
                   >
                     <span>{running ? t('presetActionWorking') : presetActionText(t, action)}</span>
-                    {action === 'rebase' && preset.followOfficial === true && !running
+                    {action === 'rebase' && preset.followOfficial && !running
                       ? <span className="tpp-recommend">{t('presetRecommended')}</span>
                       : null}
                     <IconQuestionOutlineRegular className="tpp-helpIcon" />
@@ -603,8 +606,8 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
               {picker(
                 'preset',
                 t('presetPickPreset'),
-                selected === undefined ? t('presetEmpty') : presetOptionLabel(selected),
-                presets.map(preset => ({ id: preset.id, label: presetOptionLabel(preset) })),
+                selected === undefined ? t('presetEmpty') : presetLabel(selected),
+                presets.map(preset => ({ id: preset.id, label: presetLabel(preset) })),
                 (id) => {
                   setPresetId(id)
                   setConfirming(null)
@@ -615,8 +618,8 @@ export function PresetPanel(props: { t: (key: BashPlusLocaleKey) => string }): R
                 ? picker(
                   'template',
                   t('presetPickTemplate'),
-                  selectedTemplate === undefined ? t('presetEmpty') : presetTemplateLabel(selectedTemplate),
-                  templates.map(template => ({ id: template.id, label: presetTemplateLabel(template) })),
+                  selectedTemplate === undefined ? t('presetEmpty') : presetLabel(selectedTemplate),
+                  templates.map(template => ({ id: template.id, label: presetLabel(template) })),
                   (id) => {
                     setTemplateId(id)
                     setTemplatePinned(true)

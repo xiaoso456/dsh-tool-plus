@@ -21,7 +21,7 @@ OMP 原生的 write/edit 写盘是 Bun.write（我们的适配层是 node:fs 的
 
 **原生写入（配置值 native）**
 
-- OMP 的 writethroughNoop，node:fs 直写。
+- node:fs 直写。
 - 更快，约 0.5 到 2ms；但不是原子写，崩溃或中断可能留半截文件。
 - 不经过 ctx.fs，不检查沙箱，也没有锁和版本检查。
 - 不会出现 ReplaceFileW 的 1175/32。
@@ -56,9 +56,10 @@ DSH 写入可能遇到 1175（被替换文件删不掉）和 32（文件被占�
 
 ## 实现范围
 
-- edit 的四个模式都走同一个 writethrough，所以开关对 replace / patch / apply_patch / hashline 一起生效。
-- write 的主写路径和两处 conflict:// 解析都走注入的 writethrough。
-- 归档成员写入和 SQLite 行写入有各自的路径，不受这个开关影响。
+- 所有改用户文件的操作走同一个出口 `FileMutations`（接口 `src/tools/omp/tools/file-mutations.ts`，
+  两个通道 `src/tools/bridge/file-mutations.ts`），所以开关对 edit 的全部模式、write、conflict:// 解析、
+  归档重写和 notebook 一起生效。
+- `ast_edit` 和 SQLite 行写入由引擎原地写，不受这个开关影响。
 
 ## 性能
 
@@ -90,5 +91,4 @@ DSH 写入可能遇到 1175（被替换文件删不掉）和 32（文件被占�
 
 ## 测试
 
-- tests/unit/write-backend.spec.ts：两种通道的路由、policy 透传、edit / write 都生效。
-- tests/unit/settings-fields.spec.ts：字段顺序、默认值、实验项都有 tipKey。
+- tests/unit/file-mutations.spec.ts：两种通道、edit 与 write 都走所选通道、沙箱策略透传。

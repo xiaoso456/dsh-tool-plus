@@ -2,29 +2,11 @@ import * as path from "node:path";
 import { FileType, type GlobMatch, listWorkspace } from "@oh-my-pi/pi-natives";
 import { formatAge, formatBytes } from "@oh-my-pi/pi-utils";
 
-/** Defaults for the workspace tree shown in the system prompt. */
-const WORKSPACE_DEFAULTS = {
-	maxDepth: 3,
-	perDirLimit: 12,
-	lineCap: 120,
-} as const;
-
-/**
- * Hard cap on AGENTS.md files surfaced by `buildWorkspaceTree`. Mirrors the
- * native cap so the system-prompt builder does not need a second pass.
- */
-export const AGENTS_MD_LIMIT = 200;
-
 export interface DirectoryTree {
 	rootPath: string;
 	rendered: string;
 	truncated: boolean;
 	totalLines: number;
-}
-
-export interface WorkspaceTree extends DirectoryTree {
-	/** AGENTS.md files beneath the root whose rules may apply to subdirectories. */
-	agentsMdFiles: string[];
 }
 
 export interface BuildDirectoryTreeOptions {
@@ -36,11 +18,6 @@ export interface BuildDirectoryTreeOptions {
 	rootLimit?: number | null;
 	/** Hard rendered line cap. `null` disables. Default: `null`. */
 	lineCap?: number | null;
-}
-
-export interface BuildWorkspaceTreeOptions {
-	/** Abort the native workspace scan after this many milliseconds. */
-	timeoutMs?: number;
 }
 
 /**
@@ -79,38 +56,6 @@ export async function buildDirectoryTree(cwd: string, options: BuildDirectoryTre
 		// the human-friendly relative "ago" is appropriate here.
 		ageMode: "relative",
 	});
-}
-
-/**
- * Build the workspace tree shown in the system prompt. Returns the rendered
- * tree plus the AGENTS.md files surfaced by the same native walk so callers
- * never need to do a second filesystem scan.
- */
-export async function buildWorkspaceTree(cwd: string, options: BuildWorkspaceTreeOptions = {}): Promise<WorkspaceTree> {
-	const rootPath = path.resolve(cwd);
-	try {
-		const result = await listWorkspace({
-			path: rootPath,
-			maxDepth: WORKSPACE_DEFAULTS.maxDepth,
-			hidden: false,
-			gitignore: true,
-			collectAgentsMd: true,
-			timeoutMs: options.timeoutMs,
-		});
-		const tree = assembleTree(rootPath, result.entries, {
-			perDirLimit: WORKSPACE_DEFAULTS.perDirLimit,
-			rootLimit: WORKSPACE_DEFAULTS.perDirLimit,
-			lineCap: WORKSPACE_DEFAULTS.lineCap,
-			nativeTruncated: result.truncated,
-			// This tree is embedded in the cached system prompt. Render absolute
-			// mtimes so the block is byte-identical across sessions and does not
-			// bust the prompt cache (a relative "Nm ago" drifts every build).
-			ageMode: "absolute",
-		});
-		return { ...tree, agentsMdFiles: result.agentsMdFiles };
-	} catch {
-		return { ...emptyTree(rootPath), agentsMdFiles: [] };
-	}
 }
 
 // ─── internals ──────────────────────────────────────────────────────────────

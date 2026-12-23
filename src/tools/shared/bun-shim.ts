@@ -1,12 +1,10 @@
 /**
  * DSH Bun compatibility shim — installs a Node implementation of the `Bun`
- * global that OMP tool code (copied verbatim into adapter/omp) uses.
+ * global that OMP tool code (ported into tools/omp) uses.
  *
- * OMP is a Bun project; its code calls `Bun.file`, `Bun.write`, `Bun.hash`,
- * `Bun.stringWidth`, `Bun.Glob`, `Bun.Archive`, `Bun.FileSink`, … This module
- * provides those APIs on Node 22, plus the `Buffer`/`Uint8Array` `toBase64`/
- * `fromBase64` extensions Bun adds. Every change here is recorded in step.md
- * ("Bun 兼容" section).
+ * OMP is a Bun project. This module provides the `Bun.*` members its tool code
+ * and `pi-utils` actually call, plus `Uint8Array.prototype.toBase64`. Nothing
+ * here is speculative: a member without a caller gets removed.
  *
  * `Bun.Image` is backed by `sharp` resolved at runtime (拍板#22, 2026-08-28:
  * 图像链路重建——sharp 兼容层取代构造即抛错的桩，fetch/read 的 resizeImage
@@ -15,15 +13,12 @@
  * 时抛带指引的错误，`resizeImage` 的 try/catch 降级语义保持不变。
  */
 import * as fs from 'node:fs'
-// NOTE: no `node:` prefix on fs/promises here — tsdown aliases
-// 'node:fs/promises' → fs-promises-shim, which would create an import cycle
-// with this shim's banner-installed installBunShim call.
-import * as fsp from 'fs/promises'
+import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn as nodeSpawn } from 'node:child_process'
 import { Readable } from 'node:stream'
-import { crc32 as nodeCrc32, gzipSync } from 'node:zlib'
+import { crc32 as nodeCrc32 } from 'node:zlib'
 // json5 is kept external (neverBundle) so Node's ESM CJS default-interop
 // applies; rolldown's default-interop for inlined CJS yields undefined.
 import JSON5 from 'json5'
@@ -31,39 +26,24 @@ import JSON5 from 'json5'
 // only imports node:fs / node:path, so this adds no cycle.
 import { findOnPath } from './which.ts'
 
-// Buffer / Uint8Array Bun extensions (runtime patch; types in bun-compat.d.ts)
+/** `Uint8Array.prototype.toBase64` (Buffers inherit it); newer Node versions have it built in. */
 function patchBase64(): void {
-  const bufProto = Buffer.prototype as unknown as Record<string, unknown>
-  const u8Proto = Uint8Array.prototype as unknown as Record<string, unknown>
-  if (typeof bufProto.toBase64 !== 'function') {
-    bufProto.toBase64 = function (this: Buffer): string {
-      return this.toString('base64')
-    }
-  }
-  if (typeof bufProto.fromBase64 !== 'function') {
-    ;(Buffer as unknown as Record<string, unknown>).fromBase64 = function (s: string): Buffer {
-      return Buffer.from(s, 'base64')
-    }
-  }
-  if (typeof u8Proto.toBase64 !== 'function') {
-    u8Proto.toBase64 = function (this: Uint8Array): string {
-      return Buffer.from(this.buffer, this.byteOffset, this.byteLength).toString('base64')
-    }
-  }
-  if (typeof u8Proto.fromBase64 !== 'function') {
-    u8Proto.fromBase64 = function (s: string): Uint8Array {
-      return new Uint8Array(Buffer.from(s, 'base64'))
-    }
+  const proto = Uint8Array.prototype as unknown as Record<string, unknown>
+  if (typeof proto.toBase64 === 'function') return
+  proto.toBase64 = function (this: Uint8Array): string {
+    return Buffer.from(this.buffer, this.byteOffset, this.byteLength).toString('base64')
   }
 }
 
 // Bun.file / BunFile
-export class BunFileShim {
+class BunFileShim {
   readonly path: string
 
   constructor(p: string) {
     this.path = p
-  }  get size(): number {
+  }
+
+  get size(): number {
     try {
       return fs.statSync(this.path).size
     } catch {
@@ -144,7 +124,7 @@ export class BunFileShim {
 }
 
 /** Sub-range view of a file (Bun's `BunFile.slice`). */
-export class BunFileSliceShim extends BunFileShim {
+class BunFileSliceShim extends BunFileShim {
   #start: number
   #end: number | undefined
 
@@ -212,7 +192,7 @@ export class BunFileSliceShim extends BunFileShim {
 }
 
 // Bun.FileSink
-export class FileSinkShim {
+class FileSinkShim {
   #fd: number | null = null
   #filePath: string
 
@@ -247,7 +227,7 @@ export class FileSinkShim {
   }
 }
 
-// Bun.write / Bun.env / Bun.sleep / Bun.randomUUIDv7 / Bun.JSON / Bun.JSON5
+// Bun.write / Bun.sleep / Bun.sleepSync / Bun.randomUUIDv7
 async function bunWrite(dest: string, data: string | Uint8Array | Blob | ArrayBuffer): Promise<void> {
   await fsp.mkdir(path.dirname(dest), { recursive: true })
   if (typeof data === 'string') {
@@ -265,117 +245,15 @@ function bunSleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/** Blocks the thread, as `pi-utils` expects between its synchronous temp-dir removal retries. */
+function bunSleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
 function bunRandomUUIDv7(): string {
   return randomUUID()
 }
 
-// xxHash64 (standard algorithm; Bun's Bun.hash.xxHash64)
-const PRIME64_1 = 0x9e3779b185ebca87n
-const PRIME64_2 = 0xc2b2ae3d27d4eb4fn
-const PRIME64_3 = 0x165667b19e3779f9n
-const PRIME64_4 = 0x85ebca77c2b2ae63n
-const PRIME64_5 = 0x27d4eb2f165667c5n
-const MASK64 = 0xffffffffffffffffn
-
-function rotl64(x: bigint, r: number): bigint {
-  return ((x << BigInt(r)) | (x >> BigInt(64 - r))) & MASK64
-}
-
-function read64LE(bytes: Uint8Array, o: number): bigint {
-  return (
-    BigInt(bytes[o]!) |
-    (BigInt(bytes[o + 1]!) << 8n) |
-    (BigInt(bytes[o + 2]!) << 16n) |
-    (BigInt(bytes[o + 3]!) << 24n) |
-    (BigInt(bytes[o + 4]!) << 32n) |
-    (BigInt(bytes[o + 5]!) << 40n) |
-    (BigInt(bytes[o + 6]!) << 48n) |
-    (BigInt(bytes[o + 7]!) << 56n)
-  )
-}
-
-function xx64Round(acc: bigint, input: bigint): bigint {
-  acc = (acc + input * PRIME64_2) & MASK64
-  acc = rotl64(acc, 31)
-  return (acc * PRIME64_1) & MASK64
-}
-
-function xx64MergeRound(acc: bigint, val: bigint): bigint {
-  val = xx64Round(0n, val)
-  return ((acc ^ val) * PRIME64_1 + PRIME64_4) & MASK64
-}
-
-function xx64ReadU64(bytes: Uint8Array, o: number): bigint {
-  return (
-    BigInt(bytes[o]!) |
-    (BigInt(bytes[o + 1]!) << 8n) |
-    (BigInt(bytes[o + 2]!) << 16n) |
-    (BigInt(bytes[o + 3]!) << 24n) |
-    (BigInt(bytes[o + 4]!) << 32n) |
-    (BigInt(bytes[o + 5]!) << 40n) |
-    (BigInt(bytes[o + 6]!) << 48n) |
-    (BigInt(bytes[o + 7]!) << 56n)
-  )
-}
-
-function bunHashXxHash64(data: string | ArrayBuffer | Uint8Array, seed?: bigint): bigint {
-  let bytes: Uint8Array
-  if (typeof data === 'string') bytes = new TextEncoder().encode(data)
-  else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data)
-  else bytes = data
-  return xxHash64Core(bytes, seed)
-}
-
-function xxHash64Core(bytes: Uint8Array, seed: bigint | undefined): bigint {
-  const s = seed ?? 0n
-  const len = bytes.length
-  let i = 0
-  let h: bigint
-  if (len >= 32) {
-    let v1 = (s + PRIME64_1 + PRIME64_2) & MASK64
-    let v2 = (s + PRIME64_2) & MASK64
-    let v3 = (s + 0n) & MASK64
-    let v4 = (s - PRIME64_1) & MASK64
-    for (; i <= len - 32; i += 32) {
-      v1 = xx64Round(v1, xx64ReadU64(bytes, i))
-      v2 = xx64Round(v2, xx64ReadU64(bytes, i + 8))
-      v3 = xx64Round(v3, xx64ReadU64(bytes, i + 16))
-      v4 = xx64Round(v4, xx64ReadU64(bytes, i + 24))
-    }
-    h = (rotl64(v1, 1) + rotl64(v2, 7) + rotl64(v3, 12) + rotl64(v4, 18)) & MASK64
-    h = xx64MergeRound(h, xx64ReadU64(bytes, i))
-    i += 8
-    h = xx64MergeRound(h, xx64ReadU64(bytes, i))
-    i += 8
-    h = xx64MergeRound(h, xx64ReadU64(bytes, i))
-    i += 8
-    h = xx64MergeRound(h, xx64ReadU64(bytes, i))
-    i += 8
-  } else {
-    h = (s + PRIME64_5) & MASK64
-  }
-  h = (h + BigInt(len)) & MASK64
-  for (; i + 8 <= len; i += 8) {
-    h = xx64MergeRound(h, xx64ReadU64(bytes, i))
-    h = (rotl64(h, 27) * PRIME64_1 + PRIME64_4) & MASK64
-  }
-  if (i + 4 <= len) {
-    const v = BigInt(bytes[i]!) | (BigInt(bytes[i + 1]!) << 8n) | (BigInt(bytes[i + 2]!) << 16n) | (BigInt(bytes[i + 3]!) << 24n)
-    h = (h ^ (v * PRIME64_1)) & MASK64
-    h = (rotl64(h, 23) * PRIME64_2 + PRIME64_3) & MASK64
-    i += 4
-  }
-  for (; i < len; i++) {
-    h = (h ^ (BigInt(bytes[i]!) * PRIME64_5)) & MASK64
-    h = (rotl64(h, 11) * PRIME64_1) & MASK64
-  }
-  h ^= h >> 33n
-  h = (h * PRIME64_2) & MASK64
-  h ^= h >> 29n
-  h = (h * PRIME64_3) & MASK64
-  h ^= h >> 32n
-  return h & MASK64
-}
 /**
  * `Bun.hash(input, seed?)` — FNV-1a 32-bit stand-in, seeded form included.
  *
@@ -458,62 +336,6 @@ function bunStringWidth(s: string): number {
   return width
 }
 
-// Bun.Glob
-export class GlobShim {
-  #re: RegExp
-
-  constructor(pattern: string) {
-    let src = ''
-    for (let i = 0; i < pattern.length; i++) {
-      const c = pattern[i]!
-      if (c === '*') {
-        if (pattern[i + 1] === '*') {
-          src += '.*'
-          i++
-        } else {
-          src += '[^/]*'
-        }
-      } else if (c === '?') {
-        src += '[^/]'
-      } else {
-        src += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      }
-    }
-    this.#re = new RegExp(`^${src}$`)
-  }
-
-  async *scan(opts: { cwd?: string; absolute?: boolean; onlyFiles?: boolean; dot?: boolean } = {}): AsyncGenerator<string> {
-    const root = opts.cwd ?? process.cwd()
-    const onlyFiles = opts.onlyFiles ?? true
-    for await (const abs of walkFiles(root, onlyFiles)) {
-      const rel = path.relative(root, abs).split(path.sep).join('/')
-      if (this.#re.test(rel)) yield opts.absolute ? abs : rel
-    }
-  }
-
-  match(input: string): boolean {
-    return this.#re.test(input)
-  }
-}
-
-async function* walkFiles(dir: string, onlyFiles: boolean): AsyncGenerator<string> {
-  let entries: fs.Dirent[]
-  try {
-    entries = await fsp.readdir(dir, { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
-    const p = path.join(dir, entry.name)
-    if (entry.isDirectory()) {
-      if (!onlyFiles) yield p
-      yield* walkFiles(p, onlyFiles)
-    } else if (entry.isFile() || entry.isSymbolicLink()) {
-      yield p
-    }
-  }
-}
-
 // Bun.CryptoHasher
 class CryptoHasherShim {
   #hash: ReturnType<typeof createHash>
@@ -534,24 +356,6 @@ class CryptoHasherShim {
     if (encoding === undefined || encoding === 'buffer') return this.#hash.digest()
     return this.#hash.digest(encoding as 'hex')
   }
-}
-
-// Bun.color — minimal ANSI (TUI-only; DSH has no TUI)
-function bunColor(color: string, format?: string): string {
-  const hex = /^#?([0-9a-f]{6})$/i.exec(color)
-  if (!hex) return ''
-  const r = parseInt(hex[1]!.slice(0, 2), 16)
-  const g = parseInt(hex[1]!.slice(2, 4), 16)
-  const b = parseInt(hex[1]!.slice(4, 6), 16)
-  if (format === 'ansi16') {
-    const v = (r + g + b) / 3 >= 128 ? 97 : 30
-    return `\x1b[${v}m`
-  }
-  if (format === 'ansi256') {
-    const idx = 16 + 36 * Math.round(r / 255 * 5) + 6 * Math.round(g / 255 * 5) + Math.round(b / 255 * 5)
-    return `\x1b[38;5;${idx}m`
-  }
-  return `\x1b[38;2;${r};${g};${b}m`
 }
 
 // Bun.Image — sharp-backed chainable pipeline (拍板#22)
@@ -659,11 +463,11 @@ function mapImageMetadata(meta: Record<string, unknown>): { width: number; heigh
 }
 
 interface ImageStep {
-  op: 'resize' | 'png' | 'jpeg' | 'webp' | 'rotate' | 'flip' | 'blur' | 'sharpen'
+  op: 'resize' | 'png' | 'jpeg' | 'webp'
   args: unknown[]
 }
 
-export class BunImageShim {
+class BunImageShim {
   #source: Uint8Array
   #steps: readonly ImageStep[]
 
@@ -681,25 +485,13 @@ export class BunImageShim {
     return mapImageMetadata(await sharp(this.#source, { failOn: 'error' }).metadata())
   }
 
-  resize(widthOrOpts?: number | { width?: number; height?: number; quality?: number }, height?: number): BunImageShim {
-    if (typeof widthOrOpts === 'object' && widthOrOpts !== null) {
-      return this.#extend({ op: 'resize', args: [widthOrOpts.width, widthOrOpts.height] })
-    }
-    return this.#extend({ op: 'resize', args: [widthOrOpts, height] })
-  }
-
-  /** Bun's resize() accepts { width, height, fit } — expose fit through to sharp. */
-  resizeWithFit(width: number, height: number, fit: 'cover' | 'contain' | 'fill' | 'inside' | 'outside'): BunImageShim {
-    return this.#extend({ op: 'resize', args: [width, height, { fit }] })
+  resize(width: number, height: number): BunImageShim {
+    return this.#extend({ op: 'resize', args: [width, height] })
   }
 
   png(): BunImageShim { return this.#extend({ op: 'png', args: [] }) }
   jpeg(opts?: { quality?: number }): BunImageShim { return this.#extend({ op: 'jpeg', args: [opts] }) }
   webp(opts?: { quality?: number }): BunImageShim { return this.#extend({ op: 'webp', args: [opts] }) }
-  rotate(): BunImageShim { return this.#extend({ op: 'rotate', args: [] }) }
-  flip(flip: boolean): BunImageShim { return this.#extend({ op: 'flip', args: [flip] }) }
-  blur(radius: number): BunImageShim { return this.#extend({ op: 'blur', args: [radius] }) }
-  sharpen(radius?: number): BunImageShim { return this.#extend({ op: 'sharpen', args: [radius] }) }
 
   #build(): Promise<Uint8Array> {
     return loadSharp().then((sharp) => {
@@ -707,14 +499,13 @@ export class BunImageShim {
       for (const step of this.#steps) {
         switch (step.op) {
           case 'resize': {
-            const [w, h, extra] = step.args as [number | undefined, number | undefined, { fit?: string } | undefined]
-            pipe = pipe.resize(w ?? 0, h ?? 0, { fit: (extra?.fit as 'cover' | undefined) ?? 'cover' })
+            const [width, height] = step.args as [number, number]
+            pipe = pipe.resize(width, height, { fit: 'cover' })
             break
           }
           case 'png': pipe = pipe.png(); break
           case 'jpeg': pipe = pipe.jpeg((step.args[0] ?? undefined) as { quality?: number } | undefined); break
           case 'webp': pipe = pipe.webp((step.args[0] ?? undefined) as { quality?: number } | undefined); break
-          default: break // rotate/flip/blur/sharpen: declared for API parity, no in-repo consumer yet
         }
       }
       return pipe.toBuffer()
@@ -725,68 +516,6 @@ export class BunImageShim {
     return this.#build()
   }
 
-  async toBase64(): Promise<string> {
-    return Buffer.from(await this.#build()).toString('base64')
-  }
-
-  async write(destPath: string): Promise<number> {
-    const data = await this.#build()
-    await fsp.writeFile(destPath, data as never)
-    return data.byteLength
-  }
-}
-
-
-// Bun.Archive.write — tar / tar.gz writing (zip is framed in memory by zip.ts)
-type ArchiveMemberContent = string | Uint8Array | Blob
-
-async function memberToBytes(content: ArchiveMemberContent): Promise<Uint8Array> {
-  if (typeof content === 'string') return new TextEncoder().encode(content)
-  if (content instanceof Blob) return new Uint8Array(await content.arrayBuffer())
-  return content
-}
-
-function encodeTarHeader(name: string, size: number): Uint8Array {
-  const buf = new Uint8Array(512)
-  const enc = new TextEncoder()
-  const put = (offset: number, len: number, value: string): void => {
-    buf.set(enc.encode(value).subarray(0, len), offset)
-  }
-  put(0, 100, name)
-  put(100, 8, '0000644\0')
-  put(108, 8, '0000000\0')
-  put(116, 8, '0000000\0')
-  put(124, 12, size.toString(8).padStart(11, '0') + '\0')
-  put(136, 12, '00000000000\0')
-  put(148, 8, '        ')
-  put(156, 1, '0')
-  put(257, 6, 'ustar\0')
-  put(263, 2, '00')
-  // checksum
-  let sum = 0
-  for (const b of buf) sum += b
-  const checksum = sum.toString(8).padStart(6, '0')
-  buf.set(enc.encode(checksum + '\0 '), 148)
-  return buf
-}
-
-async function archiveWrite(
-  destPath: string,
-  record: Record<string, ArchiveMemberContent>,
-  opts?: { compress?: 'gzip' },
-): Promise<void> {
-  const chunks: Uint8Array[] = []
-  for (const [name, content] of Object.entries(record)) {
-    const data = await memberToBytes(content)
-    chunks.push(encodeTarHeader(name.replace(/\\/g, '/'), data.length), data)
-    const pad = data.length % 512
-    if (pad !== 0) chunks.push(new Uint8Array(512 - pad))
-  }
-  chunks.push(new Uint8Array(1024)) // two zero blocks terminate the archive
-  let buf = Buffer.concat(chunks.map(c => Buffer.from(c.buffer, c.byteOffset, c.byteLength)))
-  if (opts?.compress === 'gzip') buf = gzipSync(buf)
-  await fsp.mkdir(path.dirname(destPath), { recursive: true })
-  await fsp.writeFile(destPath, buf)
 }
 
 // Bun.stripANSI — strip ANSI escape sequences (S-2, ECMA-48 state machine S-8)
@@ -838,7 +567,7 @@ function scanAnsiEscape(text: string, esc: number): number {
   return i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x7e ? i + 1 : i
 }
 
-export function bunStripANSI(text: string): string {
+function bunStripANSI(text: string): string {
   if (text.indexOf('\x1b') === -1) return text
   let out = ''
   let i = 0
@@ -874,34 +603,6 @@ function bunWhich(command: string, options?: { PATH?: string; cwd?: string }): s
 }
 
 // Global installation
-export interface BunShimSurface {
-  file(path: string): BunFileShim
-  write(path: string, data: string | Uint8Array | Blob | ArrayBuffer): Promise<void>
-  env: NodeJS.ProcessEnv
-  which(command: string, options?: { PATH?: string; cwd?: string }): string | null
-  sleep(ms: number): Promise<void>
-  randomUUIDv7(): string
-  stringWidth(s: string): number
-  spawn: typeof bunSpawn
-  Glob: typeof GlobShim
-  Archive: { write: typeof archiveWrite }
-  FileSink: typeof FileSinkShim
-  Image: typeof BunImageShim
-  CryptoHasher: typeof CryptoHasherShim
-  color(color: string, format?: string): string
-  stripANSI(text: string): string
-  JSON: { parse(s: string): unknown; stringify(v: unknown): string }
-  JSON5: { parse(s: string): unknown }
-  Encoding: Record<string, never>
-  native: undefined
-  BunFile: typeof BunFileShim
-  version: string
-  hash: ((input: string | ArrayBuffer | Uint8Array, seed?: number | bigint) => number) & {
-    xxHash64(data: string | ArrayBuffer | Uint8Array, seed?: bigint): bigint
-    crc32(data: string | ArrayBuffer | Uint8Array, seed?: number): number
-  }
-}
-
 /**
  * Narrow `Bun.spawn` over `node:child_process`.
  *
@@ -972,26 +673,15 @@ export function installBunShim(): void {
     env: process.env,
     which: bunWhich,
     sleep: bunSleep,
-    hash: bunHash,
+    sleepSync: bunSleepSync,
+    /** No collector to drive on Node; `pi-utils` calls it to let handles go before a retry. */
+    gc: () => {},
+    hash: Object.assign(bunHash, { crc32: bunHashCrc32 }),
     randomUUIDv7: bunRandomUUIDv7,
     stringWidth: bunStringWidth,
-    Glob: GlobShim,
-    Archive: { write: archiveWrite },
-    FileSink: FileSinkShim,
     Image: BunImageShim,
     CryptoHasher: CryptoHasherShim,
-    color: bunColor,
     stripANSI: bunStripANSI,
-    JSON: JSON,
     JSON5,
-    Encoding: {},
-    native: undefined,
-    BunFile: BunFileShim,
-    version: 'node-shim',
   }
-  // xxHash64 lives on the Bun.hash namespace in OMP usage (tui/utils HashChain)
-  const bun = g.Bun as unknown as Record<string, unknown>
-  ;(bun.hash as unknown as Record<string, unknown>).xxHash64 = bunHashXxHash64
-  // crc32 lives on the Bun.hash namespace in OMP usage (pi-utils archive checksums)
-  ;(bun.hash as unknown as Record<string, unknown>).crc32 = bunHashCrc32
 }

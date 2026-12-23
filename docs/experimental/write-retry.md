@@ -40,7 +40,6 @@ EPERM / EACCES 多是权限或 ACL 问题，重试只会延后报错。
 - 只重试「失败但原文件完好」的情况。
 - 不重试 1176/1177、EPERM、EACCES、ENOSPC 等。
 - 不重试 resolve / policy 失败，只重试 writeText 本身。
-- 原生通道重试整个 writethroughNoop；带 file 句柄时也重新调用 file.write，依赖它自身的截断语义。
 
 ## 性能
 
@@ -58,10 +57,9 @@ EPERM / EACCES 多是权限或 ACL 问题，重试只会延后报错。
 
 ## 实现
 
-- src/tools/shared/atomic-write-retry.ts：错误识别、退避、writeWithRetry、abort。
-- src/tools/shared/write-channel.ts：按 writeBackend 选通道，在通道里套重试。
-- tests/unit/write-backend.spec.ts：1175 / 32 / 1176 / 1177、EBUSY / EPERM / EACCES、重试次数、
-  abort、两种通道集成。
+- src/tools/bridge/write-retry.ts：错误识别、退避、writeWithRetry、abort。
+- src/tools/bridge/file-mutations.ts：按 writeBackend 选通道，在通道外套重试。
+- tests/unit/file-mutations.spec.ts：哪些错误重试、重试次数、abort、两种通道。
 
 ## 回退
 

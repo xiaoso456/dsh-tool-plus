@@ -4,58 +4,46 @@
  * 面板是两块信息、两个状态点：
  *   ①**工具行**：这份 preset 里那 4 个冲突行都禁用了吗（=`conflicts`）；
  *   ②**完整比较**：内容上和选中的模板差多少（=`items`，弹窗里逐条展示）。
- * 只读，绝不写盘。比较一律**不跳过**冲突行的 `disabled` —— 第二个点要的是
- * "完整的比较"，工具开关的不同也必须出现在差异清单里，否则会出现"说内容一致、
- * 却说工具行没配好"这种自相矛盾的读数。
+ *
+ * 比**展开到叶子的点号路径**（`config.thresholdRatio`、`config.models[0].id`）：真实漂移
+ * 常藏在嵌套键里，只比顶层键会得出"没有差异"的错误结论。冲突行的 `disabled` 也照报，
+ * 否则会出现"内容一致、工具行却没配好"这种自相矛盾的读数。行序不同不算差异。
  * @module @xiaoso/dsh-tool-plus/presets/compare
  */
 
-import { analyzePlugins } from './conflicts.ts'
-import { presetDelta, type PresetDeltaItem } from './delta.ts'
-import { isRowList } from './rows.ts'
+import type { PresetCompareValue, PresetDeltaItemValue } from '../rpc/presets.ts'
+import { mountedConflicts } from './conflicts.ts'
+import { flattenRows, isRowList, rowLeaves, type PresetRow } from './rows.ts'
 
-/** 一次比较的结果（面板两个状态点 + 弹窗的全部数据）。 */
-export interface PresetComparison {
-  /** 任一侧不是合法行列表 → `unreadable`，此时 `items` 为空。 */
-  status: 'ok' | 'unreadable'
-  /** 这份 preset 里还没禁用的冲突行（空 = 本插件的工具已生效）。 */
-  conflicts: string[]
-  /** 内容层面逐项一致（顺序不同不算差异，逐值比较）。 */
-  identical: boolean
-  yoursCount: number
-  behindCount: number
-  /** 全部差异，不截断（弹窗自己滚动）。 */
-  items: PresetDeltaItem[]
-}
+/** 一次比较的结果，不含"比的是谁和谁"。 */
+export type PresetComparison = Omit<PresetCompareValue, 'presetId' | 'templateId'>
 
-/** 任一侧不可比较时的统一结果（面板渲染红点，不抛）。 */
-const UNREADABLE_COMPARISON: PresetComparison = {
-  status: 'unreadable',
-  conflicts: [],
-  identical: false,
-  yoursCount: 0,
-  behindCount: 0,
-  items: [],
-}
-
-/**
- * 比较两份 `config.plugins`（纯函数，只读）。
- * @param presetPlugins - 所选 preset 生效的 plugins。
- * @param templatePlugins - 所选模板的 plugins（随包声明）。
- * @returns 两个状态点与弹窗需要的全部数据。
- */
-export function comparePlugins(presetPlugins: unknown, templatePlugins: unknown): PresetComparison {
-  if (!isRowList(presetPlugins) || !isRowList(templatePlugins)) return UNREADABLE_COMPARISON
-  const analysis = analyzePlugins(presetPlugins)
-  if (analysis.shape === 'unrecognized') return UNREADABLE_COMPARISON
-  // 完整比较：conflictIds 传空数组 = 不跳过任何键（工具行的 disabled 也要报）。
-  const delta = presetDelta(presetPlugins, templatePlugins, { conflictIds: [], limit: Number.MAX_SAFE_INTEGER })
-  return {
-    status: 'ok',
-    conflicts: analysis.conflicts,
-    identical: delta.total === 0,
-    yoursCount: delta.yoursCount,
-    behindCount: delta.behindCount,
-    items: delta.items,
+/** 逐条列出差异：你这份的行序在前，对方独有的行补在后。 */
+function differences(yours: readonly PresetRow[], template: readonly PresetRow[]): PresetDeltaItemValue[] {
+  const mine = flattenRows(yours)
+  const theirs = flattenRows(template)
+  const items: PresetDeltaItemValue[] = []
+  for (const [row, content] of mine) {
+    const counterpart = theirs.get(row)
+    if (counterpart === undefined) {
+      items.push({ kind: 'row-only-yours', row, path: '' })
+      continue
+    }
+    const a = rowLeaves(content)
+    const b = rowLeaves(counterpart)
+    for (const [path, value] of a) {
+      const other = b.get(path)
+      if (other === undefined) items.push({ kind: 'only-yours', row, path, yours: value })
+      else if (other !== value) items.push({ kind: 'changed', row, path, yours: value, template: other })
+    }
+    for (const [path, value] of b) if (!a.has(path)) items.push({ kind: 'only-template', row, path, template: value })
   }
+  for (const row of theirs.keys()) if (!mine.has(row)) items.push({ kind: 'row-only-template', row, path: '' })
+  return items
+}
+
+/** 比较两份 `config.plugins`（形状未知）；任一侧不是合法行列表时是 `unreadable`，绝不猜。 */
+export function comparePlugins(yours: unknown, template: unknown): PresetComparison {
+  if (!isRowList(yours) || !isRowList(template)) return { status: 'unreadable', conflicts: [], items: [] }
+  return { status: 'ok', conflicts: mountedConflicts(yours), items: differences(yours, template) }
 }

@@ -1,4 +1,3 @@
-import type { AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { formatBytes } from "../tools/render-utils";
 import { sanitizeWithOptionalSixelPassthrough } from "../utils/sixel";
@@ -14,7 +13,7 @@ export const DEFAULT_MAX_COLUMN = 512; // Max chars per grep match line
 /**
  * Default artifact-on-disk cap for {@link OutputSink}.
  *
- * `0` means unbounded: by default, `artifact://<id>` references preserve the
+ * `0` means unbounded: by default the spill file holds the
  * complete raw stream instead of a capped head/tail sample.
  */
 export const ARTIFACT_DEFAULT_MAX_BYTES = 0;
@@ -46,13 +45,12 @@ export interface OutputSummary {
 	columnTruncatedLines?: number;
 	/** Configured per-line column cap in effect (chars), when > 0. */
 	columnMax?: number;
-	/** Artifact ID for internal URL access (artifact://<id>) when truncated */
-	artifactId?: string;
+	/** Spill file mirroring the raw stream, when one was created. */
+	artifactPath?: string;
 }
 
 export interface OutputSinkOptions {
 	artifactPath?: string;
-	artifactId?: string;
 	/**
 	 * Total inline body budget (bytes). Default DEFAULT_MAX_BYTES. The head
 	 * window and rolling tail window share this budget, so a composed
@@ -129,17 +127,6 @@ export interface TruncationOptions {
 export interface ByteTruncationResult {
 	text: string;
 	bytes: number;
-}
-
-export interface TailTruncationNoticeOptions {
-	fullOutputPath?: string;
-	originalContent?: string;
-	suffix?: string;
-}
-
-export interface HeadTruncationNoticeOptions {
-	startLine?: number;
-	totalFileLines?: number;
 }
 
 // =============================================================================
@@ -584,60 +571,6 @@ export function truncateMiddle(content: string, options: TruncationOptions = {})
 // Inline byte cap — final defense at the tool-result boundary
 // =============================================================================
 
-/** Options for {@link enforceInlineByteCap}. */
-export interface InlineByteCapOptions {
-	/** Inline byte budget. Defaults to {@link DEFAULT_MAX_BYTES}. */
-	maxBytes?: number;
-	/**
-	 * Persist the full text as a session artifact. When an artifact id is
-	 * returned, a `[raw output: artifact://<id>]` footer is appended so the
-	 * elided bytes stay recoverable.
-	 */
-	saveArtifact?: (full: string) => string | undefined | Promise<string | undefined>;
-}
-
-/** Drop the partial last line of a head window (keep it if there is no newline at all). */
-function trimHeadToLineBoundary(text: string): string {
-	const idx = text.lastIndexOf(NL);
-	return idx > 0 ? text.substring(0, idx) : text;
-}
-
-/** Drop the partial first line of a tail window (keep it if there is no newline at all). */
-function trimTailToLineBoundary(text: string): string {
-	const idx = text.indexOf(NL);
-	if (idx < 0 || idx === text.length - 1) return text;
-	return text.substring(idx + 1);
-}
-
-/**
- * Final-defense inline size guard for tool results.
- *
- * No-op when `text` fits within `maxBytes` (the common path). Otherwise keeps
- * ~60% of the budget from the head and ~25% from the tail — cut on line
- * boundaries, never splitting a multi-byte UTF-8 sequence — with an elision
- * marker between. The remaining ~15% is slack for the marker and the optional
- * `[raw output: artifact://<id>]` footer, so the result stays under `maxBytes`.
- */
-export async function enforceInlineByteCap(text: string, options: InlineByteCapOptions): Promise<string> {
-	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-	if (maxBytes <= 0) return text;
-	const totalBytes = Buffer.byteLength(text, "utf-8");
-	if (totalBytes <= maxBytes) return text;
-
-	const head = trimHeadToLineBoundary(truncateHeadBytes(text, Math.floor(maxBytes * 0.6)).text);
-	const tail = trimTailToLineBoundary(truncateTailBytes(text, Math.floor(maxBytes * 0.25)).text);
-	const elidedBytes = Math.max(0, totalBytes - Buffer.byteLength(head, "utf-8") - Buffer.byteLength(tail, "utf-8"));
-	const marker = `[…${elidedBytes}B elided…]`;
-	let composed = `${head}\n${marker}\n${tail}`;
-
-	const artifactId = await options.saveArtifact?.(text);
-	if (artifactId) {
-		const sep = composed.endsWith(NL) ? "" : NL;
-		composed += `${sep}[raw output: artifact://${artifactId}]`;
-	}
-	return composed;
-}
-
 // =============================================================================
 // TailBuffer — ring-style tail buffer with lazy joining
 // =============================================================================
@@ -754,7 +687,6 @@ export class OutputSink {
 	#columnTruncatedLines = 0;
 	#file?: {
 		path: string;
-		artifactId?: string;
 		sink: Bun.FileSink;
 	};
 
@@ -767,7 +699,6 @@ export class OutputSink {
 	#finalized = false;
 
 	readonly #artifactPath?: string;
-	readonly #artifactId?: string;
 	readonly #spillThreshold: number;
 	readonly #headLimit: number;
 	readonly #onChunk?: (chunk: string) => void;
@@ -779,7 +710,7 @@ export class OutputSink {
 	// subsequent chunks are diverted into `#artifactTailRing` (bounded by
 	// `#artifactTailBudget`). On `dump()` the tail is flushed back to the sink
 	// behind a `[ARTIFACT TRUNCATED: …]` notice. The default cap is disabled so
-	// advertised `artifact://<id>` captures are lossless.
+	// spill files are lossless.
 	readonly #artifactMaxBytes: number;
 	readonly #artifactHeadBudget: number;
 	readonly #artifactTailBudget: number;
@@ -792,7 +723,6 @@ export class OutputSink {
 	constructor(options?: OutputSinkOptions) {
 		const {
 			artifactPath,
-			artifactId,
 			spillThreshold = DEFAULT_MAX_BYTES,
 			headBytes = 0,
 			maxColumns = 0,
@@ -802,7 +732,6 @@ export class OutputSink {
 			artifactHeadBytes = ARTIFACT_DEFAULT_HEAD_BYTES,
 		} = options ?? {};
 		this.#artifactPath = artifactPath;
-		this.#artifactId = artifactId;
 		this.#spillThreshold = spillThreshold;
 		this.#headLimit = Math.max(0, Math.min(headBytes, Math.floor(spillThreshold / 2)));
 		this.#maxColumns = Math.max(0, maxColumns);
@@ -1112,7 +1041,7 @@ export class OutputSink {
 		if (!this.#artifactPath || this.#fileReady) return;
 		try {
 			const sink = Bun.file(this.#artifactPath).writer();
-			this.#file = { path: this.#artifactPath, artifactId: this.#artifactId, sink };
+			this.#file = { path: this.#artifactPath, sink };
 			this.#fileReady = true;
 
 			// Head-retained bytes precede the rolling tail buffer in the capture.
@@ -1229,7 +1158,7 @@ export class OutputSink {
 	 * were actually dropped from the middle (the head budget was exhausted
 	 * *and* the tail ring evicted), a single `[ARTIFACT TRUNCATED: …]`
 	 * notice is injected between head and tail so a reader of
-	 * `artifact://<id>` understands the gap. When the total stream simply
+	 * the spill file understands the gap. When the total stream simply
 	 * spilled past the head budget but still fits below `artifactMaxBytes`,
 	 * `droppedBytes` is zero — head + tail together are the verbatim stream
 	 * and the notice is suppressed so we don't corrupt the artifact with a
@@ -1332,7 +1261,7 @@ export class OutputSink {
 			columnDroppedBytes: this.#columnDroppedBytes > 0 ? this.#columnDroppedBytes : undefined,
 			columnTruncatedLines: this.#columnTruncatedLines > 0 ? this.#columnTruncatedLines : undefined,
 			columnMax: this.#columnTruncatedLines > 0 ? this.#maxColumns : undefined,
-			artifactId: this.#file?.artifactId,
+			artifactPath: this.#file?.path,
 		};
 	}
 
@@ -1342,7 +1271,7 @@ export class OutputSink {
 	 * chunk is still released. Idempotent via {@link #finalized}: the artifact
 	 * is finalized exactly once whether the caller reached {@link dump} or
 	 * bailed through {@link dispose}. `#file` is left set so {@link dump} can
-	 * still read `artifactId` for its summary.
+	 * still report its path.
 	 */
 	async #finalizeFile(): Promise<void> {
 		if (this.#finalized) return;
@@ -1386,74 +1315,6 @@ export class OutputSink {
 // Truncation notice formatting
 // =============================================================================
 
-/**
- * Format a truncation notice for tail-truncated output (bash, python, ssh).
- * Returns empty string if not truncated.
- */
-export function formatTailTruncationNotice(
-	truncation: TruncationResult,
-	options: TailTruncationNoticeOptions = {},
-): string {
-	if (!truncation.truncated) return "";
-
-	const { fullOutputPath, originalContent, suffix = "" } = options;
-	const startLine = truncation.totalLines - (truncation.outputLines ?? truncation.totalLines) + 1;
-	const endLine = truncation.totalLines;
-	const fullOutputPart = fullOutputPath ? `. Full output: ${fullOutputPath}` : "";
-
-	let notice: string;
-	if (truncation.lastLinePartial) {
-		let lastLineSizePart = "";
-		if (originalContent) {
-			const lastNl = originalContent.lastIndexOf(NL);
-			const lastLine = lastNl === -1 ? originalContent : originalContent.substring(lastNl + 1);
-			lastLineSizePart = ` (line is ${formatBytes(Buffer.byteLength(lastLine, "utf-8"))})`;
-		}
-		notice = `[Showing last ${formatBytes(truncation.outputBytes ?? truncation.totalBytes)} of line ${endLine}${lastLineSizePart}${fullOutputPart}${suffix}]`;
-	} else {
-		notice = `[Showing lines ${startLine}-${endLine} of ${truncation.totalLines}${fullOutputPart}${suffix}]`;
-	}
-
-	return `\n\n${notice}`;
-}
-
-/**
- * Format a truncation notice for head-truncated output (read tool).
- * Returns empty string if not truncated.
- */
-export function formatHeadTruncationNotice(
-	truncation: TruncationResult,
-	options: HeadTruncationNoticeOptions = {},
-): string {
-	if (!truncation.truncated) return "";
-
-	const startLineDisplay = options.startLine ?? 1;
-	const totalFileLines = options.totalFileLines ?? truncation.totalLines;
-	const endLineDisplay = startLineDisplay + (truncation.outputLines ?? truncation.totalLines) - 1;
-	const nextOffset = endLineDisplay + 1;
-	const notice = `[Showing lines ${startLineDisplay}-${endLineDisplay} of ${totalFileLines}. Use :${nextOffset} to continue]`;
-	return `\n\n${notice}`;
-}
-
 // =============================================================================
 // Streaming tail update helper (shared by bash/ssh tools)
 // =============================================================================
-
-/**
- * Build an onChunk handler that appends to a TailBuffer and emits a streaming
- * update (when `onUpdate` is defined) with the buffer's current text.
- */
-export function streamTailUpdates<TDetails, TInput = unknown>(
-	tailBuffer: TailBuffer,
-	onUpdate: AgentToolUpdateCallback<TDetails, TInput> | undefined,
-): (chunk: string) => void {
-	return chunk => {
-		tailBuffer.append(chunk);
-		if (onUpdate) {
-			onUpdate({
-				content: [{ type: "text", text: tailBuffer.text() }],
-				details: {} as TDetails,
-			});
-		}
-	};
-}

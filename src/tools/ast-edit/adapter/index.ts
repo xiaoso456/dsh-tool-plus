@@ -1,11 +1,10 @@
 /**
- * DSH ast_edit tool — adapter that wires the verbatim OMP AST edit engine
- * (`src/tools/ast-edit/adapter/omp/ast-edit.ts`) into DSH's `defineTool` contract.
+ * DSH ast_edit tool — adapter that wires the OMP AST edit engine
+ * (`src/tools/omp/tools/ast-edit.ts`) into DSH's `defineTool` contract.
  *
- * This file is pure glue. All edit logic lives in `omp/` (copied verbatim from
- * OMP `tools/ast-edit.ts`); this adapter only:
+ * This file is pure glue. All edit logic lives in `omp/`; this adapter only:
  *  - builds an OMP `ToolSession` from the DSH exec context + tool-plus config,
- *  - constructs the verbatim `AstEditTool` and calls its `execute`,
+ *  - previews with `AstEditTool`, then applies in the same call,
  *  - converts the `AgentToolResult` back to a DSH tool result.
  *
  * Parameter shape is OMP-native (`ops[{pat,out}]` + `paths[]`), mirroring
@@ -14,59 +13,18 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
 import type { RuntimeConfig } from '../../../config/settings.ts'
-import { renderOmpPrompt, sanitizeAstEditPrompt } from '../../shared/omp-prompt.ts'
-import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
-import { Settings } from '../../omp/config/settings.ts'
-import { getDefault } from '../../omp/config/settings-schema.ts'
-import type { ToolSession } from './sdk.ts'
-import type { ResolveInvoker } from './sdk.ts'
+import { createFileMutations } from '../../bridge/file-mutations.ts'
+import { detailsOf, textOf } from '../../bridge/result.ts'
+import { createOmpSession } from '../../bridge/session.ts'
+import { renderOmpPrompt } from '../../shared/omp-prompt.ts'
+import { resolveToCwd } from '../../omp/tools/path-utils.ts'
 import { AstEditTool } from '../../omp/tools/ast-edit.ts'
 // Web 卡片投影（plan web-tool-cards §4.3）：预览取引擎 displayContent，计数取 fileReplacements。
 import { projectAstEditCardMeta } from '../../../web/host/ast-edit.ts'
 import type { AstEditCardMeta } from '../../../web/contract.ts'
 import astEditMd from '../../omp/prompts/tools/ast-edit.md' with { type: 'text' }
-
-export type { ToolSession } from './sdk.ts'
-
-/**
- * Build the OMP ToolSession facade over a DSH exec context.
- *
- * DSH resolve channel (ast_edit "预览后真实落盘", plan.md 拍板#14): OMP's
- * preview/apply mechanism routes through `session.getToolChoiceQueue()`; DSH
- * has no tool-choice queue, so the adapter installs one that CAPTURES the
- * preview's apply invoker. After the verbatim execute() returns the preview,
- * the adapter runs the captured invoker with {action:'apply'} — the original
- * `apply` callback (runAstEditOnce dryRun:false) performs the real write.
- * The OMP ast-edit.ts algorithm is untouched; this is pure glue.
- */
-function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
-  const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
-  const settings = new Settings(cfg, getDefault)
-  const session: ToolSession = { cwd, settings, hasEditTool: true }
-  attachOmpSessionState(session, exec?.agent?.session)
-  session.getToolChoiceQueue = () => ({
-    registerPendingInvoker: (_id: string, _toolName: string, onInvoked: ResolveInvoker) => {
-      // Capture the pending apply; adapter executes it after the preview returns.
-      session.pendingInvoker = () => onInvoked({ action: 'apply', reason: 'DSH auto-apply' })
-    },
-    removePendingInvoker: () => {},
-  })
-  return session
-}
-
-/** Extract the text content of an OMP AgentToolResult (throws on isError). */
-function toText(result: AgentToolResult<any>): string {
-  const text = result.content
-    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
-    .map(block => block.text)
-    .join('\n')
-  if (result.isError) {
-    throw new Error(text || 'ast_edit failed')
-  }
-  return text
-}
+import type { AgentToolResult } from '../../omp/tools/tool-types.ts'
 
 /**
  * ast_edit 卡片 value 字段（output.schema 镜像）。预览已按 AST_EDIT_META_MAX_BYTES
@@ -86,6 +44,49 @@ function astEditCardFields(card: AstEditCardMeta): {
   }
 }
 
+/** DSH ast_edit 工具输出形状（output.schema 镜像）。 */
+export interface AstEditToolOutput {
+  text: string
+  preview?: string
+  files?: { path: string; count: number }[]
+  replacements?: number
+  applied?: boolean
+}
+
+/** 预览将改写的文件（引擎给出的显示路径，相对会话目录）。 */
+function stagedFilesOf(details: Record<string, unknown>): string[] {
+  const replacements = details.fileReplacements as readonly { path: string }[] | undefined
+  return replacements?.map(entry => entry.path) ?? []
+}
+
+function toAstEditOutput(result: AgentToolResult<any>, details: Record<string, unknown>): AstEditToolOutput {
+  const text = textOf(result, 'ast_edit')
+  const card = projectAstEditCardMeta(details)
+  return card === null ? { text } : { text, ...astEditCardFields(card) }
+}
+
+/**
+ * 预览后在同一次调用里落盘（plan.md 拍板#14）：DSH 没有让模型二次确认的通道，
+ * 所以引擎给出预览后立即应用。
+ */
+export async function executeAstEditTool(exec: any, cfg: RuntimeConfig, args: any, ctx: Context | null): Promise<AstEditToolOutput> {
+  const session = createOmpSession(exec, cfg)
+  const preview = await new AstEditTool(session).preview(
+    { ops: Array.isArray(args.ops) ? args.ops : [], paths: Array.isArray(args.paths) ? args.paths : [] },
+    exec.signal,
+  )
+  const previewDetails = detailsOf(preview.result)
+  if (preview.apply === undefined) return toAstEditOutput(preview.result, previewDetails)
+
+  // Rust 引擎原地改写文件，字节不经过变更端口：动手前逐个文件过关。
+  const mutations = createFileMutations(ctx, exec, cfg)
+  for (const file of stagedFilesOf(previewDetails)) await mutations.admitInPlace(resolveToCwd(file, session.cwd))
+
+  const applied = await preview.apply()
+  // 只有预览带 displayContent，卡片用它的显示文本。
+  return toAstEditOutput(applied, { ...detailsOf(applied), displayContent: previewDetails.displayContent })
+}
+
 /**
  * Register the ast_edit tool. Argument shape matches OMP verbatim:
  * `ops` is a non-empty array of `{ pat, out }` rewrite rules, and `paths` is a
@@ -96,7 +97,12 @@ export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): (
     name: 'ast_edit',
     // OMP 原版提示词（omp/prompts/tools/ast-edit.md verbatim），xd:// 预演
     // 确认句替换为 DSH 预览后自动落盘语义（拍板#14）。
-    description: renderOmpPrompt(sanitizeAstEditPrompt(astEditMd), {}),
+    description: renderOmpPrompt(astEditMd, {
+      adapt: [[
+        '- Matches are STAGED as a proposal, not applied: finalize by writing a one-sentence reason to `xd://resolve` (apply) or `xd://reject` (discard).',
+        '- Matches are STAGED as a preview, then automatically applied in the same call (DSH auto-apply after preview).',
+      ]],
+    }),
     parameters: {
       ops: {
         type: 'array',
@@ -155,42 +161,7 @@ export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): (
           : null) as any,
     },
     async execute(args: any, exec: any) {
-      const session = createToolSession(exec, getConfig())
-      const tool = new AstEditTool(session)
-      try {
-        const result = await tool.execute(
-          'ast_edit',
-          { ops: Array.isArray(args.ops) ? args.ops : [], paths: Array.isArray(args.paths) ? args.paths : [] },
-          exec.signal,
-        )
-        // Preview/apply (plan.md 拍板#14): the verbatim execute() returned the
-        // preview; if a pending apply was staged (replacements > 0), run it now
-        // so the edits are REALLY written, and surface the applied result.
-        const previewDetails = (result.details ?? {}) as Record<string, unknown>
-        if (session.pendingInvoker) {
-          const applied = await session.pendingInvoker()
-          // The resolve wrapper puts the engine's details under
-          // `details.sourceResultDetails` (ResolveDetails); older/plain results
-          // carry them directly.
-          const resolveDetails = (applied.details ?? {}) as Record<string, unknown>
-          const appliedDetails =
-            typeof resolveDetails.sourceResultDetails === 'object' && resolveDetails.sourceResultDetails !== null
-              ? (resolveDetails.sourceResultDetails as Record<string, unknown>)
-              : resolveDetails
-          // 应用腿的 details 不带 displayContent，预览腿才有——卡片用预览的显示文本。
-          const card = projectAstEditCardMeta({
-            ...appliedDetails,
-            displayContent: appliedDetails.displayContent ?? previewDetails.displayContent,
-          })
-          const text = toText(applied)
-          return card === null ? { text } : { text, ...astEditCardFields(card) }
-        }
-        const card = projectAstEditCardMeta(previewDetails)
-        const text = toText(result)
-        return card === null ? { text } : { text, ...astEditCardFields(card) }
-      } finally {
-        persistOmpSessionState(exec?.agent?.session, session)
-      }
+      return executeAstEditTool(exec, getConfig(), args, ctx)
     },
     presentCall: (args: any) => ({
       card: 'generic',
@@ -198,13 +169,5 @@ export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): (
       kind: 'execute',
       rawInput: JSON.stringify({ ops: args.ops, paths: args.paths }),
     }),
-    presentResult: (_args: any, result: any) => {
-      if ((result as any)?.isError) return undefined
-      return undefined
-    },
   }))
 }
-
-export const applyAstEdit = registerAstEdit
-export const registerAstEditTool = registerAstEdit
-export default registerAstEdit

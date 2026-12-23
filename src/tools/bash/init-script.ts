@@ -148,7 +148,7 @@ export function buildInitSourceLine(
 }
 
 /** Cache file the built-in default is materialized to when no user copy exists. */
-export function defaultInitCachePath(): string {
+function defaultInitCachePath(): string {
   return path.join(os.tmpdir(), 'tool-plus-init-default.sh')
 }
 
@@ -161,7 +161,7 @@ export function defaultInitCachePath(): string {
  * next to the user's config and a deleted user copy still gets the default.
  * @returns the path to source, or undefined when the default cannot be written.
  */
-export function materializeInitScript(scriptPath: string): string | undefined {
+function materializeInitScript(scriptPath: string): string | undefined {
   try {
     if (fs.statSync(scriptPath).isFile()) return scriptPath
   } catch {
@@ -191,28 +191,14 @@ export interface InitScriptSetup {
 }
 
 /**
- * Resolve the init-script wiring for one shell creation: whether a script is
- * sourced at all, and the platform-specific env its default content consumes
- * (the Windows Git PATH prefix; empty elsewhere).
- *
- * The executor calls this once and stays about running commands — the policy
- * (default path, materialized default, prefix computation) lives here.
+ * Resolve the init-script wiring for one shell: the line that sources it and
+ * the platform env its default content consumes (the Windows Git PATH prefix).
+ * Off means neither, so switching it off cannot leave a changed PATH behind.
  */
-export function initScriptSetup(input: {
-  enabled: boolean
-  /** Configured user path (already resolved; undefined when unset). */
-  scriptPath?: string
-  env?: NodeJS.ProcessEnv
-  platform?: NodeJS.Platform
-  whereGit?: () => string | undefined
-}): InitScriptSetup {
-  if (!input.enabled || input.scriptPath === undefined) return { env: {} }
-  const sourceable = materializeInitScript(input.scriptPath)
-  const prefix = computePathPrefix(
-    input.env ?? process.env,
-    input.platform ?? process.platform,
-    input.whereGit,
-  )
+export function initScriptSetup(enabled: boolean): InitScriptSetup {
+  if (!enabled) return { env: {} }
+  const sourceable = materializeInitScript(defaultInitScriptPath())
+  const prefix = computePathPrefix()
   return {
     ...(sourceable !== undefined ? { sourceLine: buildInitSourceLine(sourceable) } : {}),
     ...(prefix.length > 0 ? { env: { [INIT_PATH_PREFIX_ENV]: prefix } } : { env: {} }),

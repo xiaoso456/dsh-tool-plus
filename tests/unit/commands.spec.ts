@@ -1,0 +1,177 @@
+/** The Command Panel: what the shell can run, where each name comes from, and the user's choice between them. */
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { resolveConfig } from '../../src/config/settings.ts'
+import { browseDirectory } from '../../src/host/command-browse.ts'
+import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
+import { buildCatalog, debugCommand, inspectShellEnv, probeCommand, scanCommands, splitPathEntries } from '../../src/tools/bash/command-catalog.ts'
+import { buildCommandScript, parseCommandSettings, writeCommandSettings } from '../../src/tools/bash/command-config.ts'
+import { renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
+import { tempDir } from '../support/tool-fixtures.ts'
+
+const windows = process.platform === 'win32'
+const slashed = (value: string): string => value.replace(/\\/g, '/')
+
+afterEach(() => { vi.unstubAllEnvs() })
+
+describe('the file picker', () => {
+  const root = tempDir({ 'bin/x': '', 'docs/x': '', 'zip.exe': 'MZ', 'zstd.cmd': '', 'notes.txt': '', '.hidden.exe': '' })
+  const names = (value: ReturnType<typeof browseDirectory>): string[] => value.entries.map(({ name }) => name)
+
+  it('lists folders, then what can be run; everything but dotfiles on request', () => {
+    const value = browseDirectory({ dir: root })
+    expect(names(value)).toEqual(['bin', 'docs', 'zip.exe', 'zstd.cmd'])
+    expect(value.entries[2]).toEqual({ name: 'zip.exe', path: `${slashed(root)}/zip.exe`, kind: 'file', size: 2 })
+    expect(names(browseDirectory({ dir: root, showAll: true }))).toEqual(['bin', 'docs', 'notes.txt', 'zip.exe', 'zstd.cmd'])
+  })
+
+  it('starts at home, goes up as far as the volume root, and says when it stops short', () => {
+    expect(browseDirectory(undefined).dir).toBe(slashed(os.homedir()))
+    expect(browseDirectory({ dir: path.join(root, 'bin') }).parent).toBe(slashed(root))
+    expect(browseDirectory({ dir: path.parse(root).root }).parent).toBeNull()
+    expect(browseDirectory({ dir: root }, 2)).toMatchObject({ truncated: true, entries: { length: 2 } })
+  })
+
+  it('explains a folder it cannot open', () => {
+    expect(() => browseDirectory({ dir: path.join(root, 'missing') })).toThrow(/目录不存在/)
+    expect(() => browseDirectory({ dir: path.join(root, 'zip.exe') })).toThrow(/不是目录/)
+  })
+})
+
+describe('the saved choices', () => {
+  it('a broken file or entry is ignored, the rest is kept', () => {
+    for (const text of ['{', 'null', '{"commands":[]}']) expect(parseCommandSettings(text)).toEqual({ commands: {} })
+    expect(parseCommandSettings(JSON.stringify({ commands: {
+      zip: { mode: 'system' }, '7z': { mode: 'custom', path: 'D:/7z.exe', args: ['-mx=9', 3] },
+      bad: { mode: 'sometimes' }, nopath: { mode: 'custom' },
+    } }))).toEqual({ commands: { zip: { mode: 'system' }, '7z': { mode: 'custom', path: 'D:/7z.exe', args: ['-mx=9'] } } })
+  })
+
+  it('never puts a name into the script that is not a command name', () => {
+    expect(buildCommandScript({ commands: { 'a; rm -rf /': { mode: 'system' }, 'a b': { mode: 'custom', path: '/x' } } })).toEqual([])
+  })
+})
+
+describe('the catalog', () => {
+  const raw = { builtins: ['cd', 'cat'], commands: ['cd', 'cat', 'git'], functions: ['zip', 'conda'] }
+  const system = (name: string) => ['zip', 'cd', 'git'].includes(name) ? `C:/bin/${name}.exe` : undefined
+  const listed = ['zip', 'cat', 'cd', 'conda', 'git', 'ghost']
+  const rows = (overrides: Parameters<typeof buildCatalog>[1]) => Object.fromEntries(
+    buildCatalog(raw, overrides, system).entries.filter(({ name }) => listed.includes(name)).map(({ name, ...row }) => [name, row]))
+
+  it('names each command once, by what answers to it', () => {
+    expect(rows({})).toEqual({
+      zip: { origin: 'new', active: 'builtin', systemPath: 'C:/bin/zip.exe' },
+      cat: { origin: 'omp', active: 'builtin' },
+      cd: { origin: 'bash', active: 'builtin', systemPath: 'C:/bin/cd.exe' },
+      conda: { origin: 'fn', active: 'function' },
+      git: { origin: 'sys', active: 'path' },
+    })
+  })
+
+  it('shows a choice even when the shell does not know the name, and what it hides', () => {
+    expect(rows({ zip: { mode: 'custom', path: 'D:/zip.exe' }, cd: { mode: 'system' }, ghost: { mode: 'custom', path: 'D:/ghost.exe' } })).toMatchObject({
+      zip: { origin: 'custom', active: 'custom', customPath: 'D:/zip.exe', systemPath: 'C:/bin/zip.exe' },
+      cd: { origin: 'sys', active: 'system' },
+      ghost: { origin: 'custom', active: 'custom' },
+    })
+  })
+
+  it('reads PATH in both of its Windows spellings', () => {
+    const native = ['C:\\Windows\\System32', 'D:\\Tools']
+    expect(splitPathEntries('C:\\Windows\\System32;D:\\Tools', 'win32')).toEqual(native)
+    expect(splitPathEntries('/c/Windows/System32:/d/Tools', 'win32')).toEqual(native)
+    expect(splitPathEntries('/usr/local/bin:/usr/bin', 'linux')).toEqual(['/usr/local/bin', '/usr/bin'])
+  })
+})
+
+describe('in a real shell', () => {
+  const config = resolveConfig({})
+  const program = tempDir({ 'show args.mjs': 'console.log(JSON.stringify(process.argv.slice(2)))' })
+
+  beforeEach(() => {
+    vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': `export PATH="${slashed(program)}${path.delimiter}$PATH"\nfrom_init() { echo init-ran; }\n` }))
+  })
+  afterAll(() => { closeSessionShells('commands-spec') })
+
+  it('finds builtins, bundled commands and the programs on PATH, and what the init script added', async () => {
+    const { entries } = await scanCommands(config)
+    const count = (origin: string): number => entries.filter(entry => entry.origin === origin).length
+    expect(count('bash')).toBeGreaterThanOrEqual(50)
+    expect(count('omp')).toBeGreaterThanOrEqual(80)
+    expect(count('sys')).toBeGreaterThan(50)
+    expect(entries.find(({ name }) => name === 'from_init')).toMatchObject({ origin: 'fn' })
+    // A settings change is a different shell: the cached list must not answer for it.
+    const without = await scanCommands(resolveConfig({ bashInitEnabled: false }))
+    expect(without.entries.find(({ name }) => name === 'from_init')).toBeUndefined()
+  }, 30_000)
+
+  it('explains one name, tries it out, and reports the environment', async () => {
+    expect((await probeCommand(config, 'awk')).resolutions[0]).toMatchObject({ kind: 'builtin', active: true })
+    expect((await probeCommand(config, 'from_init')).resolutions[0]).toMatchObject({ kind: 'function', detail: expect.stringContaining('echo init-ran') })
+    const tried = await debugCommand(config, { name: 'awk', args: "'{s+=$2} END{print s}'", stdin: 'a 10\nb 25\n' })
+    expect(tried.primary).toMatchObject({ exitCode: 0, output: '35\n' })
+    const env = await inspectShellEnv(config)
+    expect(env.pathEntries.map(slashed)).toContain(slashed(program))
+    expect(env).toMatchObject({ initScriptEnabled: true, initScriptExists: true })
+    expect(await inspectShellEnv(resolveConfig({ bashInitEnabled: false }))).toMatchObject({ initScriptEnabled: false })
+  }, 30_000)
+
+  it('a choice takes effect in the next shell', async () => {
+    writeCommandSettings({ commands: {
+      // One of OMP's own utilities and one of bash's builtins: they step aside differently.
+      cat: { mode: 'system' }, printf: { mode: 'system' },
+      '2show': { mode: 'custom', path: process.execPath, args: [path.join(program, 'show args.mjs'), '--fixed'] },
+    } })
+    const { output } = await executeBash('echo through | cat; type -t cat printf; 2show "a b"', { sessionKey: 'commands-spec-choice' })
+    const [piped, cat, printf, ...shown] = output.trimEnd().split('\n')
+    expect({ piped, cat, printf }).toEqual({ piped: 'through', cat: 'function', printf: 'file' })
+    expect(shown.at(-1)).toBe('["--fixed","a b"]')
+  })
+
+  it('choosing the system program changes nothing when there is none', async () => {
+    const script = buildCommandScript({ commands: { cat: { mode: 'system' } } }).join('\n')
+    const { output } = await executeBash(`PATH=/nowhere\n${script}\necho kept | cat`, { sessionKey: 'commands-spec-absent' })
+    expect(output.trim()).toBe('kept')
+  })
+})
+
+describe('the bundled commands', () => {
+  it('can be pointed elsewhere or switched off', () => {
+    const file = path.join(tempDir({ 'dsh-cmds': '' }), 'dsh-cmds')
+    const at = (DSH_CMDS_BIN: string) => resolveDshCmdsBinary({ env: { DSH_CMDS_BIN } })
+    expect(at(file)).toBe(file)
+    expect(at('')).toBeUndefined()
+    expect(at(`${file}-missing`)).toBeUndefined()
+  })
+
+  it('stand in for a missing command only', async () => {
+    const snippet = renderDshCmdsFallbackSnippet('/no/such/dsh-cmds')
+    const { output } = await executeBash(`rev() { echo mine; }\n${snippet}\nrev`, { sessionKey: 'commands-spec-fallback' })
+    expect(output.split('\n')[0]).toBe('mine')
+    // Windows ships a `tree` that is not this one.
+    expect(renderDshCmdsFallbackSnippet('x', { platform: 'win32' })).toContain('/system32/tree.com')
+  })
+
+  it.skipIf(resolveDshCmdsBinary() === undefined)('work, each of them', async () => {
+    const cwd = tempDir({ 'hello.txt': 'hello\n' })
+    const checks = {
+      'tree --version | head -n 1': /^tree 1\./,
+      'echo "6 * 7" | bc': /^42$/,
+      'printf "abc\\n" | rev': /^cba$/,
+      'printf "AB" | hd | head -n 1': /41 42/,
+      'uuidgen': /^[0-9a-f-]{36}$/i,
+      "FOO=bar envsubst <<< 'v=$FOO'": /^v=bar$/,
+      'printf "gz\\n" | gzip -c | zcat': /^gz$/,
+      'printf "zst\\n" | zstd -q | zstdcat': /^zst$/,
+      'printf "xz\\n" | xz -q | xzcat': /^xz$/,
+      'zip -q out.zip hello.txt && echo zipped': /^zipped$/,
+      'free -h | grep -m1 Mem:': /^Mem:/,
+    }
+    const { output } = await executeBash(Object.keys(checks).join('\n'), { cwd, sessionKey: 'commands-spec' })
+    const lines = output.trimEnd().split('\n')
+    Object.entries(checks).forEach(([command, expected], i) => { expect(lines[i], command).toMatch(expected) })
+  })
+})

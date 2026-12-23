@@ -11,7 +11,7 @@
 
 import { parseExitStatus } from '@deepseek-ai/dsh-shell'
 import { outputMeta } from '../omp/tools/output-meta.ts'
-import { formatTimeoutClampNotice, formatTimeoutSeconds } from './timeout-meta.ts'
+import { clampNotice, timedOutText } from './timeout-meta.ts'
 import type { BashForegroundOutput, CollectedOutput } from './types.ts'
 
 /** Format a byte count for human-readable display. */
@@ -22,7 +22,7 @@ function formatBytes(bytes: number): string {
 }
 
 /** The wall-time line appended to every completed foreground result. */
-export function formatWallTimeNotice(wallTimeMs: number): string {
+function formatWallTimeNotice(wallTimeMs: number): string {
   return `Wall time: ${(wallTimeMs / 1000).toFixed(2)} seconds`
 }
 
@@ -31,13 +31,11 @@ export function formatWallTimeNotice(wallTimeMs: number): string {
  * middle elision, shown range for one-sided truncation) plus elided stats,
  * then the spill-file pointer and a read-back hint. Range reconstruction rides
  * the shared OMP algorithm (`outputMeta().truncationFromSummary`), with the
- * upstream `artifact://N` clause replaced by the spill-file path — bash spill
- * files are plain files (deliberately not registered in the read tool's
- * artifact:// space, see adapter/spill.ts) and are recovered with `:N-M`
- * inline selectors instead.
+ * spill-file path added: a spill file is a plain file the read tool pages
+ * through with `:N-M`.
  * @returns the notice lines, or `undefined` when output was not truncated.
  */
-export function formatTruncationNotice(value: CollectedOutput): string[] | undefined {
+function formatTruncationNotice(value: CollectedOutput): string[] | undefined {
   if (!value.truncated) return undefined
   const totalLines = value.totalLines ?? 0
   const outputLines = value.outputLines ?? 0
@@ -103,39 +101,19 @@ export function renderBashResult(value: BashForegroundOutput): string {
   if (value.rmSafeInjectionFailed === true) {
     notices.push('[Safe rm injection failed: rm deletes permanently — use `command rm` to bypass]')
   }
-  // OMP parity: when the requested deadline was clamped, the model must know
-  // which deadline actually governed the run (the value carries both seconds).
-  if (value.requestedTimeoutSeconds !== undefined && value.timeoutSeconds !== undefined) {
-    const clamp = formatTimeoutClampNotice(value.requestedTimeoutSeconds, value.timeoutSeconds)
-    if (clamp !== undefined) notices.push('[' + clamp + ']')
-  }
+  // The model must know which deadline actually governed the run.
+  const clamp = clampNotice(value)
+  if (clamp !== undefined) notices.push(clamp)
 
   const markers: string[] = []
   if (value.timedOut) {
-    markers.push(value.timeoutDisabled === true
-      ? '[Command timed out]'
-      : `[Command timed out after ${formatTimeoutSeconds(value.timeoutSeconds)} seconds]`)
+    markers.push(`[${timedOutText(value)}]`)
   } else if (value.exitCode !== 0) {
     markers.push(`[exit code: ${value.exitCode}]`)
   }
 
   const lines = [body, wallTime, ...notices, ...markers].filter(line => line.length > 0)
   return lines.join('\n')
-}
-
-/**
- * Shape one background-process read into the delta the model sees: the
- * incremental output since the previous read, with the lossy-read notice when
- * the in-memory tail dropped unread bytes.
- * @param text - the incremental delta from the job producer.
- * @param droppedBytes - bytes elided from the tail window, when any.
- * @returns the delta text with any loss notice appended.
- */
-export function renderJobRead(text: string, droppedBytes: number | undefined): string {
-  if (droppedBytes !== undefined && droppedBytes > 0) {
-    return `${text}\n[job output truncated: ${formatBytes(droppedBytes)} dropped before this read]`
-  }
-  return text
 }
 
 export { parseExitStatus }

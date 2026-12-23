@@ -1,21 +1,10 @@
 /**
- * Browser executable detection for the read browser renderer — a thin,
- * fully-injectable shell over the OMP probe family (`src/tools/omp/browser/launch.ts`).
+ * Lists the browsers `read` could render pages with, best first: the settings
+ * page's "探测浏览器" button. The order is the one the renderer launches in
+ * (`tools/omp/browser/launch.ts`), so the first entry is the one it will use.
  *
- * Two entry points share one candidate pipeline:
- * - {@link probeBrowsers} — no caching; every call walks the candidate table.
- *   Backs the settings-panel "探测浏览器" button via the host RPC, so a user
- *   can re-probe after installing a browser.
- * - {@link detectBrowser} — memoizes the first success as the renderer's
- *   executable choice, so repeated reads do not re-stat the filesystem.
- *
- * Candidate kinds are annotated for display (`edge` / `chrome` / `chromium` /
- * `cfr` / `env`); the renderer itself only needs the resolved path, so the
- * detection result and the launch path never drift.
- *
- * Host-side only: this module imports node:fs, so it must never be reached
- * from the browser client half (it isn't — the client imports the channel
- * constants module, not this one).
+ * Nothing is cached: pressing the button again after installing a browser must
+ * find it. Host-side only, imports node:fs.
  * @module @xiaoso/dsh-tool-plus/browser-detect
  */
 
@@ -123,21 +112,6 @@ function cfrCandidates(env: BrowserDetectEnv): Array<{ kind: BrowserKind; path: 
   return out
 }
 
-/** Walk candidates in priority order, keeping the first executable file. */
-function findFirst(
-  env: BrowserDetectEnv,
-  candidates: Array<{ kind: BrowserKind; path: string }>,
-): DetectedBrowser | undefined {
-  const seen = new Set<string>()
-  for (const candidate of candidates) {
-    if (!candidate.path || seen.has(candidate.path)) continue
-    seen.add(candidate.path)
-    if (!env.exists(candidate.path)) continue
-    return { kind: candidate.kind, name: FAMILY_NAMES[candidate.kind], path: candidate.path }
-  }
-  return undefined
-}
-
 /** Detect every usable browser on the machine, best first. No caching. */
 export function probeBrowsers(env: BrowserDetectEnv = defaultBrowserDetectEnv()): DetectedBrowser[] {
   const found: DetectedBrowser[] = []
@@ -149,35 +123,9 @@ export function probeBrowsers(env: BrowserDetectEnv = defaultBrowserDetectEnv())
   }
 
   if (env.envPath) push({ kind: "env", name: FAMILY_NAMES.env, path: env.envPath })
-  // System table (OMP order), then Chrome-for-Testing caches. The renderer's
-  // own choice (detectBrowser) uses the same priority, so the button previews
-  // exactly what read will use.
   for (const candidate of [...tableCandidates(env), ...cfrCandidates(env)]) {
     if (!env.exists(candidate.path)) continue
     push({ kind: candidate.kind, name: FAMILY_NAMES[candidate.kind], path: candidate.path })
   }
   return found
-}
-
-let cachedDetection: DetectedBrowser | undefined
-
-/**
- * Resolve the browser the renderer will launch (memoized). Mirrors
- * {@link ensureChromiumExecutable} priority (PUPPETEER_EXECUTABLE_PATH →
- * system table → Chrome-for-Testing cache) but keeps its own display
- * metadata; returns undefined when no browser exists.
- */
-export function detectBrowser(env: BrowserDetectEnv = defaultBrowserDetectEnv()): DetectedBrowser | undefined {
-  if (cachedDetection !== undefined) return cachedDetection
-  cachedDetection = findFirst(env, [
-    ...(env.envPath ? [{ kind: "env" as const, path: env.envPath }] : []),
-    ...tableCandidates(env),
-    ...cfrCandidates(env),
-  ])
-  return cachedDetection
-}
-
-/** Clear the memoized detection (re-probe on next call; test seam). */
-export function resetBrowserDetectionForTest(): void {
-  cachedDetection = undefined
 }

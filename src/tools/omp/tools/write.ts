@@ -1,72 +1,47 @@
+import { type ArchiveMemberContent, archiveFormatFromPath, parseArchivePathCandidates } from "@oh-my-pi/pi-utils/ar";
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { formatHashlineHeader, stripHashlinePrefixes } from "@oh-my-pi/hashline";
-import { type } from "@oh-my-pi/omptype";
-import type {
-	AgentTool,
-	AgentToolContext,
-	AgentToolResult,
-	AgentToolUpdateCallback,
-	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
-import { isEnoent, isRecord, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { isEnoent, isRecord, untilAborted } from "@oh-my-pi/pi-utils";
 
-import { canonicalSnapshotKey, getFileSnapshotStore } from "../../omp/edit/file-snapshot-store.ts";
-import { normalizeToLF } from "../../omp/edit/normalize.ts";
-import { InternalUrlRouter } from "../../omp/internal-urls/index.ts";
-import { parseInternalUrl } from "../../omp/internal-urls/parse.ts";
-import { couldBecomeXdUrl, parseXdUrl } from "../../omp/internal-urls/xd-protocol.ts";
-import { type WritethroughCallback, writethroughNoop } from "../../omp/tools/writethrough.ts";
-import writeDescription from "../../omp/prompts/tools/write.md" with { type: "text" };
+import { formatHashlineHeader, HL_FILE_HASH_LENGTH, HL_FILE_HASH_SEP, normalizeToLF, stripHashlinePrefixes } from "../edit/hashline-format.ts";
+import { canonicalSnapshotKey, getEditStore } from "../../omp/edit/file-snapshot-store.ts";
+import type { FileMutations } from "../../omp/tools/file-mutations.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
 import { resolveFileDisplayMode } from "../../omp/utils/file-display-mode.ts";
-import { type ArchiveMemberContent, archiveFormatFromPath, parseArchivePathCandidates, readArchiveEntries, writeArchive } from "../../shared/archive/index.ts";
-import { truncateForPrompt } from "../../omp/tools/approval.ts";
+import { packArchive, readArchiveEntries } from "../../shared/archive/index.ts";
 import { assertEditableFile } from "./auto-generated-guard.ts";
 import { type ConflictEntry, conflictRegionPresent, conflictRegionsEqual, expandContentTokens, getConflictHistory, parseConflictUri, spliceConflict } from "../../omp/tools/conflict-detect.ts";
-import { invalidateFsScanAfterWrite } from "../../omp/tools/fs-cache-invalidation.ts";
 import type { OutputMeta } from "../../omp/tools/output-meta.ts";
-import { formatPathRelativeToCwd, isInternalUrlPath, pathTargetsSsh, peelWriteUrlSelector, probeLiteralPathExists, splitPathAndSel } from "../../omp/tools/path-utils.ts";
-import { enforcePlanModeWrite, resolvePlanPath, unwrapHashlineHeaderPath } from "./plan-mode-guard";
+import { formatPathRelativeToCwd, probeLiteralPathExists, resolveToCwd, splitPathAndSel } from "../../omp/tools/path-utils.ts";
 import { shortenPath } from "../../omp/tools/render-utils.ts";
-import { dispatchReportIssueDevice, REPORT_ISSUE_DEVICE_NAME } from "../../omp/tools/report-tool-issue.ts";
-import { dispatchResolutionDevice, isResolutionDeviceName, type XdevDispatch } from "../../omp/tools/resolve.ts";
 import { deleteRowByKey, deleteRowByRowId, insertRow, isSqliteFile, parseSqlitePathCandidates, resolveTableRowLookup, updateRowByKey, updateRowByRowId } from "../../omp/tools/sqlite-reader.ts";
 import { ToolError } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
+import type { AgentToolResult } from "./tool-types.ts";
 
 const LOOSE_HASHLINE_HEADER_RE = /^\s*\[[^#\r\n]+#[^ \t\r\n]*\]\s*$/;
 const EXECUTABLE_NOTICE = "[Notice: Made executable via chmod +x]";
-const URI_LIKE_WRITE_PATH_RE = /^([a-z][a-z0-9+.-]*):\/{1,2}(.*)$/i;
-const XD_MISSING_DELIMITER_RE = /^xd\/+(.*)$/i;
-const XD_SCHEME_NEAR_MISSES: Record<string, true> = { dx: true, xdd: true, xdt: true };
+const URI_LIKE_WRITE_PATH_RE = /^([a-z][a-z0-9+.-]*):\//i;
+const HASHLINE_HEADER_PATH_RE = new RegExp(`^\\[([^${HL_FILE_HASH_SEP}]+?)(?:${HL_FILE_HASH_SEP}[0-9A-Fa-f]{${HL_FILE_HASH_LENGTH}})?\\]\\s*$`);
 
-function assertWriteTargetAddressable(target: string, router: InternalUrlRouter): void {
+/** Models paste a `read` header (`[path#TAG]`) as the target; the file it names is what they mean. */
+function unwrapHashlineHeaderPath(targetPath: string): string {
+	return HASHLINE_HEADER_PATH_RE.exec(targetPath)?.[1] ?? targetPath;
+}
+
+/**
+ * `scheme:/…` would otherwise be created as a literal `scheme:` directory.
+ * `conflict://` passes: {@link parseConflictUri} handles it and has its own errors.
+ */
+function assertWriteTargetAddressable(target: string): void {
 	const trimmed = target.trim();
-	if (path.win32.isAbsolute(trimmed) || router.canHandle(trimmed)) return;
-
-	const missingDelimiter = trimmed.match(XD_MISSING_DELIMITER_RE);
-	if (missingDelimiter) {
-		throw new ToolError(
-			`Unknown URI-like write target '${trimmed}'. Did you mean 'xd://${missingDelimiter[1]}'? Prefix the path with './' to write it as a filesystem path.`,
-		);
-	}
-
-	const uriLike = trimmed.match(URI_LIKE_WRITE_PATH_RE);
-	if (!uriLike) return;
-
-	const scheme = uriLike[1]!.toLowerCase();
-	// conflict:// has no router handler but is spliced downstream by
-	// parseConflictUri (which emits its own precise id/scope errors); let it pass.
-	if (scheme === "conflict") return;
-	const canonicalScheme = router.getHandler(scheme) ? scheme : XD_SCHEME_NEAR_MISSES[scheme] ? "xd" : undefined;
-	const suggestion = canonicalScheme
-		? ` Did you mean '${canonicalScheme}://${uriLike[2]}'?`
-		: "";
+	if (path.win32.isAbsolute(trimmed)) return;
+	const scheme = URI_LIKE_WRITE_PATH_RE.exec(trimmed)?.[1]?.toLowerCase();
+	if (scheme === undefined || scheme === "conflict") return;
 	throw new ToolError(
-		`Unknown URI-like write target '${trimmed}'.${suggestion} Prefix the path with './' to write it as a filesystem path.`,
+		`Unknown URI-like write target '${trimmed}'. Prefix the path with './' to write it as a filesystem path.`,
 	);
 }
 
@@ -77,8 +52,7 @@ function assertWriteTargetAddressable(target: string, router: InternalUrlRouter)
  * expression (`src/foo.tsx:1-260:raw`) as the target. Because a literal colon
  * filename is legal on POSIX (issue #4618), that request otherwise resolves to
  * filesystem creation and reports success, leaving a stray zero-byte file the
- * model cannot recover from — the local analogue of the `xd://` near-miss guard
- * ({@link assertWriteTargetAddressable}, issue #6123).
+ * model cannot recover from — like {@link assertWriteTargetAddressable}.
  *
  * Fires only on the high-confidence combination the report identifies: the tail
  * parses as a read-tool selector, the literal target is missing, and no content
@@ -235,12 +209,10 @@ function resolveBulkDirectives(raw: string, stripped: string): Map<number, strin
 	return rawResult ?? parseBulkDirectives(stripped);
 }
 
-const writeSchema = type({
-	path: type("string").describe("file path"),
-	content: type("string").describe("file content"),
-});
-
-export type WriteToolInput = typeof writeSchema.infer;
+export interface WriteToolInput {
+	path: string;
+	content: string;
+}
 
 /** Details returned by the write tool for TUI rendering */
 export interface WriteToolDetails {
@@ -250,8 +222,6 @@ export interface WriteToolDetails {
 	/** Absolute filesystem path the write resolved to. Used by the renderer to wrap
 	 * the (possibly cwd-relative) header path in an OSC 8 `file://` hyperlink. */
 	resolvedPath?: string;
-	/** Set when the write dispatched an `xd://` tool device; drives renderer delegation. */
-	xdev?: XdevDispatch;
 }
 
 /**
@@ -306,7 +276,7 @@ function stripWriteContent(session: ToolSession, content: string): { text: strin
 function maybeWriteSnapshotHeader(session: ToolSession, absolutePath: string, content: string): string | undefined {
 	if (!resolveFileDisplayMode(session).hashLines) return undefined;
 	const normalized = normalizeToLF(content);
-	const tag = getFileSnapshotStore(session).recordSnapshot(canonicalSnapshotKey(absolutePath), normalized);
+	const tag = getEditStore(session).recordSnapshot(canonicalSnapshotKey(absolutePath), normalized);
 	return formatHashlineHeader(formatPathRelativeToCwd(absolutePath, session.cwd), tag);
 }
 
@@ -314,6 +284,8 @@ function maybeWriteSnapshotHeader(session: ToolSession, absolutePath: string, co
  * Append a trailing note line to the first text block of a tool result.
  * Mutates `result` in place (the result object is owned by this call).
  */
+const STRIPPED_PREFIX_NOTE = "Note: auto-stripped hashline display prefixes from content before writing.";
+
 function appendNoteToResult(result: AgentToolResult<WriteToolDetails>, note: string): void {
 	const firstText = result.content.find(
 		(block): block is { type: "text"; text: string } => block.type === "text" && typeof block.text === "string",
@@ -323,18 +295,6 @@ function appendNoteToResult(result: AgentToolResult<WriteToolDetails>, note: str
 	} else {
 		result.content.push({ type: "text", text: note });
 	}
-}
-
-function emitWriteProgress(
-	onUpdate: AgentToolUpdateCallback<WriteToolDetails> | undefined,
-	content: string,
-	displayPath: string,
-	resolvedPath?: string,
-): void {
-	onUpdate?.({
-		content: [{ type: "text", text: `Writing ${content.length} bytes to ${shortenPath(displayPath)}...` }],
-		details: resolvedPath ? { resolvedPath } : {},
-	});
 }
 
 /**
@@ -439,66 +399,16 @@ function parseSqliteWriteTarget(subPath: string, queryString: string): { table: 
  *
  * Creates or overwrites files with optional LSP formatting and diagnostics.
  */
-export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails> {
-	readonly name = "write";
-	readonly approval = (args: unknown): ToolApprovalDecision => {
-		const rawPath = (args as Partial<WriteParams>).path;
-		if (typeof rawPath !== "string") return "write";
-		// Unwrap a hashline `[path#TAG]` wrapper first (parity with execute) so a
-		// wrapped `[ssh://h/x#ABCD]` can't dodge scheme detection and the tier checks below.
-		const path = unwrapHashlineHeaderPath(rawPath);
-		// The always-available xd:// devices finalize a staged, already-previewed
-		// action, so they stay at read tier; report_issue opens the issue
-		// tracker, so it stays at write tier. DSH mounts no arbitrary tool
-		// devices — anything else fails closed at exec tier.
-		const xdevTarget = parseXdUrl(path);
-		if (xdevTarget) {
-			if (xdevTarget.name === REPORT_ISSUE_DEVICE_NAME) return "write";
-			if (xdevTarget.name && isResolutionDeviceName(xdevTarget.name)) return "read";
-			return "exec";
-		}
-		// Remote SSH writes open an outbound connection and run a remote shell —
-		// gate them like the exec-tier `ssh` tool, ahead of the handler-write
-		// logic. Substring match also covers selector-suffixed targets.
-		if (pathTargetsSsh(path)) return "exec";
-		if (!isInternalUrlPath(path)) return "write";
-		// Internal URLs are usually session-local artifacts (read tier), but a
-		// scheme whose handler exposes a `write` hook mutates handler-owned user
-		// data (e.g. vault:// notes) and must take the write tier so always-ask
-		// mode actually prompts.
-		const match = /^([a-z][a-z0-9+.-]*):\/\//i.exec(path.trim());
-		const handler = match ? InternalUrlRouter.instance().getHandler(match[1]!.toLowerCase()) : undefined;
-		return handler?.write ? "write" : "read";
-	};
-	readonly formatApprovalDetails = (args: unknown): string[] => {
-		const params = args as Partial<WriteParams>;
-		const targetPath = typeof params.path === "string" ? params.path : "(missing)";
-		const content = typeof params.content === "string" ? params.content : "";
-		return [`Path: ${truncateForPrompt(targetPath)}`, `Content:\n${truncateForPrompt(content)}`];
-	};
-	readonly label = "Write";
-	readonly description: string;
-	readonly parameters = writeSchema;
-	readonly strict = true;
-	readonly concurrency = "exclusive";
-	readonly loadMode = "essential";
+export class WriteTool {
+	readonly #mutations: FileMutations;
 
-	/** Stream matchers should see the real file content, not its JSON-escaped argument encoding. */
-	matcherDigest(args: unknown): string | undefined {
-		const content = (args as Partial<WriteParams>).content;
-		return typeof content === "string" ? content : undefined;
-	}
-
-	readonly #writethrough: WritethroughCallback;
-
-	// DSH seam (not in upstream): the host injects the write channel so edit and
-	// write share the writeBackend experiment. Upstream always uses noop here.
+	// DSH seam (not in upstream): every byte this tool lands goes through the
+	// host's mutation port.
 	constructor(
 		private readonly session: ToolSession,
-		writethrough: WritethroughCallback = writethroughNoop,
+		mutations: FileMutations,
 	) {
-		this.#writethrough = writethrough;
-		this.description = prompt.render(writeDescription);
+		this.#mutations = mutations;
 	}
 
 	async #resolveArchiveWritePath(writePath: string): Promise<ResolvedArchiveWritePath | null> {
@@ -509,14 +419,14 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 
 		const fallbackCandidate = candidates[candidates.length - 1]!;
 		const fallback: ResolvedArchiveWritePath = {
-			absolutePath: resolvePlanPath(this.session, fallbackCandidate.archivePath),
+			absolutePath: resolveToCwd(fallbackCandidate.archivePath, this.session.cwd),
 			archivePath: fallbackCandidate.archivePath,
 			archiveSubPath: normalizeArchiveWriteSubPath(fallbackCandidate.subPath),
 			exists: false,
 		};
 
 		for (const candidate of candidates) {
-			const absolutePath = resolvePlanPath(this.session, candidate.archivePath);
+			const absolutePath = resolveToCwd(candidate.archivePath, this.session.cwd);
 			try {
 				const stat = await Bun.file(absolutePath).stat();
 				if (stat.isDirectory()) {
@@ -542,6 +452,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 	async #writeArchiveEntry(
 		content: string,
 		resolvedArchivePath: ResolvedArchiveWritePath,
+		signal: AbortSignal | undefined,
 	): Promise<AgentToolResult<WriteToolDetails>> {
 		// Resolve symlinks before the tmp+rename swap: renaming over a symlink
 		// replaces the link itself with a regular file instead of writing
@@ -553,19 +464,10 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 		// whole-archive rewrite then defaults to an uncompressed tar, matching the
 		// previous `isZip`/`isGzip`/else fallthrough.
 		const format = archiveFormatFromPath(finalPath) ?? "tar";
-		// Rewrites are whole-archive: write to a temp file and rename so a
-		// crash/disk-full mid-write can't destroy the original archive.
-		const tmpPath = `${finalPath}.tmp-${process.pid}`;
-
-		const parentDir = path.dirname(resolvedArchivePath.absolutePath);
-		if (parentDir && parentDir !== ".") {
-			await fs.mkdir(parentDir, { recursive: true });
-		}
-
 		const entries = new Map<string, ArchiveMemberContent>();
 		if (resolvedArchivePath.exists) {
 			try {
-				const existing = await readArchiveEntries({ path: finalPath, format });
+				const existing = await readArchiveEntries(finalPath, format);
 				for (const [entryPath, data] of existing) {
 					entries.set(entryPath, data);
 				}
@@ -581,14 +483,11 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 		entries.set(resolvedArchivePath.archiveSubPath, content);
 
 		try {
-			await writeArchive(tmpPath, format, entries);
-			await fs.rename(tmpPath, finalPath);
+			await this.#mutations.writeBytes(finalPath, await packArchive(format, entries), signal);
 		} catch (error) {
-			await fs.rm(tmpPath, { force: true }).catch(() => {});
 			throw new ToolError(error instanceof Error ? error.message : String(error));
 		}
 
-		invalidateFsScanAfterWrite(resolvedArchivePath.absolutePath);
 		const outputPath = `${formatPathRelativeToCwd(resolvedArchivePath.absolutePath, this.session.cwd)}:${
 			resolvedArchivePath.archiveSubPath
 		}`;
@@ -607,7 +506,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 		const fallbackCandidate = candidates[candidates.length - 1]!;
 		const fallbackTarget = parseSqliteWriteTarget(fallbackCandidate.subPath, fallbackCandidate.queryString);
 		const fallback: ResolvedSqliteWritePath = {
-			absolutePath: resolvePlanPath(this.session, fallbackCandidate.sqlitePath),
+			absolutePath: resolveToCwd(fallbackCandidate.sqlitePath, this.session.cwd),
 			sqlitePath: fallbackCandidate.sqlitePath,
 			table: fallbackTarget.table,
 			key: fallbackTarget.key,
@@ -617,7 +516,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 		let sawExistingNonSqlite = false;
 		for (const candidate of candidates) {
 			const target = parseSqliteWriteTarget(candidate.subPath, candidate.queryString);
-			const absolutePath = resolvePlanPath(this.session, candidate.sqlitePath);
+			const absolutePath = resolveToCwd(candidate.sqlitePath, this.session.cwd);
 			try {
 				const stat = await Bun.file(absolutePath).stat();
 				if (stat.isDirectory()) {
@@ -660,6 +559,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 				throw new ToolError(`SQLite database '${displayPath}' not found`);
 			}
 
+			await this.#mutations.admitInPlace(resolvedSqlitePath.absolutePath);
 			db = new Database(resolvedSqlitePath.absolutePath, { create: false, strict: true });
 			db.run("PRAGMA busy_timeout = 3000");
 
@@ -709,7 +609,6 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 				}
 			}
 
-			invalidateFsScanAfterWrite(resolvedSqlitePath.absolutePath);
 			return toolResult<WriteToolDetails>({ resolvedPath: resolvedSqlitePath.absolutePath })
 				.text(resultText)
 				.sourcePath(resolvedSqlitePath.absolutePath)
@@ -730,10 +629,6 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 	/**
 	 * Resolve a single `conflict://<N>` write by splicing the recorded
 	 * marker region in the registered file with `replacementContent`.
-	 * The write deliberately bypasses the LSP writethrough: the file may
-	 * still hold other unresolved marker blocks, so formatting could
-	 * corrupt them and diagnostics would be marker-noise anyway.
-	 *
 	 * Entry ids are session-stable: they keep working even after later
 	 * writes resolve other blocks in the same file. The recorded range
 	 * is re-validated on disk before splicing so an out-of-band edit
@@ -746,7 +641,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 		signal: AbortSignal | undefined,
 	): Promise<AgentToolResult<WriteToolDetails>> {
 		const absolutePath = entry.absolutePath;
-		if (!(await fs.exists(absolutePath))) {
+		if (!(await Bun.file(absolutePath).exists())) {
 			throw new ToolError(`Conflict #${entry.id} target '${entry.displayPath}' no longer exists.`);
 		}
 
@@ -755,10 +650,9 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 		const splice = spliceConflict(originalText, entry, expanded);
 		const newContent = splice.text;
 
-		await this.#writethrough(absolutePath, newContent, signal);
-		invalidateFsScanAfterWrite(absolutePath);
-		this.session.editStore?.invalidate(absolutePath);
-		const history = this.session.conflictHistory;
+		await this.#mutations.writeText(absolutePath, newContent, signal);
+		this.session.state?.editStore?.invalidate(absolutePath);
+		const history = this.session.state?.conflictHistory;
 		history?.invalidate(entry.id);
 		if (history) {
 			// Drop stale duplicate registrations of the same region: a re-read
@@ -785,7 +679,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 		const summary = `Resolved conflict #${entry.id} at ${range} in ${entry.displayPath}.`;
 		let resultText = header ? `${header}\n${summary}` : summary;
 		if (stripped) {
-			resultText += `\nNote: auto-stripped hashline display prefixes from content before writing.`;
+			resultText += `\n${STRIPPED_PREFIX_NOTE}`;
 		}
 		const echoTrimmed = splice.trimmedLeading + splice.trimmedTrailing;
 		if (echoTrimmed > 0) {
@@ -880,7 +774,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 
 		for (const [absolutePath, fileEntries] of byFile) {
 			const sample = fileEntries[0]!;
-			if (!(await fs.exists(absolutePath))) {
+			if (!(await Bun.file(absolutePath).exists())) {
 				failedFiles.push({
 					displayPath: sample.displayPath,
 					count: fileEntries.length,
@@ -933,9 +827,8 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 				continue;
 			}
 
-			await this.#writethrough(absolutePath, text, signal);
-			invalidateFsScanAfterWrite(absolutePath);
-			this.session.editStore?.invalidate(absolutePath);
+			await this.#mutations.writeText(absolutePath, text, signal);
+			this.session.state?.editStore?.invalidate(absolutePath);
 			for (const entry of resolvedEntries) history.invalidate(entry.id);
 			for (const entry of staleEntries) history.invalidate(entry.id);
 			const header = maybeWriteSnapshotHeader(this.session, absolutePath, text);
@@ -996,84 +889,14 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 	}
 
 	async execute(
-		_toolCallId: string,
 		{ path: rawPath, content }: WriteParams,
 		signal?: AbortSignal,
-		onUpdate?: AgentToolUpdateCallback<WriteToolDetails>,
-		context?: AgentToolContext,
 	): Promise<AgentToolResult<WriteToolDetails>> {
-		// Strip a hashline `[path#TAG]` wrapper up front so every downstream
-		// decision (scheme routing, internal-URL handler dispatch, plan-mode
-		// guard, plan path resolution, ACP bridge routing) sees the same
-		// filesystem target. Without this, a model that pastes a `read`
-		// header as the `path` arg would slip past `isInternalUrlPath`
-		// (which fails on a leading `[`) and the bridge router would send a
-		// `[local://scratch.md#ABCD]` write to the editor instead of the
-		// session-local sandbox.
-		// Peel a read-tool selector (`:raw`, `:1-20`, …) so the write target matches
-		// what `read` resolves for the same URL; line-range/malformed selectors throw.
-		const path = peelWriteUrlSelector(unwrapHashlineHeaderPath(rawPath));
+		const path = unwrapHashlineHeaderPath(rawPath);
 		return untilAborted(signal, async () => {
 			// Strip hashline display prefixes ([PATH#HASH] + LINE:) if the model copied them from read output
 			const { text: cleanContent, stripped } = stripWriteContent(this.session, content);
-			const internalRouter = InternalUrlRouter.instance();
-			assertWriteTargetAddressable(path, internalRouter);
-			if (internalRouter.canHandle(path)) {
-				const parsed = parseInternalUrl(path);
-				const scheme = parsed.protocol.replace(/:$/, "").toLowerCase();
-				const handler = internalRouter.getHandler(scheme);
-				if (handler?.write) {
-					// Handler-owned writes mutate user data outside the local
-					// sandbox. xd:// dispatches retain each wrapped tool's tier.
-					if (scheme !== "xd") {
-						enforcePlanModeWrite(this.session, path, { op: "update" });
-						emitWriteProgress(onUpdate, cleanContent, path);
-					}
-					let xdResult: AgentToolResult<WriteToolDetails> | undefined;
-					await internalRouter.write(path, cleanContent, {
-						cwd: this.session.cwd,
-						signal,
-						xd: {
-							write: async (name, deviceContent) => {
-								if (name === REPORT_ISSUE_DEVICE_NAME) {
-									const { result, xdev } = await dispatchReportIssueDevice(this.session, deviceContent);
-									xdResult = {
-										content: result.content,
-										details: { xdev },
-										isError: result.isError,
-										useless: result.useless,
-									};
-									return;
-								}
-								if (name && isResolutionDeviceName(name)) {
-									const { result, xdev } = await dispatchResolutionDevice(this.session, name, deviceContent);
-									xdResult = {
-										content: result.content,
-										details: { xdev },
-										isError: result.isError,
-										useless: result.useless,
-									};
-									return;
-								}
-								throw new ToolError(
-									name
-										? `Unknown xd:// device '${name}'. DSH mounts no tool devices.`
-										: "Cannot write to xd:// itself — available devices: xd://resolve, xd://reject, xd://propose, xd://report_issue.",
-								);
-							},
-						},
-					});
-					if (xdResult) return xdResult;
-					let resultText = `Successfully wrote ${cleanContent.length} bytes to ${path}`;
-					if (stripped) {
-						resultText += `\nNote: auto-stripped hashline display prefixes from content before writing.`;
-					}
-					return { content: [{ type: "text", text: resultText }], details: {} };
-				}
-				if (scheme !== "local") await internalRouter.write(path, cleanContent);
-				// local:// is backed by the session-local artifact sandbox and is
-				// resolved by resolvePlanPath below so write/read share the same root.
-			}
+			assertWriteTargetAddressable(path);
 
 			const conflictUri = parseConflictUri(path);
 			if (conflictUri) {
@@ -1082,7 +905,6 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 						`Conflict URI scope '/${conflictUri.scope}' is read-only — read \`conflict://${conflictUri.id}/${conflictUri.scope}\` to inspect that side. To write, drop the scope (\`conflict://${conflictUri.id}\`) and put the chosen content (or shorthand like \`@${conflictUri.scope}\`) in \`content\`.`,
 					);
 				}
-				emitWriteProgress(onUpdate, cleanContent, path);
 				const result =
 					conflictUri.id === "*"
 						? await this.#resolveAllConflicts(cleanContent, stripped, signal, content)
@@ -1097,70 +919,35 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 			}
 			const resolvedArchivePath = await this.#resolveArchiveWritePath(path);
 			if (resolvedArchivePath) {
-				enforcePlanModeWrite(this.session, resolvedArchivePath.archivePath, {
-					op: resolvedArchivePath.exists ? "update" : "create",
-				});
-
-				emitWriteProgress(
-					onUpdate,
-					cleanContent,
-					`${formatPathRelativeToCwd(resolvedArchivePath.absolutePath, this.session.cwd)}:${
-						resolvedArchivePath.archiveSubPath
-					}`,
-					resolvedArchivePath.absolutePath,
-				);
-				const archiveResult = await this.#writeArchiveEntry(cleanContent, resolvedArchivePath);
-				if (stripped) {
-					const firstText = archiveResult.content.find(
-						(block): block is { type: "text"; text: string } =>
-							block.type === "text" && typeof block.text === "string",
-					);
-					if (firstText) {
-						firstText.text += `\nNote: auto-stripped hashline display prefixes from content before writing.`;
-					}
-				}
+				const archiveResult = await this.#writeArchiveEntry(cleanContent, resolvedArchivePath, signal);
+				if (stripped) appendNoteToResult(archiveResult, STRIPPED_PREFIX_NOTE);
 				return archiveResult;
 			}
 
 			const resolvedSqlitePath = await this.#resolveSqliteWritePath(path);
 			if (resolvedSqlitePath) {
-				enforcePlanModeWrite(this.session, resolvedSqlitePath.sqlitePath, { op: "update" });
-
-				emitWriteProgress(onUpdate, cleanContent, path, resolvedSqlitePath.absolutePath);
 				const sqliteResult = await this.#writeSqliteRow(path, cleanContent, resolvedSqlitePath);
-				if (stripped) {
-					const firstText = sqliteResult.content.find(
-						(block): block is { type: "text"; text: string } =>
-							block.type === "text" && typeof block.text === "string",
-					);
-					if (firstText) {
-						firstText.text += `\nNote: auto-stripped hashline display prefixes from content before writing.`;
-					}
-				}
+				if (stripped) appendNoteToResult(sqliteResult, STRIPPED_PREFIX_NOTE);
 				return sqliteResult;
 			}
 
 			await assertNotReadSelectorMisfire(path, cleanContent, this.session.cwd);
-			enforcePlanModeWrite(this.session, path, { op: "create" });
-			const absolutePath = resolvePlanPath(this.session, path);
+			const absolutePath = resolveToCwd(path, this.session.cwd);
 
 			// Check if file exists and is auto-generated before overwriting
-			if (await fs.exists(absolutePath)) {
+			if (await Bun.file(absolutePath).exists()) {
 				await assertEditableFile(absolutePath, path, this.session.settings);
 			}
 
 			const displayPath = formatPathRelativeToCwd(absolutePath, this.session.cwd);
-			emitWriteProgress(onUpdate, cleanContent, displayPath, absolutePath);
-
-			await this.#writethrough(absolutePath, cleanContent, signal);
-			invalidateFsScanAfterWrite(absolutePath);
+			await this.#mutations.writeText(absolutePath, cleanContent, signal);
 			const madeExecutable = await maybeMarkExecutableForShebang(absolutePath, cleanContent);
 
 			const header = maybeWriteSnapshotHeader(this.session, absolutePath, cleanContent);
 			const writeLine = `Successfully wrote ${cleanContent.length} bytes to ${displayPath}`;
 			let resultText = header ? `${header}\n${writeLine}` : writeLine;
 			if (stripped) {
-				resultText += `\nNote: auto-stripped hashline display prefixes from content before writing.`;
+				resultText += `\n${STRIPPED_PREFIX_NOTE}`;
 			}
 			if (madeExecutable) {
 				resultText += `\n${EXECUTABLE_NOTICE}`;

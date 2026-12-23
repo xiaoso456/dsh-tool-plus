@@ -1,4 +1,4 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "../tools/tool-types.ts";
 
 export interface ImageResizeOptions {
 	maxWidth?: number;

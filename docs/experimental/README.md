@@ -17,4 +17,4 @@
 
 | 文档 | 状态 |
 |---|---|
-| [hashline-quote-folding.md](hashline-quote-folding.md) | 暂不支持（TS 路径已修） |
+| [hashline-quote-folding.md](hashline-quote-folding.md) | 上游限制，所有编辑模式都受影响 |

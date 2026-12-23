@@ -18,10 +18,12 @@ import {
   BASH_INIT_SAVE_ENDPOINT,
   BASH_INIT_STATUS_ENDPOINT,
   BASH_INIT_TEST_ENDPOINT,
-  TOOL_PLUS_RPC_CHANNEL,
+  type BashInitSavePayload,
   type BashInitStatusValue,
+  type BashInitTestPayload,
   type BashInitTestValue,
-} from '../tools/shared/browser-rpc-channel.ts'
+} from '../rpc/bash-init.ts'
+import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { ModalShell } from './modal-shell.tsx'
 import { ToggleRow, type ToggleControl } from './rows.tsx'
@@ -201,7 +203,7 @@ export function BashInitPanel(props: {
     if (busy !== null) return
     setBusy('save')
     setActionError(null)
-    const result = await callRpc<BashInitStatusValue>(BASH_INIT_SAVE_ENDPOINT, { content: draft })
+    const result = await callRpc<BashInitStatusValue>(BASH_INIT_SAVE_ENDPOINT, { content: draft } satisfies BashInitSavePayload)
     setBusy(null)
     if (!result.ok) {
       setActionError(result.message)
@@ -238,7 +240,7 @@ export function BashInitPanel(props: {
     if (busy !== null) return
     setBusy('test')
     setActionError(null)
-    const result = await callRpc<BashInitTestValue>(BASH_INIT_TEST_ENDPOINT, { content: draft })
+    const result = await callRpc<BashInitTestValue>(BASH_INIT_TEST_ENDPOINT, { content: draft } satisfies BashInitTestPayload)
     setBusy(null)
     if (!result.ok) {
       setActionError(result.message)
@@ -312,7 +314,7 @@ export function BashInitPanel(props: {
           ? (
             <div className="tpb-result">
               <p className="tpb-resultTitle">
-                {t('bashInitResultTitle')} · exit {testResult.exitCode ?? '-'} · {testResult.durationMs}ms
+                {t('bashInitResultTitle')} · {testResult.timedOut ? t('bashInitTimedOut') : `exit ${testResult.exitCode ?? '-'}`} · {testResult.durationMs}ms
               </p>
               {testResult.output.trim().length > 0
                 ? <pre className="tpb-pre">{testResult.output}</pre>

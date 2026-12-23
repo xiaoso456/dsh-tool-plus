@@ -46,17 +46,3 @@ export function throwIfAborted(signal?: AbortSignal): void {
 		throw reason instanceof ToolAbortError ? reason : new ToolAbortError(undefined, { cause: signal.reason });
 	}
 }
-
-/**
- * Render an error for LLM consumption.
- * Handles ToolError.render() and falls back to message/string.
- */
-export function renderError(e: unknown): string {
-	if (e instanceof ToolError) {
-		return e.render();
-	}
-	if (e instanceof Error) {
-		return e.message;
-	}
-	return String(e);
-}

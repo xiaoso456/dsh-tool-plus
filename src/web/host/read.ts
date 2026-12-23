@@ -12,9 +12,8 @@
  *  - `lineNumbers[i] === null` marks an elided span (the body renders `…`); such
  *    entries carry no file line number and must be dropped, or the card's
  *    "strictly increasing" rule breaks;
- *  - only local, text-like reads take the card. Images, directories, internal
- *    URLs (`skill://`, `conflict://N`, …), web URLs, SQLite, archives and
- *    converted documents all fall back to the generic shell.
+ *  - only local, text-like reads take the card. Images, directories,
+ *    `conflict://N`, web URLs, SQLite, archives and converted documents all fall back to the generic shell.
  *
  * The projection is bounded: past {@link READ_META_MAX_BYTES} whole trailing
  * lines are dropped, and an empty window projects to `null` rather than to an
@@ -33,7 +32,7 @@ const SCHEME_RE = /^([a-z][a-z0-9+.-]*):\/\//i
 
 /**
  * Extensions whose reads are never a plain line window: SQLite and archive
- * readers (`omp/tools/sqlite-reader.ts`, `read/adapter/omp/tools/read-archive.ts`)
+ * readers (`omp/tools/sqlite-reader.ts`, `omp/tools/read-archive.ts`)
  * and markit document conversions (`omp/utils/markit.ts` CONVERTIBLE_EXTENSIONS)
  * all render their own body, so a line-numbered card would misrepresent them.
  */
@@ -148,7 +147,7 @@ export function readCardMeta(args: unknown, value: unknown): ReadCardMeta | null
   if (value.textBlocks !== undefined && value.textBlocks !== 1) return null
 
   const source = isRecord(value.source) ? value.source : undefined
-  if (source !== undefined && (source.type === 'url' || source.type === 'internal')) return null
+  if (source?.type === 'url') return null
 
   const requested = isRecord(args) ? nonBlankString(args.path) : undefined
   if (requested !== undefined && isNonLocalTarget(requested)) return null

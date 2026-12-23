@@ -1,6 +1,6 @@
 /**
  * DSH read tool — adapter that wires the verbatim OMP read engine
- * (`src/tools/read/adapter/omp/`) into DSH's `defineTool` contract.
+ * (`src/tools/omp/tools/read.ts`) into DSH's `defineTool` contract.
  *
  * This file is pure glue. All read logic lives in `omp/` (copied verbatim);
  * this adapter only:
@@ -13,32 +13,18 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
 import type { RuntimeConfig } from '../../../config/settings.ts'
-import { renderOmpPrompt, sanitizeReadPrompt } from '../../shared/omp-prompt.ts'
-import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
-import { Settings } from '../../omp/config/settings.ts'
-import { getDefault } from '../../omp/config/settings-schema.ts'
-import type { ToolSession } from '../../omp/sdk.ts'
-import { formatOutputNotice, type OutputMeta } from '../../omp/tools/output-meta.ts'
+import { detailsOf, noticeOf, textOf } from '../../bridge/result.ts'
+import { createOmpSession } from '../../bridge/session.ts'
+import { renderOmpPrompt } from '../../shared/omp-prompt.ts'
+import type { OutputMeta } from '../../omp/tools/output-meta.ts'
 import { ReadTool } from '../../omp/tools/read.ts'
+import { foldRangeArguments } from '../../omp/tools/read-arguments.ts'
+import { repeatReadHint } from '../../omp/tools/read-repeat.ts'
 import type { AttachmentsService, ImageBridge, LlmRouteService, SavedImageRef } from '../../shared/image-bridge.ts'
 import { readCardMeta } from '../../../web/host/read.ts'
 import readMd from '../../omp/prompts/tools/read.md' with { type: 'text' }
-
-// OMP tools import `Settings` from the tools barrel (`..`); surface it here.
-export type { Settings } from '../../omp/config/settings.ts'
-export type { ToolSession } from '../../omp/sdk.ts'
-
-/** Build the OMP ToolSession facade over a DSH exec context + tool-plus config. */
-function createToolSession(exec: any, cfg: RuntimeConfig, ctx: Context): ToolSession {
-  const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
-  const settings = new Settings(cfg, getDefault)
-  const session: ToolSession = { cwd, settings, hasEditTool: true, imageBridge: () => buildImageBridge(ctx, exec) }
-  // 恢复本 DSH session 上次调用保存的 OMP 引擎状态（冲突注册表等，T11-2）。
-  attachOmpSessionState(session, exec?.agent?.session)
-  return session
-}
+import type { AgentToolResult } from '../../omp/tools/tool-types.ts'
 
 /**
  * DSH image bridge (拍板#22): attachments + llm services wrapped for the OMP
@@ -69,18 +55,6 @@ function buildImageBridge(ctx: Context, exec: any): ImageBridge {
   }
 }
 
-/** Extract the text content of an OMP AgentToolResult (throws on isError). */
-function toText(result: AgentToolResult<any>): string {
-  const text = result.content
-    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
-    .map(block => block.text)
-    .join('\n')
-  if (result.isError) {
-    throw new Error(text || 'read failed')
-  }
-  return text
-}
-
 /** DSH read 工具输出形状（output.schema 镜像）。 */
 export interface ReadToolOutput {
   path: string
@@ -96,7 +70,7 @@ export interface ReadToolOutput {
    * meta 的唯一数据源，不含 hashline/行号前缀，供 gutter 自绘。
    */
   display?: { text: string; startLine: number; lineNumbers?: Array<number | null> }
-  /** 引擎的 source meta（`{type:'path'|'url'|'internal', value}`）——卡片取路径用。 */
+  /** 引擎的 source meta（`{type:'path'|'url', value}`）——卡片取路径用。 */
   source?: { type: string; value: string }
   /** 目录列举读取（不出行号卡）。 */
   isDirectory?: boolean
@@ -111,9 +85,9 @@ export interface ReadToolOutput {
  * 追加（messages.ts 语义）；DSH 无 session 层，适配层在此补上（T02）。
  */
 export function toReadToolResult(result: AgentToolResult<any>, args: any): ReadToolOutput {
-  const text = toText(result)
-  const details = (result.details ?? {}) as Record<string, unknown>
-  const notice = formatOutputNotice(details.meta as OutputMeta | undefined)
+  const text = textOf(result, 'read')
+  const details = detailsOf(result)
+  const notice = noticeOf(result)
   const source = (details.meta as OutputMeta | undefined)?.source
   const display = asDisplayContent(details.displayContent)
   return {
@@ -148,16 +122,12 @@ export function renderReadOutput(value: ReadToolOutput): string {
 
 /** 完整执行链路（defineTool.execute 与单测共用）。 */
 export async function executeReadTool(exec: any, cfg: RuntimeConfig, args: any, ctx: Context): Promise<ReadToolOutput> {
-  const session = createToolSession(exec, cfg, ctx)
+  const session = createOmpSession(exec, cfg, { imageBridge: () => buildImageBridge(ctx, exec) })
   const tool = new ReadTool(session)
-  try {
-    const result = await tool.execute('read', { path: String(args.path ?? '') }, exec.signal)
-    return toReadToolResult(result, args)
-  } finally {
-    // 引擎可能惰性新建了 ConflictHistory / EditStore 等状态，写回共享
-    // 存储供下次调用恢复（T11-2 / A-4：快照库随会话跨调用保持）。
-    persistOmpSessionState(exec?.agent?.session, session)
-  }
+  const path = await foldRangeArguments(args, session.cwd)
+  const output = toReadToolResult(await tool.execute({ path }, exec.signal), args)
+  const hint = repeatReadHint(session, path, output.text)
+  return hint === undefined ? output : { ...output, notice: `${output.notice ?? ''}\n\n${hint}` }
 }
 
 /**
@@ -168,11 +138,10 @@ export function registerRead(ctx: Context, getConfig: () => RuntimeConfig): () =
   // 返回 disposer：editMode 热更新时重注册以刷新 IS_HL_MODE 描述（见 src/index.ts）。
   return ctx.tools.register(defineTool({
     name: 'read',
-    // OMP 原版提示词（prompts/tools/read.md verbatim），经 shared/omp-prompt
-    // 剔除 DSH 不适用提法 + 渲染 {{#if}} 条件（IS_HL_MODE 跟随 edit.mode）。
-    description: renderOmpPrompt(sanitizeReadPrompt(readMd), {
-      IS_HL_MODE: getConfig().editMode === 'hashline',
-      INSPECT_IMAGE_ENABLED: false,
+    description: renderOmpPrompt(readMd, {
+      vars: { IS_HL_MODE: getConfig().editMode === 'hashline' },
+      // DSH has no browser tool to choose between.
+      adapt: [['Use `read` for static web; browser only if needed.\n\n', '']],
     }),
     parameters: {
       path: { type: 'string', required: true, description: 'File path with optional inline selector, e.g. "src/foo.ts:10-20" or "README.md:raw:1-50".' },
@@ -269,13 +238,5 @@ export function registerRead(ctx: Context, getConfig: () => RuntimeConfig): () =
       kind: 'execute',
       rawInput: String(args.path),
     }),
-    presentResult: (_args: any, result: any) => {
-      if ((result as any)?.isError) return undefined
-      return undefined
-    },
   }))
 }
-// Aliases for integration
-export const applyRead = registerRead
-export const registerReadTool = registerRead
-export default registerRead

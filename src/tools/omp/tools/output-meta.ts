@@ -5,7 +5,6 @@
  * DSH adapters format notices themselves via formatOutputNotice; the OMP-side
  * auto-wrap/spill machinery was cut with the TUI layer (plan.md 拍板#17).
  */
-import { getDefault, type Settings } from "../config/settings";
 import type { OutputSummary, TruncationResult } from "../session/streaming-output";
 import { formatBytes } from "./render-utils";
 
@@ -29,8 +28,6 @@ export interface TruncationMeta {
 	elidedBytes?: number;
 	/** Lines elided from the middle. */
 	elidedLines?: number;
-	/** Artifact ID if full output was saved */
-	artifactId?: string;
 	/** Next offset for pagination (head truncation only) */
 	nextOffset?: number;
 }
@@ -40,8 +37,7 @@ export interface TruncationMeta {
  */
 export type SourceMeta =
 	| { type: "path"; value: string }
-	| { type: "url"; value: string }
-	| { type: "internal"; value: string };
+	| { type: "url"; value: string };
 
 /**
  * Limit-specific notices.
@@ -70,20 +66,12 @@ export interface TruncationOptions {
 	direction: "head" | "tail" | "middle";
 	startLine?: number;
 	totalFileLines?: number;
-	artifactId?: string;
 }
 
 export interface TruncationSummaryOptions {
 	direction: "head" | "tail" | "middle";
 	startLine?: number;
 	totalFileLines?: number;
-}
-
-export interface TruncationTextOptions {
-	direction: "head" | "tail" | "middle";
-	totalLines?: number;
-	totalBytes?: number;
-	maxBytes?: number;
 }
 
 /**
@@ -105,7 +93,7 @@ export class OutputMetaBuilder {
 	truncation(result: TruncationResult, options: TruncationOptions): this {
 		if (!result.truncated) return this;
 
-		const { direction, startLine = 1, totalFileLines, artifactId } = options;
+		const { direction, startLine = 1, totalFileLines } = options;
 		const outputLines = result.outputLines ?? result.totalLines;
 		const outputBytes = result.outputBytes ?? result.totalBytes;
 		const isMiddle = direction === "middle" || result.truncatedBy === "middle";
@@ -138,7 +126,6 @@ export class OutputMetaBuilder {
 					tailLines > 0 ? { start: effectiveTotalLines - tailLines + 1, end: effectiveTotalLines } : undefined,
 				elidedLines,
 				elidedBytes,
-				artifactId,
 			};
 			return this;
 		}
@@ -162,7 +149,6 @@ export class OutputMetaBuilder {
 			outputLines,
 			outputBytes,
 			shownRange: { start: shownStart, end: shownEnd },
-			artifactId,
 			nextOffset: direction === "head" ? shownEnd + 1 : undefined,
 		};
 
@@ -200,7 +186,6 @@ export class OutputMetaBuilder {
 				tailRange: tailLines > 0 ? { start: totalLines - tailLines + 1, end: totalLines } : undefined,
 				elidedBytes: summary.elidedBytes,
 				elidedLines,
-				artifactId: summary.artifactId,
 			};
 			return this;
 		}
@@ -231,66 +216,12 @@ export class OutputMetaBuilder {
 			outputLines: summary.outputLines,
 			outputBytes: summary.outputBytes,
 			shownRange: { start: shownStart, end: shownEnd },
-			artifactId: summary.artifactId,
 			nextOffset: direction === "head" ? shownEnd + 1 : undefined,
 		};
 
 		return this;
 	}
 
-	/** Add truncation info from truncated output text. No-op if truncation not detected. */
-	truncationFromText(text: string, options: TruncationTextOptions): this {
-		const outputLines = text.length > 0 ? text.split("\n").length : 0;
-		const outputBytes = Buffer.byteLength(text, "utf-8");
-		const totalLines = options.totalLines ?? outputLines;
-		const totalBytes = options.totalBytes ?? outputBytes;
-
-		const truncated = totalLines > outputLines || totalBytes > outputBytes || false;
-		if (!truncated) return this;
-
-		const truncatedBy: "lines" | "bytes" =
-			options.maxBytes && outputBytes >= options.maxBytes
-				? "bytes"
-				: totalBytes > outputBytes
-					? "bytes"
-					: totalLines > outputLines
-						? "lines"
-						: "bytes";
-
-		let shownStart: number;
-		let shownEnd: number;
-
-		if (options.direction === "tail") {
-			shownStart = totalLines - outputLines + 1;
-			shownEnd = totalLines;
-		} else {
-			shownStart = 1;
-			shownEnd = outputLines;
-		}
-
-		this.#meta.truncation = {
-			direction: options.direction,
-			truncatedBy,
-			totalLines,
-			totalBytes,
-			outputLines,
-			outputBytes,
-			maxBytes: options.maxBytes,
-			shownRange: { start: shownStart, end: shownEnd },
-			nextOffset: options.direction === "head" ? shownEnd + 1 : undefined,
-		};
-
-		return this;
-	}
-
-	/** Add match limit notice. No-op if reached <= 0. */
-	matchLimit(reached: number, suggestion = reached * 2): this {
-		if (reached <= 0) return this;
-		this.#meta.limits = { ...this.#meta.limits, matchLimit: { reached, suggestion } };
-		return this;
-	}
-
-	/** Add limit notices in one call. */
 	limits(limits: { matchLimit?: number; resultLimit?: number; headLimit?: number; columnMax?: number }): this {
 		if (limits.matchLimit !== undefined) {
 			this.matchLimit(limits.matchLimit);
@@ -304,6 +235,13 @@ export class OutputMetaBuilder {
 		if (limits.columnMax !== undefined) {
 			this.columnTruncated(limits.columnMax);
 		}
+		return this;
+	}
+
+	/** Add match limit notice. No-op if reached <= 0. */
+	matchLimit(reached: number, suggestion = reached * 2): this {
+		if (reached <= 0) return this;
+		this.#meta.limits = { ...this.#meta.limits, matchLimit: { reached, suggestion } };
 		return this;
 	}
 
@@ -340,12 +278,6 @@ export class OutputMetaBuilder {
 		return this;
 	}
 
-	/** Add internal URL source info (skill://, agent://, artifact://). */
-	sourceInternal(value: string): this {
-		this.#meta.source = { type: "internal", value };
-		return this;
-	}
-
 	/** Get the built OutputMeta, or undefined if empty. */
 	get(): OutputMeta | undefined {
 		return Object.keys(this.#meta).length > 0 ? this.#meta : undefined;
@@ -360,10 +292,6 @@ export function outputMeta(): OutputMetaBuilder {
 // =============================================================================
 // Notice formatting
 // =============================================================================
-
-export function formatFullOutputReference(artifactId: string): string {
-	return `Read artifact://${artifactId} for full output`;
-}
 
 export function formatTruncationMetaNotice(truncation: TruncationMeta): string {
 	let notice: string;
@@ -384,9 +312,6 @@ export function formatTruncationMetaNotice(truncation: TruncationMeta): string {
 		if (truncation.nextOffset != null) {
 			notice += `. Use :${truncation.nextOffset} to continue`;
 		}
-		if (truncation.artifactId != null) {
-			notice += `. ${formatFullOutputReference(truncation.artifactId)}`;
-		}
 		return notice;
 	}
 
@@ -404,10 +329,6 @@ export function formatTruncationMetaNotice(truncation: TruncationMeta): string {
 
 	if (truncation.nextOffset != null) {
 		notice += `. Use :${truncation.nextOffset} to continue`;
-	}
-
-	if (truncation.artifactId != null) {
-		notice += `. ${formatFullOutputReference(truncation.artifactId)}`;
 	}
 
 	return notice;
@@ -446,13 +367,4 @@ export function formatOutputNotice(meta: OutputMeta | undefined): string {
 
 	const notice = parts.length ? `\n\n[${parts.join(". ")}]` : "";
 	return notice;
-}
-
-/**
- * Resolve the per-line column cap from session settings. Shared by streaming
- * executors (bash/python/ssh/eval via OutputSink) and the `read` tool's
- * line-buffer post-processing, so one setting controls both surfaces.
- */
-export function resolveOutputMaxColumns(s: Settings | undefined): number {
-	return s?.get("tools.outputMaxColumns") ?? getDefault("tools.outputMaxColumns");
 }

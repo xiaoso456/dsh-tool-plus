@@ -10,7 +10,7 @@
  *
  * 数值来源：dsh 0.2.x `@deepseek-ai/dsh-system-prompt` 的 SECTION_ORDERS
  * （TOOL_BASH 1000 → TOOL_GREP 1500）。上游改号时由
- * `tests/unit/tool-section-orders.spec.ts` 在升级 review 里先红，改常量是刻意动作。
+ * `tests/boot/composition.spec.ts` 在升级 review 里先红，改常量是刻意动作。
  * @module @xiaoso/dsh-tool-plus/tool-section-orders
  */
 

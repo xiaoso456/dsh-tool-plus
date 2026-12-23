@@ -2,31 +2,16 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { splitAddressableFileLines } from "@oh-my-pi/hashline";
-import { type } from "@oh-my-pi/omptype";
-import type {
-	AgentTool,
-	AgentToolContext,
-	AgentToolResult,
-	AgentToolUpdateCallback,
-	ToolTier,
-} from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { isProbablyBinary, type ImageMetadata, logger, prompt, readImageMetadata } from "@oh-my-pi/pi-utils";
+import { isProbablyBinary, type ImageMetadata, readImageMetadata } from "@oh-my-pi/pi-utils";
+import { normalizeToLF, splitAddressableFileLines } from "../edit/hashline-format.ts";
 import {
 	canonicalSnapshotKey,
-	getFileSnapshotStore,
+	getEditStore,
 	recordFileSnapshot,
 	recordSeenLinesFromBody,
 	SNAPSHOT_MAX_BYTES,
 } from "../../omp/edit/file-snapshot-store.ts";
-import { normalizeToLF } from "../../omp/edit/normalize.ts";
 import { isNotebookPath, readEditableNotebookText } from "../../omp/edit/notebook.ts";
-import { InternalUrlRouter, resolveLocalUrlToFile, resolveLocalUrlToPath } from "../../omp/internal-urls/index.ts";
-import { type ResolvedArtifactFile, resolveArtifactFile } from "../internal-urls/artifact-protocol.ts";
-import { parseInternalUrl } from "../../omp/internal-urls/parse.ts";
-import type { InternalUrl } from "../../omp/internal-urls/types.ts";
-import readDescription from "../../omp/prompts/tools/read.md" with { type: "text" };
 import type { ToolSession } from "../../omp/sdk.ts";
 import {
 	DEFAULT_MAX_BYTES,
@@ -53,16 +38,16 @@ import {
 	scanConflictLines,
 	scanFileForConflicts,
 } from "../../omp/tools/conflict-detect.ts";
-import { executeReadUrl, fetchReadUrl, parseReadUrlTarget } from "../../omp/tools/fetch.ts";
+import { executeReadUrl, fetchReadUrl } from "./fetch";
+import { parseReadUrlTarget } from "./url-target";
 import {
 	ImageInputTooLargeError,
 	type LoadedImageInput,
 	loadImageInput,
 	loadSvgImageInput,
 	MAX_IMAGE_INPUT_BYTES,
-	webpExclusionForModel,
 } from "../../omp/utils/image-loading.ts";
-import { formatDimensionNote, type ImageResizeOptions, resizeImage } from "../../omp/utils/image-resize.ts";
+import { type ImageResizeOptions } from "../../omp/utils/image-resize.ts";
 import {
 	buildVideoContactSheetPng,
 	extractVideoFramePng,
@@ -84,15 +69,13 @@ import {
 	saveImageViaBridge,
 	type SavedImageRef,
 } from "../../shared/image-bridge.ts";
-import { type OutputMeta, resolveOutputMaxColumns } from "../../omp/tools/output-meta.ts";
+import type { OutputMeta } from "../../omp/tools/output-meta.ts";
 import {
 	expandPath,
 	formatPathRelativeToCwd,
 	type LineRange,
-	pathTargetsSsh,
 	resolveReadPath,
 	splitDelimitedPathEntry,
-	splitInternalUrlSel,
 	splitPathAndSel,
 } from "../../omp/tools/path-utils.ts";
 import { probeLiteralPathExists, splitPathAndSelPreferringLiteral } from "./win-path-fixes.ts";
@@ -120,12 +103,7 @@ import {
 	READ_CHUNK_SIZE,
 	readHashlineHeaderContext,
 } from "./read-format";
-import {
-	findSuffixMatchCached,
-	isNotFoundError,
-	isRemoteMountPath,
-	type SuffixMatchCache,
-} from "./read-path-resolution";
+import { findSuffixMatchCached, isNotFoundError, isRemoteMountPath, type SuffixMatchCache } from "./read-path-resolution";
 import {
 	isMultiRange,
 	isRawSelector,
@@ -136,16 +114,13 @@ import {
 } from "./read-selector";
 import { readSqlite, resolveSqliteReadPath } from "./read-sqlite";
 import { isProseSummaryPath, renderSummary, trySummarize } from "./read-summary";
-import { formatBytes, shortenPath } from "../../omp/tools/render-utils.ts";
-import { REPORT_ISSUE_DEVICE_NAME, reportIssueDeviceUsage } from "../../omp/tools/report-tool-issue.ts";
-import { isResolutionDeviceName, resolutionDeviceUsage } from "../../omp/tools/resolve.ts";
+import { formatBytes } from "../../omp/tools/render-utils.ts";
 import { ToolAbortError, ToolError, throwIfAborted } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
+import type { AgentToolResult, ImageContent, TextContent } from "./tool-types.ts";
 
 /** Largest profile (`*.sample.txt`, `*.cpuprofile`) converted to a bottleneck summary; bigger files read as plain text. */
 const MAX_PROFILE_SUMMARY_BYTES = 32 * 1024 * 1024;
-const MAX_ARTIFACT_RAW_INLINE_BYTES = DEFAULT_MAX_BYTES;
-
 async function readBracketContextFullLines(absolutePath: string, fileSize: number): Promise<string[] | undefined> {
 	if (fileSize > SNAPSHOT_MAX_BYTES) return undefined;
 	try {
@@ -156,9 +131,19 @@ async function readBracketContextFullLines(absolutePath: string, fileSize: numbe
 }
 
 interface StreamFileLinesOptions {
-	includeTerminalNewline?: boolean;
 	stopScanAfterCollect?: boolean;
 }
+
+/** Whether the last shown line ends in a newline: every line does, except an unterminated final one. */
+function endsTerminated(
+	window: { lines: string[]; totalFileLines: number; hasTrailingNewline: boolean; reachedEof: boolean },
+	startLine: number,
+): boolean {
+	return !window.reachedEof || startLine + window.lines.length < window.totalFileLines || window.hasTrailingNewline;
+}
+
+/** Longest line shown outside `:raw`; the rest of it is cut. */
+const READ_MAX_COLUMNS = 768;
 
 /** Byte value of `\n`, used by the line-counting scans. */
 const LF_BYTE = 0x0a;
@@ -216,7 +201,7 @@ async function streamLinesFromFile(
 	/** False when `stopScanAfterCollect` cut the scan short — `totalFileLines` is then a lower bound. */
 	reachedEof: boolean;
 }> {
-	const { includeTerminalNewline = false, stopScanAfterCollect = false } = options;
+	const { stopScanAfterCollect = false } = options;
 	const bufferChunk = Buffer.allocUnsafe(READ_CHUNK_SIZE);
 	const collectedLines: string[] = [];
 	let lineIndex = 0;
@@ -384,7 +369,7 @@ async function streamLinesFromFile(
 		}
 	}
 
-	if (reachedEof && (currentLineLength > 0 || !sawAnyByte || (endedWithNewline && includeTerminalNewline))) {
+	if (reachedEof && (currentLineLength > 0 || !sawAnyByte)) {
 		finalizeLine();
 	}
 
@@ -407,17 +392,10 @@ async function streamLinesFromFile(
 	};
 }
 
-const readSchema = type({
-	path: type("string").describe(
-		"Local path, internal URI (e.g. memory://, skill://), or URL. Inline selectors are supported.",
-	),
-});
-
-const readSchemaWithoutMemory = type({
-	path: type("string").describe("Local path, internal URI (e.g. skill://), or URL. Inline selectors are supported."),
-});
-
-export type ReadToolInput = typeof readSchema.infer;
+export interface ReadToolInput {
+	/** Local path or URL, with optional inline selectors. */
+	path: string;
+}
 
 /**
  * Truncation facts without the duplicated output text. OMP types `details.truncation`
@@ -467,22 +445,7 @@ type ReadParams = ReadToolInput;
  * Reads files with support for images, converted documents (via markit), and text.
  * Directories return a formatted listing with modification times.
  */
-export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
-	readonly name = "read";
-	readonly approval = (args: unknown): ToolTier => {
-		let readPath = "";
-		if (args && typeof args === "object" && "path" in args) readPath = String(args.path ?? "");
-		if (pathTargetsSsh(readPath)) return "exec";
-		return "read";
-	};
-	readonly label = "Read";
-	readonly loadMode = "essential";
-	description: string;
-	get parameters(): typeof readSchema {
-		return this.session.settings.get("memory.backend") === "off" ? readSchemaWithoutMemory : readSchema;
-	}
-	readonly strict = true;
-
+export class ReadTool {
 	readonly #defaultLimit: number;
 	/** OMP `images.autoResize` (default true): downscale via resizeImage before commit. */
 	readonly #autoResizeImages: boolean;
@@ -512,25 +475,6 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			maxBytes: session.settings.get("images.resizeMaxBytes"),
 			jpegQuality: session.settings.get("images.resizeJpegQuality"),
 		};
-		this.description = this.#renderDescription();
-	}
-
-	/**
-	 * Re-render the tool description for the current display mode. Images are
-	 * read through the restored OMP image path (DSH: committed to the host
-	 * attachment store as an `attachment` reference block, 拍板#22); there is
-	 * no inspect_image tool, so the conditional renders the disabled branch.
-	 * The DSH adapter overrides this description with the sanitized prompt anyway.
-	 */
-	#renderDescription(): string {
-		const displayMode = resolveFileDisplayMode(this.session);
-		return prompt.render(readDescription, {
-			DEFAULT_LIMIT: String(this.#defaultLimit),
-			DEFAULT_MAX_LINES: String(DEFAULT_MAX_LINES),
-			IS_HL_MODE: displayMode.hashLines,
-			IS_LINE_NUMBER_MODE: !displayMode.hashLines && displayMode.lineNumbers,
-			INSPECT_IMAGE_ENABLED: false,
-		});
 	}
 
 	/**
@@ -722,7 +666,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				autoResize: this.#autoResizeImages,
 				maxBytes,
 				resolvedPath: absolutePath,
-				excludeWebP: this.#forceExcludeWebp ? true : webpExclusionForModel(this.session.getActiveModel?.()),
+				excludeWebP: this.#forceExcludeWebp || undefined,
 				resize: this.#imageResizeOptions,
 			};
 			const maybeLoaded =
@@ -785,38 +729,11 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		return finish(blocks as Array<TextContent | ImageContent>, saved);
 	}
 
-	/**
-	 * Recover the active approved plan when a model rewrites its `local://` URL
-	 * as a same-basename path in the working-directory root.
-	 *
-	 * Only missing cwd-root paths qualify, so a real working-tree file always
-	 * wins and unrelated paths cannot escape into the session artifact sandbox.
-	 */
-	#approvedPlanAlias(missingAbsolutePath: string): string | undefined {
-		const planReferencePath = this.session.getPlanReferencePath?.();
-		if (!planReferencePath?.startsWith("local:")) return undefined;
-
-		const requestedPath = path.resolve(missingAbsolutePath);
-		if (path.dirname(requestedPath) !== path.resolve(this.session.cwd)) return undefined;
-
-		const localProtocolOptions = this.session.localProtocolOptions ?? {
-			getArtifactsDir: () => this.session.getArtifactsDir?.() ?? null,
-			getSessionId: () => this.session.getSessionId?.() ?? null,
-		};
-		try {
-			const approvedPlanPath = resolveLocalUrlToPath(planReferencePath, localProtocolOptions);
-			return path.basename(requestedPath) === path.basename(approvedPlanPath) ? approvedPlanPath : undefined;
-		} catch {
-			return undefined;
-		}
-	}
-
 	async #tryReadDelimitedPaths(
 		readPath: string,
 		signal?: AbortSignal,
-		routedUrlPredicate?: (entry: string) => boolean,
 	): Promise<AgentToolResult<ReadToolDetails> | null> {
-		const parts = await splitDelimitedPathEntry(readPath, this.session.cwd, { routedUrlPredicate });
+		const parts = await splitDelimitedPathEntry(readPath, this.session.cwd);
 		if (!parts) return null;
 
 		const notice = `Note: interpreted as ${parts.length} paths: ${parts.join(", ")}`;
@@ -835,7 +752,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 
 		for (const part of parts) {
 			try {
-				const result = await this.execute("read-delimited-part", { path: part }, signal);
+				const result = await this.execute({ path: part }, signal);
 				displayReadTargets.push(result.details?.suffixResolution?.to ?? part);
 				for (const block of result.content) {
 					if (block.type === "text") {
@@ -883,7 +800,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 
 		const shouldAddHashLines = !rawSelector && displayMode.hashLines;
 		const shouldAddLineNumbers = rawSelector ? false : shouldAddHashLines ? false : displayMode.lineNumbers;
-		const maxColumns = resolveOutputMaxColumns(this.session.settings);
+		const maxColumns = READ_MAX_COLUMNS;
 
 		const blocks: string[] = [];
 		const notices: string[] = [];
@@ -903,6 +820,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			// re-streaming the file once per range.
 			let collectedLines: string[];
 			let totalFileLines: number;
+			let terminated = false;
 			if (fullLines) {
 				totalFileLines = fullLines.length;
 				collectedLines = fullLines.slice(rangeStart, rangeStart + maxLines);
@@ -915,16 +833,25 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 					maxBytesForRead,
 					maxLines,
 					signal,
-					{ includeTerminalNewline: rawSelector, stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES },
+					{ stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES },
 				);
 				totalFileLines = streamResult.totalFileLines;
 				collectedLines = streamResult.lines;
+				terminated = endsTerminated(streamResult, rangeStart);
 			}
 
 			if (rangeStart >= totalFileLines) {
 				const bound = range.endLine !== undefined ? `${range.startLine}-${range.endLine}` : `${range.startLine}`;
 				notices.push(`[Range ${bound} is beyond end of file (${totalFileLines} lines total); skipped]`);
 				continue;
+			}
+			// Asked for, in the file, and still not shown: say so rather than let it look complete.
+			const requestedEnd = Math.min(range.endLine ?? totalFileLines, totalFileLines);
+			const nextLine = range.startLine + collectedLines.length;
+			if (range.endLine !== undefined && nextLine <= requestedEnd) {
+				notices.push(
+					`[Range ${range.startLine}-${range.endLine} stopped before line ${nextLine} at the read budget. Use ${rawSelector ? ":raw" : ""}:${nextLine}-${range.endLine} to continue]`,
+				);
 			}
 
 			// Column truncation is display-only; clone before stamping ellipsis so
@@ -949,7 +876,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 					displayLineByNumber.set(range.startLine + i, displayLines[i] ?? "");
 				}
 				if (!fullLines || rawSelector) {
-					const blockText = displayLines.join("\n");
+					const blockText = displayLines.join("\n") + (rawSelector && terminated ? "\n" : "");
 					blocks.push(formatTextWithMode(blockText, range.startLine, shouldAddHashLines, shouldAddLineNumbers));
 				}
 			}
@@ -982,7 +909,8 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			};
 			outputText = formatLineEntriesWithMode(entries, shouldAddHashLines, shouldAddLineNumbers);
 		} else {
-			outputText = blocks.join("\n\n…\n\n");
+			// Raw blocks carry their own terminators, so they concatenate to the selected bytes.
+			outputText = blocks.join(rawSelector ? "" : "\n\n…\n\n");
 		}
 		if (shouldAddHashLines && outputText) {
 			const tag = await recordFileSnapshot(this.session, absolutePath);
@@ -1001,11 +929,8 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 	}
 
 	async execute(
-		_toolCallId: string,
 		params: ReadParams,
 		signal?: AbortSignal,
-		_onUpdate?: AgentToolUpdateCallback<ReadToolDetails>,
-		_toolContext?: AgentToolContext,
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		let { path: readPath } = params;
 		if (readPath.startsWith("file://")) {
@@ -1034,9 +959,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			const urlSel = parsedUrlTarget.sel;
 			const urlRaw = isRawSelector(urlSel);
 			if (urlSel.kind === "lines" || urlSel.kind === "tail") {
-				const entry = await fetchReadUrl(this.session, { path: parsedUrlTarget.path, raw: urlRaw }, signal, {
-					ensureArtifact: true,
-				});
+				const entry = await fetchReadUrl(this.session, { path: parsedUrlTarget.path, raw: urlRaw }, signal);
 				return buildInMemorySelectorResult(this.session, entry.output, urlSel, {
 					details: { ...entry.details },
 					sourceUrl: entry.details.finalUrl,
@@ -1047,70 +970,20 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			return executeReadUrl(this.session, { path: parsedUrlTarget.path, raw: urlRaw }, signal);
 		}
 
-		// Handle native OMP URLs and custom-scheme resources advertised by MCP servers.
-		const internalRouter = InternalUrlRouter.instance();
-		const delimitedInternalResult = internalRouter.canResolve(readPath)
-			? await this.#tryReadDelimitedPaths(readPath, signal, entry => internalRouter.canResolve(entry))
-			: null;
-		if (delimitedInternalResult) return delimitedInternalResult;
-
-		// Peel malformed selectors through the internal-URL-aware parser before routing.
-		let promotedSelector: string | undefined;
-		if (internalRouter.canResolve(readPath)) {
-			const internalTarget = splitInternalUrlSel(readPath);
-			const parsed = parseSel(internalTarget.sel);
-			if (internalTarget.sel !== undefined && parsed.kind === "none") {
-				throw new ToolError(
-					`Invalid selector ':${internalTarget.sel}' on '${internalTarget.path}'. Use :N, :N-M, :N+K, :N- (open-ended), a comma-separated list of ranges, :raw, or a range combined with raw (e.g. :raw:50-100).`,
-				);
-			}
-			const urlMeta = parseInternalUrl(internalTarget.path);
-			const scheme = urlMeta.protocol.replace(/:$/, "").toLowerCase();
-			if (scheme === "local") {
-				const localFile = await resolveLocalUrlToFile(urlMeta, {
-					cwd: this.session.cwd,
-					settings: this.session.settings,
-					signal,
-					localProtocolOptions: this.session.localProtocolOptions,
-					skills: this.session.skills,
-				});
-				if (localFile) {
-					readPath = localFile.path;
-					// Preserve a local:// selector separately so a sibling literal file
-					// cannot shadow the URL's selector semantics during filesystem routing.
-					promotedSelector = internalTarget.sel;
-				} else {
-					return this.#handleInternalUrl(internalTarget.path, parsed, signal);
-				}
-			} else {
-				return this.#handleInternalUrl(internalTarget.path, parsed, signal);
-			}
-		}
-
 		// One suffix-glob memo per read call — archive, sqlite, and plain-path
 		// resolution share misses instead of re-globbing the workspace.
 		const suffixCache: SuffixMatchCache = new Map();
 
 		// Prefer a literal filesystem match over selector interpretation so real
 		// POSIX filenames containing selector-looking suffixes win over structured
-		// archive / sqlite / unsupported PDF-image dispatch. A selector promoted from local://
-		// remains separate so it cannot be mistaken for part of the resolved path.
-		const literalSplit =
-			promotedSelector === undefined
-				? await splitPathAndSelPreferringLiteral(readPath, this.session.cwd)
-				: { path: readPath, sel: promotedSelector };
-		const rawPathIsLiteral =
-			promotedSelector !== undefined
-				? readPath.includes(":") && (await probeLiteralPathExists(readPath, this.session.cwd)) !== "missing"
-				: literalSplit.sel === undefined && splitPathAndSel(readPath).sel !== undefined;
+		// archive / sqlite / unsupported PDF-image dispatch.
+		const literalSplit = await splitPathAndSelPreferringLiteral(readPath, this.session.cwd);
+		const rawPathIsLiteral = literalSplit.sel === undefined && splitPathAndSel(readPath).sel !== undefined;
 
 		if (!rawPathIsLiteral) {
 			const archivePath = await resolveArchiveReadPath(this.session, readPath, suffixCache, signal);
 			if (archivePath) {
-				const archiveSubPath =
-					promotedSelector === undefined
-						? splitPathAndSel(archivePath.archiveSubPath)
-						: { path: archivePath.archiveSubPath, sel: promotedSelector };
+				const archiveSubPath = splitPathAndSel(archivePath.archiveSubPath);
 				const archiveParsed = parseSel(archiveSubPath.sel);
 				return readArchive(
 					this.session,
@@ -1156,8 +1029,8 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			isDirectory = stat.isDirectory();
 		} catch (error) {
 			if (isNotFoundError(error)) {
-				// Attempt unique suffix resolution before falling back to the approved-plan
-				// alias or fuzzy suggestions. Existing workspace files retain precedence.
+				// Attempt unique suffix resolution before giving up. Existing workspace
+				// files retain precedence.
 				if (!isRemoteMountPath(absolutePath)) {
 					const suffixMatch = await findSuffixMatchCached(this.session, suffixCache, localReadPath, signal);
 					if (suffixMatch) {
@@ -1168,30 +1041,13 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 							isDirectory = retryStat.isDirectory();
 							suffixResolution = { from: localReadPath, to: suffixMatch.displayPath };
 						} catch {
-							// Suffix match candidate no longer stats — continue through
-							// approved-plan recovery and the original not-found error.
+							// Suffix match candidate no longer stats — fall through to the
+							// original not-found error.
 						}
 					}
 				}
 
-				let recoveredApprovedPlan = false;
 				if (!suffixResolution) {
-					const approvedPlanPath = this.#approvedPlanAlias(absolutePath);
-					if (approvedPlanPath) {
-						try {
-							const approvedPlanStat = await Bun.file(approvedPlanPath).stat();
-							absolutePath = approvedPlanPath;
-							fileSize = approvedPlanStat.size;
-							isDirectory = approvedPlanStat.isDirectory();
-							recoveredApprovedPlan = true;
-						} catch {
-							// The referenced plan disappeared after resolution; continue through
-							// the ordinary delimited-path fallback and not-found error.
-						}
-					}
-				}
-
-				if (!recoveredApprovedPlan && !suffixResolution) {
 					const delimitedResult = await this.#tryReadDelimitedPaths(readPath, signal);
 					if (delimitedResult) return delimitedResult;
 					throw new ToolError(`Path '${localReadPath}' not found`);
@@ -1437,28 +1293,36 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 					const requestedStart = offset ? Math.max(0, offset - 1) : 0;
 					const expandStart = !rawSelector && offset !== undefined && offset > 1;
 					const expandEnd = !rawSelector && limit !== undefined;
-					const leadingContext = expandStart ? Math.min(requestedStart, RANGE_LEADING_CONTEXT_LINES) : 0;
+					let leadingContext = expandStart ? Math.min(requestedStart, RANGE_LEADING_CONTEXT_LINES) : 0;
 					const trailingContext = expandEnd ? RANGE_TRAILING_CONTEXT_LINES : 0;
-					const startLine = requestedStart - leadingContext;
+					const effectiveLimit = limit ?? this.#defaultLimit;
+					const collect = async () => {
+						const startLine = requestedStart - leadingContext;
+						const selectedLineLimit = effectiveLimit + leadingContext + trailingContext;
+						const maxLinesToCollect = Math.min(selectedLineLimit, DEFAULT_MAX_LINES);
+						// Scale byte budget with line limit so the configured line count actually fits.
+						// Assume ~512 bytes/line average; never go below the shared default.
+						const maxBytesForRead = Math.max(DEFAULT_MAX_BYTES, maxLinesToCollect * 512);
+						const window = await streamLinesFromFile(
+							absolutePath,
+							startLine,
+							maxLinesToCollect,
+							maxBytesForRead,
+							selectedLineLimit,
+							undefined, // plain-file read: deterministic and fast, never abort mid-read
+							{ stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES },
+						);
+						return { startLine, maxBytesForRead, window };
+					};
+					let collected = await collect();
+					// Context is optional padding: when it used up the byte budget before any
+					// requested line, read again without it.
+					if (collected.window.stoppedByByteLimit && leadingContext > 0 && collected.window.lines.length <= leadingContext) {
+						leadingContext = 0;
+						collected = await collect();
+					}
+					const { startLine, maxBytesForRead, window } = collected;
 					const startLineDisplay = startLine + 1;
-
-					const DEFAULT_LIMIT = this.#defaultLimit;
-					const effectiveLimit = limit ?? DEFAULT_LIMIT;
-					const maxLinesToCollect = Math.min(effectiveLimit + leadingContext + trailingContext, DEFAULT_MAX_LINES);
-					const selectedLineLimit = effectiveLimit + leadingContext + trailingContext;
-					// Scale byte budget with line limit so the configured line count actually fits.
-					// Assume ~512 bytes/line average; never go below the shared default.
-					const maxBytesForRead = Math.max(DEFAULT_MAX_BYTES, maxLinesToCollect * 512);
-
-					const streamResult = await streamLinesFromFile(
-						absolutePath,
-						startLine,
-						maxLinesToCollect,
-						maxBytesForRead,
-						selectedLineLimit,
-						undefined, // plain-file read: deterministic and fast, never abort mid-read
-						{ includeTerminalNewline: rawSelector, stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES },
-					);
 
 					const {
 						lines: collectedLines,
@@ -1469,7 +1333,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 						firstLineByteLength,
 						reachedEof,
 						hasTrailingNewline,
-					} = streamResult;
+					} = window;
 
 					// Check if offset is out of bounds - return graceful message instead of throwing
 					if (requestedStart >= totalFileLines) {
@@ -1488,7 +1352,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 					// verbatim bytes for paste-back-into-tool workflows. Total byte/line
 					// counts in `truncation` keep reflecting the source, not the trimmed
 					// view — column truncation surfaces separately via `.limits()`.
-					const maxColumns = resolveOutputMaxColumns(this.session.settings);
+					const maxColumns = READ_MAX_COLUMNS;
 					// Column truncation is display-only. `collectedLines` MUST stay
 					// byte-for-byte with the on-disk content so the snapshot recorded
 					// below can be verified against the live file. Mutating it with
@@ -1517,12 +1381,16 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 						: await readBracketContextFullLines(absolutePath, fileSize);
 					const displayedEndLine = startLineDisplay + Math.max(0, displayLines.length - 1);
 
-					const selectedContent = displayLines.join("\n");
+					const selectedContent =
+						displayLines.join("\n") +
+						(rawSelector && displayLines.length > 0 && endsTerminated(window, startLine) ? "\n" : "");
 					const userLimitedLines = collectedLines.length;
 
 					const totalSelectedLines = totalFileLines - startLine;
 					const totalSelectedBytes = collectedBytes;
-					const wasTruncated = collectedLines.length < totalSelectedLines || stoppedByByteLimit;
+					// Raw output is pasted back, so a range shown whole gets no continuation notice.
+					const rawRangeComplete = rawSelector && limit !== undefined && collectedLines.length >= Math.min(limit, totalSelectedLines);
+					const wasTruncated = !rawRangeComplete && (collectedLines.length < totalSelectedLines || stoppedByByteLimit);
 					const firstLineExceedsLimit = firstLineByteLength !== undefined && firstLineByteLength > maxBytesForRead;
 
 					const truncation: TruncationResult = {
@@ -1547,7 +1415,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 						// full file and any anchor validates while the file is unchanged.
 						const isWholeFile = offset === undefined && limit === undefined && !wasTruncated;
 						const tag = isWholeFile
-							? getFileSnapshotStore(this.session).recordSnapshot(
+							? getEditStore(this.session).recordSnapshot(
 									canonicalSnapshotKey(absolutePath),
 									normalizeToLF(`${collectedLines.join("\n")}${hasTrailingNewline ? "\n" : ""}`),
 								)
@@ -1644,7 +1512,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 								totalFileLines: reachedEof ? totalFileLines : undefined,
 							},
 						};
-					} else if (startLine + userLimitedLines < totalFileLines || !reachedEof) {
+					} else if (!rawRangeComplete && (startLine + userLimitedLines < totalFileLines || !reachedEof)) {
 						const nextOffset = startLine + userLimitedLines + 1;
 
 						outputText = formatBracketAwareText() ?? formatText(truncation.content, startLineDisplay);
@@ -1807,331 +1675,6 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			conflictCount: entries.length,
 		};
 		return toolResult<ReadToolDetails>(details).text(summary).sourcePath(absolutePath).done();
-	}
-
-	#formatArtifactWorkflowNotice(artifact: ResolvedArtifactFile, artifactUrl: string): string {
-		const displayPath = shortenPath(artifact.path);
-		return `Artifact storage: ${displayPath} (${formatBytes(artifact.size)}). Use ${artifactUrl}:N-M to page, ${artifactUrl}:raw:N-M for verbatim chunks, and the artifact file path for search/copy workflows.`;
-	}
-
-	#formatRawArtifactBlockedNotice(artifact: ResolvedArtifactFile, artifactUrl: string): string {
-		const displayPath = shortenPath(artifact.path);
-		return `Unbounded raw read blocked for ${artifactUrl} (${formatBytes(
-			artifact.size,
-		)}). Reading the whole artifact verbatim can exhaust memory. Use ${artifactUrl}:raw:1-3000 for bounded verbatim chunks, ${artifactUrl}:1-3000 for numbered exploration, and the artifact file path for search/copy workflows: ${displayPath}`;
-	}
-
-	async #readArtifactFile(
-		url: InternalUrl,
-		parsedSel: ParsedSelector,
-		signal?: AbortSignal,
-	): Promise<AgentToolResult<ReadToolDetails>> {
-		const artifact = await resolveArtifactFile(url, {
-			cwd: this.session.cwd,
-			settings: this.session.settings,
-			signal,
-			localProtocolOptions: this.session.localProtocolOptions,
-			skills: this.session.skills,
-		});
-		const artifactUrl = `artifact://${artifact.id}`;
-		const details: ReadToolDetails = {
-			resolvedPath: artifact.path,
-			contentType: "text/plain",
-		};
-
-		if (parsedSel.kind === "raw" && artifact.size > MAX_ARTIFACT_RAW_INLINE_BYTES) {
-			return toolResult<ReadToolDetails>(details)
-				.text(this.#formatRawArtifactBlockedNotice(artifact, artifactUrl))
-				.sourcePath(artifact.path)
-				.sourceInternal(url.href)
-				.done();
-		}
-
-		const rawSelector = isRawSelector(parsedSel);
-		const displayMode = resolveFileDisplayMode(this.session, { raw: rawSelector, immutable: true });
-		if (isMultiRange(parsedSel) && parsedSel.kind === "lines") {
-			const read = await this.#readLocalFileMultiRange(
-				artifact.path,
-				parsedSel.ranges,
-				artifact.size,
-				parsedSel,
-				displayMode,
-				undefined,
-				signal,
-			);
-			if (read.displayContent) details.displayContent = read.displayContent;
-			let text = read.outputText;
-			if (!rawSelector && artifact.size > MAX_ARTIFACT_RAW_INLINE_BYTES) {
-				text = text
-					? `${text}\n\n[${this.#formatArtifactWorkflowNotice(artifact, artifactUrl)}]`
-					: this.#formatArtifactWorkflowNotice(artifact, artifactUrl);
-			}
-			const resultBuilder = toolResult<ReadToolDetails>(details)
-				.text(text)
-				.sourcePath(artifact.path)
-				.sourceInternal(url.href);
-			if (read.columnTruncated > 0) resultBuilder.limits({ columnMax: read.columnTruncated });
-			return resultBuilder.done();
-		}
-
-		const { offset, limit } = selToOffsetLimit(parsedSel);
-		const requestedStart = offset ? Math.max(0, offset - 1) : 0;
-		// Raw mode never adds context lines — see the plain-file range path.
-		const expandStart = !rawSelector && offset !== undefined && offset > 1;
-		const expandEnd = !rawSelector && limit !== undefined;
-		const leadingContext = expandStart ? Math.min(requestedStart, RANGE_LEADING_CONTEXT_LINES) : 0;
-		const trailingContext = expandEnd ? RANGE_TRAILING_CONTEXT_LINES : 0;
-		const startLine = requestedStart - leadingContext;
-		const startLineDisplay = startLine + 1;
-		const effectiveLimit = limit ?? this.#defaultLimit;
-		const maxLinesToCollect = Math.min(effectiveLimit + leadingContext + trailingContext, DEFAULT_MAX_LINES);
-		const selectedLineLimit = effectiveLimit + leadingContext + trailingContext;
-		const maxBytesForRead = Math.max(DEFAULT_MAX_BYTES, maxLinesToCollect * 512);
-		const streamResult = await streamLinesFromFile(
-			artifact.path,
-			startLine,
-			maxLinesToCollect,
-			maxBytesForRead,
-			selectedLineLimit,
-			signal,
-			{ includeTerminalNewline: rawSelector, stopScanAfterCollect: artifact.size > SNAPSHOT_MAX_BYTES },
-		);
-		const {
-			lines: collectedLines,
-			totalFileLines,
-			collectedBytes,
-			stoppedByByteLimit,
-			firstLinePreview,
-			firstLineByteLength,
-			reachedEof,
-		} = streamResult;
-
-		if (requestedStart >= totalFileLines) {
-			const suggestion =
-				totalFileLines === 0
-					? "The artifact is empty."
-					: `Use ${artifactUrl}:1 to read from the start, or ${artifactUrl}:${totalFileLines} to read the last line.`;
-			return toolResult<ReadToolDetails>(details)
-				.text(`Line ${requestedStart + 1} is beyond end of artifact (${totalFileLines} lines total). ${suggestion}`)
-				.sourcePath(artifact.path)
-				.sourceInternal(url.href)
-				.done();
-		}
-
-		const shouldAddLineNumbers = rawSelector ? false : displayMode.hashLines ? false : displayMode.lineNumbers;
-		const selectedContent = collectedLines.join("\n");
-		const totalSelectedLines = totalFileLines - startLine;
-		const wasTruncated = collectedLines.length < totalSelectedLines || stoppedByByteLimit;
-		const firstLineExceedsLimit = firstLineByteLength !== undefined && firstLineByteLength > maxBytesForRead;
-		const truncation: TruncationResult = {
-			content: selectedContent,
-			truncated: wasTruncated,
-			truncatedBy: stoppedByByteLimit ? "bytes" : wasTruncated ? "lines" : undefined,
-			totalLines: totalSelectedLines,
-			totalBytes: collectedBytes,
-			outputLines: collectedLines.length,
-			outputBytes: collectedBytes,
-			lastLinePartial: false,
-			firstLineExceedsLimit,
-		};
-
-		let displayContent: { text: string; startLine: number; lineNumbers?: Array<number | null> } | undefined;
-		const formatText = (text: string, startNum: number): string => {
-			const lineCount = countTextLines(text);
-			displayContent = {
-				text,
-				startLine: startNum,
-				lineNumbers: Array.from({ length: lineCount }, (_, i) => startNum + i),
-			};
-			return formatTextWithMode(text, startNum, false, shouldAddLineNumbers);
-		};
-
-		let outputText: string;
-		let truncationInfo:
-			| { result: TruncationResult; options: { direction: "head"; startLine?: number; totalFileLines?: number } }
-			| undefined;
-		if (truncation.firstLineExceedsLimit) {
-			const firstLineBytes = firstLineByteLength ?? 0;
-			const snippet = firstLinePreview ?? { text: "", bytes: 0 };
-			outputText =
-				snippet.text.length > 0
-					? formatText(snippet.text, startLineDisplay)
-					: `[Line ${startLineDisplay} is ${formatBytes(
-							firstLineBytes,
-						)}, exceeds ${formatBytes(maxBytesForRead)} limit. Unable to display a valid UTF-8 snippet.]`;
-			truncationInfo = {
-				result: truncation,
-				options: {
-					direction: "head",
-					startLine: startLineDisplay,
-					totalFileLines: reachedEof ? totalFileLines : undefined,
-				},
-			};
-		} else {
-			outputText = formatText(truncation.content, startLineDisplay);
-			if (truncation.truncated) {
-				truncationInfo = {
-					result: truncation,
-					options: {
-						direction: "head",
-						startLine: startLineDisplay,
-						totalFileLines: reachedEof ? totalFileLines : undefined,
-					},
-				};
-			} else if (startLine + collectedLines.length < totalFileLines || !reachedEof) {
-				const nextOffset = startLine + collectedLines.length + 1;
-				outputText += reachedEof
-					? `\n\n[${totalFileLines - (startLine + collectedLines.length)} more lines in artifact. Use ${artifactUrl}:${nextOffset} to continue]`
-					: `\n\n[More lines in artifact (${formatBytes(artifact.size)} total; not scanned to EOF). Use ${artifactUrl}:${nextOffset} to continue]`;
-			}
-		}
-
-		if (!rawSelector && artifact.size > MAX_ARTIFACT_RAW_INLINE_BYTES) {
-			outputText += `\n\n[${this.#formatArtifactWorkflowNotice(artifact, artifactUrl)}]`;
-		}
-		if (reachedEof) details.totalLines = totalFileLines;
-		if (displayContent) details.displayContent = displayContent;
-		if (truncationInfo) details.truncation = truncationInfo.result;
-		const resultBuilder = toolResult<ReadToolDetails>(details)
-			.text(outputText)
-			.sourcePath(artifact.path)
-			.sourceInternal(url.href);
-		if (truncationInfo) resultBuilder.truncation(truncationInfo.result, truncationInfo.options);
-		return resultBuilder.done();
-	}
-
-	/**
-	 * Handle internal URLs (agent://, artifact://, memory://, skill://, rule://, local://, mcp://).
-	 * Supports pagination via offset/limit but rejects them when query extraction is used.
-	 */
-	async #handleInternalUrl(
-		url: string,
-		parsedSel: ParsedSelector,
-		signal?: AbortSignal,
-	): Promise<AgentToolResult<ReadToolDetails>> {
-		const internalRouter = InternalUrlRouter.instance();
-
-		// Check if URL has query extraction (agent:// only).
-		// Use parseInternalUrl which handles colons in host (namespaced skills).
-		let urlMeta: InternalUrl;
-		try {
-			urlMeta = parseInternalUrl(url);
-		} catch (e) {
-			throw new ToolError(e instanceof Error ? e.message : String(e));
-		}
-		const scheme = urlMeta.protocol.replace(/:$/, "").toLowerCase();
-		let hasExtraction = false;
-		if (scheme === "agent") {
-			const hasPathExtraction = urlMeta.pathname && urlMeta.pathname !== "/" && urlMeta.pathname !== "";
-			const queryParam = urlMeta.searchParams.get("q");
-			const hasQueryExtraction = queryParam !== null && queryParam !== "";
-			hasExtraction = hasPathExtraction || hasQueryExtraction;
-		}
-		if (scheme === "artifact") {
-			return this.#readArtifactFile(urlMeta, parsedSel, signal);
-		}
-
-		// local:// files are real on-disk paths. Route image targets straight to
-		// the OMP image read path (拍板#22) before the text-only resource contract
-		// UTF-8 decodes the binary into mojibake. Non-images, directories,
-		// listings, and any resolution failure return quietly, so the text path
-		// below reproduces the router's not-found / symlink-escape behavior
-		// unchanged.
-		if (scheme === "local") {
-			const localImage = await this.#loadLocalImageUrl(urlMeta, signal);
-			if (localImage) return localImage;
-		}
-
-		// Reject line selectors when query extraction is used
-		if (hasExtraction && parsedSel.kind !== "none" && parsedSel.kind !== "raw") {
-			throw new ToolError("Cannot combine query extraction with line selectors");
-		}
-
-		// Resolve the internal URL
-		const resource = await internalRouter.resolve(url, {
-			cwd: this.session.cwd,
-			settings: this.session.settings,
-			signal,
-			localProtocolOptions: this.session.localProtocolOptions,
-			skills: this.session.skills,
-			xd: {
-				read: async name => {
-					if (name === REPORT_ISSUE_DEVICE_NAME) return reportIssueDeviceUsage();
-					if (name && isResolutionDeviceName(name)) return resolutionDeviceUsage(name);
-					throw new ToolError(
-						name
-							? `Unknown xd:// device '${name}'.`
-							: "No xd:// tools are mounted in this session.",
-					);
-				},
-			},
-		});
-		const details: ReadToolDetails = { resolvedPath: resource.sourcePath, contentType: resource.contentType };
-
-		// If extraction was used, return directly (no pagination)
-		if (hasExtraction) {
-			return toolResult(details).text(resource.content).sourceInternal(url).done();
-		}
-
-		const raw = isRawSelector(parsedSel);
-		if (isMultiRange(parsedSel) && parsedSel.kind === "lines") {
-			return buildInMemoryMultiRangeResult(this.session, resource.content, parsedSel.ranges, {
-				details,
-				sourcePath: resource.sourcePath,
-				sourceInternal: url,
-				entityLabel: "resource",
-				immutable: resource.immutable,
-				raw,
-			});
-		}
-
-		const { offset, limit } = selToOffsetLimit(parsedSel);
-		return buildInMemoryTextResult(this.session, resource.content, offset, limit, {
-			details,
-			sourcePath: resource.sourcePath,
-			sourceInternal: url,
-			entityLabel: "resource",
-			ignoreResultLimits: scheme === "skill",
-			immutable: resource.immutable,
-			raw,
-		});
-	}
-
-	/**
-	 * Resolve `local://` image targets to the OMP image read path (拍板#22).
-	 * Resolves the URL to its real on-disk path with the same realpath +
-	 * containment checks as {@link LocalProtocolHandler.resolve} (via
-	 * `resolveLocalUrlToFile`). Non-images, directories, listings, and any
-	 * resolution failure return quietly so the caller falls back to normal
-	 * text resolution, which reproduces the router's errors.
-	 */
-	async #loadLocalImageUrl(url: InternalUrl, signal?: AbortSignal): Promise<AgentToolResult<ReadToolDetails> | undefined> {
-		let file: { path: string; size: number } | null;
-		try {
-			file = await resolveLocalUrlToFile(url, {
-				cwd: this.session.cwd,
-				settings: this.session.settings,
-				signal,
-				localProtocolOptions: this.session.localProtocolOptions,
-			});
-		} catch {
-			// Not found / containment escape / no session — let the text path
-			// surface the router's canonical error.
-			return undefined;
-		}
-		if (!file) return undefined;
-
-		const imageMetadata = await readImageMetadata(file.path);
-		if (!imageMetadata?.mimeType) return undefined;
-
-		return this.#loadImageContent({
-			readPath: file.path,
-			absolutePath: file.path,
-			mimeType: imageMetadata.mimeType,
-			imageMetadata,
-			fileSize: file.size,
-			displayPath: formatPathRelativeToCwd(file.path, this.session.cwd),
-		});
 	}
 
 	/** Read directory contents as a formatted listing */

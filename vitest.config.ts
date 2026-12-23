@@ -15,11 +15,6 @@ export default defineConfig({
       'bun': SHIM('src/tools/shared/bun-named-shim.ts'),
       'bun:ffi': SHIM('src/tools/shared/bun-ffi-shim.ts'),
       'bun:sqlite': SHIM('src/tools/shared/bun-sqlite-shim.ts'),
-      // OMP tests import { describe, expect, it } from "bun:test" (verbatim
-      // copies); map them onto vitest so the originals run unmodified.
-      'bun:test': SHIM('tests/bun-test-shim.ts'),
-      'node:fs/promises': SHIM('src/tools/shared/fs-promises-shim.ts'),
-      '@oh-my-pi/hashline': SHIM('src/tools/hashline/native/index.ts'),
     },
   },
   plugins: [
@@ -33,8 +28,7 @@ export default defineConfig({
     },
   ],
   define: {
-    // Bun/vitest: pi-ai reads import.meta.dir at module load (Node supports
-    // it natively; vite rewrites import.meta in transformed modules).
+    // The pi-natives loader reads it; vite rewrites `import.meta` in inlined modules.
     'import.meta.dir': JSON.stringify(process.cwd()),
   },
   test: {
@@ -51,8 +45,6 @@ export default defineConfig({
       'tests/boot/**/*.spec.ts',
       // 测试支持件（假 LLM 服务、harness）自己的自检。
       'tests/support/**/*.spec.ts',
-      // OMP's own hashline test suite (migrated under tests/hashline).
-      'tests/hashline/*.test.ts',
     ],
     testTimeout: 60_000,
     // OMP tool code (Bun-origin) needs the Bun global before any module

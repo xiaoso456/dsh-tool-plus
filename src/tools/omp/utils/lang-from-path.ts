@@ -196,11 +196,6 @@ function themeExtensionKey(filePath: string): string {
 	return extBeg !== -1 ? filePath.slice(extBeg + 1).toLowerCase() : filePath.toLowerCase();
 }
 
-function lspExtensionKey(filePath: string): string {
-	const ext = path.extname(filePath).toLowerCase();
-	return ext.startsWith(".") ? ext.slice(1) : "";
-}
-
 /**
  * Language id for syntax highlighting and UI (icons, read tool), or undefined if unknown.
  */
@@ -222,30 +217,4 @@ export function getLanguageFromPath(filePath: string): string | undefined {
 
 export function isMarkdownPath(filePath: string): boolean {
 	return getLanguageFromPath(filePath) === "markdown";
-}
-
-/**
- * LSP language identifier; falls back to `plaintext`.
- */
-export function detectLanguageId(filePath: string): string {
-	const baseName = path.basename(filePath).toLowerCase();
-	if (baseName === "dockerfile" || baseName.startsWith("dockerfile.") || baseName === "containerfile") {
-		return "dockerfile";
-	}
-	if (baseName === ".emacs") {
-		return "emacs-lisp";
-	}
-	if (baseName === "makefile" || baseName === "gnumakefile") {
-		return "makefile";
-	}
-	if (baseName === "justfile") {
-		return "just";
-	}
-
-	const lspExt = lspExtensionKey(filePath);
-	if (baseName === "cmakelists.txt" || lspExt === "cmake") {
-		return "cmake";
-	}
-
-	return EXTENSION_LANG[lspExt]?.[1] ?? "plaintext";
 }

@@ -5,16 +5,16 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import {
   COMMAND_DEBUG_ENDPOINT,
   COMMAND_ENV_ENDPOINT,
-  TOOL_PLUS_RPC_CHANNEL,
   type CommandDebugRunResult,
   type CommandDebugValue,
   type CommandEntryValue,
   type CommandEnvValue,
   type CommandProbeValue,
-} from '../tools/shared/browser-rpc-channel.ts'
+} from '../rpc/commands.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
 

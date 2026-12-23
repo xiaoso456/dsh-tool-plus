@@ -6,12 +6,12 @@
  * 语义基线（dsh 0.1.7 起，别再按旧目录机制理解）：
  * - 预设是 profile 配置里的一条 `@deepseek-ai/dsh-agent-preset` 声明行；
  * - "没被改动过" = 这一行在 profile 补丁里**没有** `config`（`customized === false`）；
- * - 三个动作：`upgrade` 只禁冲突行、`align` 用所选模板整份替换 plugins、
- *   `revert` 删掉覆盖回落到随包声明；
+ * - 四个动作：`rebase` 按当前官方声明重新派生、`upgrade` 只禁冲突行、
+ *   `align` 用所选模板整份替换 plugins、`revert` 删掉覆盖回落到随包声明；
  * - 本插件只**声明**两个预设（{@link BUNDLED_PRESET_IDS}）；别的 preset 归别人，
  *   面板最多替它修冲突行，不改它的内容。
  *
- * 类型与端点名直接取自共享契约模块 `src/tools/shared/browser-rpc-channel.ts`
+ * 类型与端点名直接取自共享契约模块 `src/rpc/presets.ts`
  * （两半同一个来源，客户端这一侧不复制一份会漂移的定义）。
  * @module @xiaoso/dsh-tool-plus/client/preset-panel
  */
@@ -19,53 +19,13 @@
 import { OFFICIAL_BASE_OF } from '../presets/rebase.ts'
 import {
   BUNDLED_PRESET_IDS,
-  PRESET_ACTION_ENDPOINT,
-  PRESET_COMPARE_ENDPOINT,
-  PRESET_STATUS_ENDPOINT,
-  type PresetCompareValue,
-  type PresetTemplateValue,
-  type PresetActionValue,
   type PresetActionResultValue,
-  type PresetChangeValue,
-  type PresetDeltaValue,
-  type PresetSourceValue,
-  type PresetStatusListValue,
+  type PresetActionValue,
+  type PresetCompareValue,
   type PresetStatusValue,
-} from '../tools/shared/browser-rpc-channel.ts'
+  type PresetTemplateValue,
+} from '../rpc/presets.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
-
-/** Re-exported so the panel's tests and callers keep one import site. */
-export { BUNDLED_PRESET_IDS }
-
-/** 端点名（共享契约常量，见模块注释）。 */
-export { PRESET_ACTION_ENDPOINT, PRESET_COMPARE_ENDPOINT, PRESET_STATUS_ENDPOINT }
-
-/** 预设来源：本插件声明的 / 别人声明的。 */
-export type PresetSource = PresetSourceValue
-
-/** 一个预设的完整状态（`presets/status` 的一项）。 */
-export type PresetStatus = PresetStatusValue
-
-/** `presets/status` 的返回值。 */
-export type PresetStatusResult = PresetStatusListValue
-
-/** 一个预设动作：`upgrade` 只禁冲突行；`align` 整份对齐模板；`revert` 回落到随包声明。 */
-export type PresetAction = PresetActionValue
-
-/** 与随包声明的一处具体差异。 */
-export type PresetDelta = PresetDeltaValue
-
-/** 可选模板（面板"对比模板"下拉的一项）。 */
-export type PresetTemplate = PresetTemplateValue
-
-/** 一次比较的结果（两个状态点 + 弹窗的全部数据）。 */
-export type PresetCompare = PresetCompareValue
-
-/** 改写产生的一处改动。 */
-export type PresetActionChange = PresetChangeValue
-
-/** `presets/apply` 的返回值。 */
-export type PresetActionResult = PresetActionResultValue
 
 /**
  * 官方工具行 id → 面向使用者的名字。id 是内部标识，不直接出现在界面上；
@@ -79,29 +39,24 @@ const CONFLICT_NAME_KEYS: Record<string, BashPlusLocaleKey> = {
 }
 
 /**
- * 下拉里一次只看一个预设时的默认选中项：随包的那份（{@link BUNDLED_PRESET_IDS}
- * 的第一项）在场就选它，否则退清单第一项；空清单返回 undefined。
- */
-export function initialPresetId(presets: readonly PresetStatus[]): string | undefined {
-  const preferred = BUNDLED_PRESET_IDS.find(id => presets.some(preset => preset.id === id))
-  return preferred ?? presets[0]?.id
-}
-
-/**
- * 当前选中项在重拉状态后可能已经消失（声明被移除、roster 变化）：仍在场就保留，
- * 否则回落到 {@link initialPresetId}，避免下拉指向一个不存在的选项。
+ * 选中的预设：手动选过且仍在场就用它（重拉状态后它可能已经消失），否则选随包的
+ * 第一份，再退清单第一项。
  */
 export function resolveSelectedPresetId(
-  presets: readonly PresetStatus[],
+  presets: readonly PresetStatusValue[],
   current: string | undefined,
 ): string | undefined {
-  if (current !== undefined && presets.some(preset => preset.id === current)) return current
-  return initialPresetId(presets)
+  return firstPresent(presets, [current, ...BUNDLED_PRESET_IDS])
 }
 
-/** 下拉选项文案：优先展示 name（声明里的显示名），缺了就退 id。 */
-export function presetOptionLabel(preset: PresetStatus): string {
-  return preset.name !== undefined && preset.name !== '' ? preset.name : preset.id
+/** 按优先级取第一个仍在清单里的 id；都不在就退清单第一项，空清单返回 undefined。 */
+function firstPresent(items: readonly { id: string }[], preferred: readonly (string | undefined)[]): string | undefined {
+  return preferred.find(id => items.some(item => item.id === id)) ?? items[0]?.id
+}
+
+/** 下拉选项文案：优先展示声明里的显示名，缺了就退 id。 */
+export function presetLabel({ id, name }: { id: string; name?: string }): string {
+  return name || id
 }
 
 /**
@@ -151,7 +106,7 @@ export function presetCompareIndicator(
 ): PresetIndicator {
   if (compare === null) return { tone: 'warn', label: t('presetCompareLoading') }
   if (compare.status === 'unreadable') return { tone: 'error', label: t('presetCompareError') }
-  if (compare.identical) return { tone: 'ok', label: t('presetCompareOk') }
+  if (compare.items.length === 0) return { tone: 'ok', label: t('presetCompareOk') }
   return {
     tone: 'warn',
     label: t('presetCompareWarn').replace('{count}', String(compare.items.length)),
@@ -198,11 +153,6 @@ export function presetDiffRows(
   })
 }
 
-/** 模板下拉的选项文案：优先显示模板自报的名字，缺了退 id。 */
-export function presetTemplateLabel(template: PresetTemplate): string {
-  return template.name !== undefined && template.name !== '' ? template.name : template.id
-}
-
 /**
  * 选中的模板：①手动选过且仍在场就用它；②否则选与当前预设**同名**的那份
  * （`tool-plus-ptc` 就该比 `tool-plus-ptc`）；③再退随包的第一份
@@ -214,14 +164,11 @@ export function presetTemplateLabel(template: PresetTemplate): string {
  * @returns 选中的模板 id。
  */
 export function resolveSelectedTemplateId(
-  templates: readonly PresetTemplate[],
+  templates: readonly PresetTemplateValue[],
   current: string | undefined,
   presetId: string | undefined,
 ): string | undefined {
-  if (current !== undefined && templates.some(template => template.id === current)) return current
-  if (presetId !== undefined && templates.some(template => template.id === presetId)) return presetId
-  const preferred = BUNDLED_PRESET_IDS.find(id => templates.some(template => template.id === id))
-  return preferred ?? templates[0]?.id
+  return firstPresent(templates, [current, presetId, ...BUNDLED_PRESET_IDS])
 }
 
 /**
@@ -234,7 +181,7 @@ export function resolveSelectedTemplateId(
  */
 export function presetNotes(
   t: (key: BashPlusLocaleKey) => string,
-  status: PresetStatus,
+  status: PresetStatusValue,
   writable = true,
 ): string[] {
   const notes: string[] = []
@@ -264,7 +211,7 @@ export function presetNotes(
  * @param writable - 本部署有没有可编辑的 profile。
  * @returns 动作清单。
  */
-export function presetActions(status: PresetStatus, writable = true): PresetAction[] {
+export function presetActions(status: PresetStatusValue, writable = true): PresetActionValue[] {
   if (!writable || status.entryId === undefined) return []
   if (status.source === 'other') return status.unrecognized ? [] : ['upgrade']
   if (status.unrecognized) return status.customized ? ['rebase', 'align', 'revert'] : ['rebase', 'align']
@@ -274,7 +221,7 @@ export function presetActions(status: PresetStatus, writable = true): PresetActi
 /** 动作按钮文案。 */
 export function presetActionText(
   t: (key: BashPlusLocaleKey) => string,
-  action: PresetAction,
+  action: PresetActionValue,
 ): string {
   if (action === 'rebase') return t('presetActionRebase')
   if (action === 'align') return t('presetActionAlign')
@@ -288,7 +235,7 @@ function officialLabelOf(presetId: string): string {
 }
 
 /** 需要二次确认的动作：会动到用户已有内容的动作（跟随官方会整份重派生，同样需要确认）。 */
-export function presetActionNeedsConfirm(action: PresetAction): boolean {
+export function presetActionNeedsConfirm(action: PresetActionValue): boolean {
   return action === 'rebase' || action === 'align' || action === 'revert'
 }
 
@@ -303,8 +250,8 @@ export function presetActionNeedsConfirm(action: PresetAction): boolean {
  */
 export function presetActionHint(
   t: (key: BashPlusLocaleKey) => string,
-  action: PresetAction,
-  status: PresetStatus,
+  action: PresetActionValue,
+  status: PresetStatusValue,
   templateLabel: string,
 ): string {
   const fill = (key: BashPlusLocaleKey, values: Record<string, string>): string => {
@@ -341,8 +288,8 @@ export function presetConflictNames(t: (key: BashPlusLocaleKey) => string, confl
  */
 export function presetConfirmText(
   t: (key: BashPlusLocaleKey) => string,
-  status: PresetStatus,
-  action: PresetAction,
+  status: PresetStatusValue,
+  action: PresetActionValue,
   templateLabel: string,
 ): string {
   if (action === 'revert') return t('presetConfirmRevert')
@@ -360,7 +307,7 @@ export function presetConfirmText(
  * @param status - 该预设状态。
  * @returns 摘要文案，或 null（无需渲染）。
  */
-export function presetPendingText(t: (key: BashPlusLocaleKey) => string, status: PresetStatus): string | null {
+export function presetPendingText(t: (key: BashPlusLocaleKey) => string, status: PresetStatusValue): string | null {
   if (status.source === 'ours' && status.entryId === undefined) return null
   if (status.unrecognized) return t('presetPendingBroken')
   if (status.conflicts.length === 0) return null
@@ -384,8 +331,8 @@ export function presetPendingText(t: (key: BashPlusLocaleKey) => string, status:
  */
 export function presetResultText(
   t: (key: BashPlusLocaleKey) => string,
-  result: PresetActionResult,
-  action: PresetAction,
+  result: PresetActionResultValue,
+  action: PresetActionValue,
 ): string {
   if (!result.ok) {
     return t('presetResultFailed').replace('{reason}', result.reason ?? t('presetFailUnknown'))
@@ -402,7 +349,7 @@ export function presetResultText(
   } else {
     lines.push(t('presetResultDone').replace('{count}', String(result.changes.length)))
     if (result.changes.length > 0) {
-      const names = presetConflictNames(t, result.changes.map(change => change.id))
+      const names = presetConflictNames(t, result.changes)
       lines.push(t('presetResultRows').replace('{rows}', names.join(t('presetListSeparator'))))
     }
   }

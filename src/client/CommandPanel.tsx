@@ -12,16 +12,16 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import {
   COMMAND_APPLY_ENDPOINT,
   COMMAND_LIST_ENDPOINT,
   COMMAND_PROBE_ENDPOINT,
-  TOOL_PLUS_RPC_CHANNEL,
   type CommandApplyValue,
   type CommandEntryValue,
   type CommandListValue,
   type CommandProbeValue,
-} from '../tools/shared/browser-rpc-channel.ts'
+} from '../rpc/commands.ts'
 import { CommandDebugger, ShellEnvView } from './CommandDebugger.tsx'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
@@ -790,7 +790,6 @@ export function CommandPanel(props: { t: Translate; writable: boolean; variant?:
       : mode === 'system' ? (selectedEntry.systemPath ?? t('cmdModeSystem'))
         : mode === 'function' ? t('cmdActiveFunction')
           : t('cmdModeBuiltin')
-  const currentMode: 'builtin' | 'system' | 'custom' | 'function' = selectedEntry === null ? 'builtin' : modeOf(selectedEntry)
 
   // 进场走 transition：第一帧必须真的画在初始态，第二帧再放开，否则浏览器会把
   // 「初始态 → 终态」合并成一帧，动画根本不播。减弱动效下直接跳过。

@@ -12,46 +12,24 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-fs'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
+import { editDescription } from '@oh-my-pi/pi-natives'
 import type { RuntimeConfig } from '../../../config/settings.ts'
+import { createFileMutations } from '../../bridge/file-mutations.ts'
+import { createOmpSession } from '../../bridge/session.ts'
 import type { CardDiffHunk } from '../../../web/contract.ts'
 import { projectEditCardMeta } from '../../../web/host/edit.ts'
-import { editDescription } from '../../hashline/native/index.ts'
-import { DEFAULT_FUZZY_THRESHOLD } from '../../omp/edit/native-policy.ts'
-import { Settings } from '../../omp/config/settings.ts'
-import { getDefault } from '../../omp/config/settings-schema.ts'
 import { executeNativeEdit } from '../../omp/edit/native-execute.ts'
-import type { ToolSession } from '../../omp/tools/index.ts'
-import { writethroughNoop } from '../../omp/tools/writethrough.ts'
 import type { EditMode } from '../../omp/utils/edit-mode.ts'
-import {
-  renderOmpPrompt,
-  sanitizeApplyPatchPrompt,
-  sanitizeHashlinePrompt,
-  sanitizePatchPrompt,
-  sanitizeReplacePrompt,
-  sanitizeSloppyPrompt,
-} from '../../shared/omp-prompt.ts'
-import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
+import { type PromptAdaptation, renderOmpPrompt } from '../../shared/omp-prompt.ts'
 import { normalizeWindowsUnixTmpPath } from '../../shared/windows-tmp-path.ts'
-import { createWriteChannel } from '../../omp/tools/write-channel.ts'
 
-/** All 5 OMP edit mode descriptions sourced directly from `@oh-my-pi/pi-natives`. */
-export const EDIT_MODE_DESCRIPTIONS: Record<EditMode, string> = {
-  replace: renderOmpPrompt(sanitizeReplacePrompt(editDescription('replace')), {}),
-  patch: renderOmpPrompt(sanitizePatchPrompt(editDescription('patch')), {}),
-  apply_patch: renderOmpPrompt(sanitizeApplyPatchPrompt(editDescription('apply_patch')), {}),
-  hashline: renderOmpPrompt(sanitizeHashlinePrompt(editDescription('hashline')), {}),
-  sloppy: renderOmpPrompt(sanitizeSloppyPrompt(editDescription('sloppy')), {}),
-}
-
-/** `replace` description suffix referencing `ast_edit`; stripped when AST editing is disabled. */
-const AST_EDIT_HINT = '; `ast_edit` for structure-aware codemods'
-
+/** The native description of `mode`, naming only tools DSH has registered. */
 function editDescriptionForMode(mode: EditMode, astEditEnabled: boolean): string {
-  const description = EDIT_MODE_DESCRIPTIONS[mode] ?? EDIT_MODE_DESCRIPTIONS.replace
-  if (mode !== 'replace' || astEditEnabled) return description
-  return description.replace(AST_EDIT_HINT, '')
+  const adapt: PromptAdaptation[] = []
+  // The tool is always called `edit` here, whatever the mode.
+  if (mode === 'apply_patch') adapt.push(['call `apply_patch` directly', 'call `edit` directly'])
+  if (mode === 'replace' && !astEditEnabled) adapt.push(['; `ast_edit` for structure-aware codemods', ''])
+  return renderOmpPrompt(editDescription(mode), { adapt })
 }
 
 /** Expose only the active edit mode's parameter table. */
@@ -98,39 +76,10 @@ function editParametersForMode(mode: EditMode): Record<string, any> {
   }
 }
 
-function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
-  const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
-  const settings = new Settings(cfg, getDefault)
-  const session: ToolSession = { cwd, settings, hasEditTool: true }
-  attachOmpSessionState(session, exec?.agent?.session)
-  return session
-}
-
-function toText(result: AgentToolResult<any>): string {
-  const text = result.content
-    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
-    .map(block => block.text)
-    .join('\n')
-  if (result.isError) {
-    throw new Error(text || 'edit failed')
-  }
-  return text
-}
-
 /** DSH edit tool output shape (mirrors output.schema). */
 export interface EditToolOutput {
   text: string
   diffs?: CardDiffHunk[]
-}
-
-function withEditCard(result: AgentToolResult<any>, text: string): EditToolOutput {
-  const diffs = projectEditCardMeta(result.details)?.diffs
-  return diffs === undefined ? { text } : { text, diffs }
-}
-
-/** Resolve explicit numeric fuzzyThreshold (allowing 0/negative); fall back to engine default 0.95. */
-export function resolveFuzzyThreshold(raw: unknown): number {
-  return typeof raw === 'number' ? raw : DEFAULT_FUZZY_THRESHOLD
 }
 
 const APPLY_PATCH_RE = /^\s*\*\*\* Begin Patch/
@@ -141,10 +90,7 @@ function resolveInputMode(input: string, configuredMode: EditMode): 'apply_patch
   if (APPLY_PATCH_RE.test(input)) return 'apply_patch'
   if (SLOPPY_PATCH_RE.test(input)) return 'sloppy'
   if (HASHLINE_HEADER_RE.test(input)) return 'hashline'
-  if (configuredMode === 'apply_patch' || configuredMode === 'sloppy' || configuredMode === 'hashline') {
-    return configuredMode
-  }
-  return 'hashline'
+  return configuredMode === 'apply_patch' || configuredMode === 'sloppy' ? configuredMode : 'hashline'
 }
 
 interface ResolvedEditCall {
@@ -203,23 +149,19 @@ export async function executeEditTool(
   args: any,
   ctx: Context | null,
 ): Promise<EditToolOutput> {
-  const session = createToolSession(exec, cfg)
-  const writethrough = ctx ? createWriteChannel(ctx, exec, cfg) : writethroughNoop
-  const configuredMode = (cfg.editMode ?? 'replace') as EditMode
+  const session = createOmpSession(exec, cfg)
+  const configuredMode = cfg.editMode
 
-  try {
-    const { mode, payload } = resolveEditCall(args, configuredMode)
-    const result = await executeNativeEdit({
-      session,
-      mode,
-      args: payload,
-      signal: exec?.signal,
-      writethrough,
-    })
-    return withEditCard(result, toText(result))
-  } finally {
-    persistOmpSessionState(exec?.agent?.session, session)
-  }
+  const { mode, payload } = resolveEditCall(args, configuredMode)
+  const { text, files } = await executeNativeEdit({
+    session,
+    mode,
+    args: payload,
+    signal: exec?.signal,
+    mutations: createFileMutations(ctx, exec, cfg),
+  })
+  const diffs = projectEditCardMeta(files)?.diffs
+  return diffs === undefined ? { text } : { text, diffs }
 }
 
 /**
@@ -229,7 +171,7 @@ export async function executeEditTool(
  */
 export function registerEdit(ctx: Context, getConfig: () => RuntimeConfig): () => void {
   const cfg = getConfig()
-  const editMode = (cfg.editMode ?? 'replace') as EditMode
+  const editMode = cfg.editMode
   return ctx.tools.register(defineTool({
     name: 'edit',
     description: editDescriptionForMode(editMode, cfg.astEditEnabled),

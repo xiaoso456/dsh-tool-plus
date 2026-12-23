@@ -24,27 +24,16 @@ import { findOnPath } from '../shared/which.ts'
  * cmd.exe — it never fails.
  *
  * Search order:
- * 1. Git for Windows install roots (machine + per-user installers)
- * 2. scoop installs — scoop's git manifest sets GIT_INSTALL_ROOT and shims
- *    sh.exe/git.exe but never bash.exe, so PATH lookup alone misses it
- * 3. bash.exe on PATH (Cygwin, MSYS2, ...)
- * 4. sh.exe on PATH (Git for Windows' sh.exe is bash; prefer a sibling
+ * 1. {@link candidateGitRoots}, the same installs whose directories go on PATH
+ * 2. bash.exe on PATH (Cygwin, MSYS2, ...)
+ * 3. sh.exe on PATH (Git for Windows' sh.exe is bash; prefer a sibling
  *    bash.exe when present)
- * 5. cmd.exe from ComSpec
+ * 4. cmd.exe from ComSpec
  *
  * Exported for tests; `env` overrides process.env-based discovery.
  */
 export function resolveWindowsShell(env: NodeJS.ProcessEnv = process.env): string {
-  const gitRoots = [
-    env.ProgramFiles && path.join(env.ProgramFiles, 'Git'),
-    env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)'], 'Git'),
-    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'Git'),
-    env.GIT_INSTALL_ROOT,
-    env.SCOOP && path.join(env.SCOOP, 'apps', 'git', 'current'),
-    env.USERPROFILE && path.join(env.USERPROFILE, 'scoop', 'apps', 'git', 'current'),
-  ]
-  for (const root of gitRoots) {
-    if (!root) continue
+  for (const root of candidateGitRoots(env)) {
     const candidate = path.join(root, 'bin', 'bash.exe')
     if (fs.existsSync(candidate)) return candidate
   }
@@ -70,7 +59,7 @@ export function resolveWindowsShell(env: NodeJS.ProcessEnv = process.env): strin
  * True for Windows' WSL relay stub and the Microsoft Store shim — both are
  * named `bash.exe` but cannot run POSIX commands (issue #5).
  */
-export function isWslBashStub(bashPath: string): boolean {
+function isWslBashStub(bashPath: string): boolean {
   const normalized = bashPath.replace(/[\\/]+/g, '/').toLowerCase()
   if (!normalized.endsWith('/bash.exe')) return false
   return normalized.endsWith('/windows/system32/bash.exe') || normalized.includes('/windowsapps/')
@@ -84,7 +73,10 @@ export interface GitBashDirs {
   usrBin?: string
 }
 
-/** Env-derived Git install candidates, most specific first. */
+/**
+ * Env-derived Git install candidates, most specific first. Scoop shims sh.exe
+ * and git.exe but never bash.exe, so a PATH lookup alone would miss it.
+ */
 function candidateGitRoots(env: NodeJS.ProcessEnv): string[] {
   return [
     env.GIT_INSTALL_ROOT,
@@ -97,7 +89,7 @@ function candidateGitRoots(env: NodeJS.ProcessEnv): string[] {
 }
 
 /** Derive the install root from a `git.exe` path (ported from pi-shell windows.rs). */
-export function gitRootFromBinary(gitPath: string): string | undefined {
+function gitRootFromBinary(gitPath: string): string | undefined {
   const parent = path.dirname(gitPath)
   const parentName = path.basename(parent).toLowerCase()
   if (parentName === 'cmd') return path.dirname(parent)

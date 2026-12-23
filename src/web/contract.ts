@@ -260,15 +260,6 @@ export type TerminalBackgroundCardMeta = {
 /** `bash` metadata: the run state the terminal card's status pill needs. */
 export type TerminalCardMeta = TerminalForegroundCardMeta | TerminalBackgroundCardMeta
 
-/** Any card metadata this plugin emits. */
-export type CardMeta =
-  | WriteCardMeta
-  | EditCardMeta
-  | AstEditCardMeta
-  | ReadCardMeta
-  | SearchCardMeta
-  | TerminalCardMeta
-
 /** Whether `value` is a plain object (never an array or `null`). */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

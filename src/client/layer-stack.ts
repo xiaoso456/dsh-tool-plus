@@ -30,8 +30,3 @@ export function popLayer(token: object): void {
 export function isTopLayer(token: object): boolean {
   return stack.length > 0 && stack[stack.length - 1] === token
 }
-
-/** 只给测试用：看栈里还有几层。 */
-export function layerDepth(): number {
-  return stack.length
-}

@@ -1,5 +1,4 @@
 import { Database } from "bun:sqlite";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import type { ToolSession } from "../../omp/sdk.ts";
 import { DEFAULT_MAX_LINES, truncateHead } from "../../omp/session/streaming-output.ts";
 import { applyListLimit } from "../../omp/tools/list-limit.ts";
@@ -31,6 +30,7 @@ import {
 } from "../../omp/tools/sqlite-reader.ts";
 import { ToolError, throwIfAborted } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
+import type { AgentToolResult } from "./tool-types.ts";
 
 interface ResolvedSqliteReadPath {
 	absolutePath: string;

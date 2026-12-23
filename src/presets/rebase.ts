@@ -5,8 +5,8 @@
  * 官方一升级（0.2.1 → 0.2.2 删了 list-agents 子路径），随包那份就失效，只能等插件发版。
  * 这里把"增量"做成运行时可重算的纯函数：官方怎么改，派生结果就跟着改，不再依赖发版。
  *
- * 增量只有三项，与 scripts/build-preset-patches.mjs 的 delta 一一对应（tests/unit/preset-rebase.spec.ts
- * 钉住两边逐值相等，任何一边改了另一边不跟，测试即红）：
+ * 随包的 presets/tool-plus-*.patch.yml 也由 scripts/build-preset-patches.mjs 调用同一个函数生成，
+ * 所以增量只在这里定义一次，共三项：
  * - 去掉 HOST_PLANE_ROW_IDS：宿主面已由 cordis.patch.yml 接管，agent 面再挂会造成影子实例；
  * - FORCED_DISABLED_ROW_IDS 强制 disabled: true（两档增强版都不启用 pwsh）；
  * - 在第一个被去掉的行的位置插入 DOC_ROW（故意 disabled，只作文档用）。

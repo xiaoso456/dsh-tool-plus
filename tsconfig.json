@@ -4,8 +4,7 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "paths": {
-      "bun:sqlite": ["./src/tools/shared/bun-sqlite-shim.ts"],
-      "@oh-my-pi/hashline": ["./src/tools/hashline/native/index.ts"]
+      "bun:sqlite": ["./src/tools/shared/bun-sqlite-shim.ts"]
     },
     "lib": ["esnext", "dom"],
     "types": ["node"],

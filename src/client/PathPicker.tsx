@@ -36,13 +36,13 @@ import {
   Modal,
   fileSizeText,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import {
   COMMAND_BROWSE_ENDPOINT,
-  TOOL_PLUS_RPC_CHANNEL,
   type CommandBrowseEntry,
   type CommandBrowsePayload,
   type CommandBrowseValue,
-} from '../tools/shared/browser-rpc-channel.ts'
+} from '../rpc/commands.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
 import { crumbsOf, dirOfPath, firstMatchIndex, parentOfPath } from './path-text.ts'
@@ -130,10 +130,8 @@ div:has(> .tpx-dialog){z-index:1400}
  * 注入样式。重复调用用最新一份覆盖旧标签：热更新时旧的样式表不能被「见过就跳过」
  * 留在页面里，否则改了半天看到的是上一版。
  */
-let cssInjected = false
 function injectCss(): void {
   if (typeof document === 'undefined') return
-  cssInjected = true
   const id = 'tool-plus-path-picker'
   const existing = document.querySelector('style[data-plugin-css="' + id + '"]')
   if (existing !== null) {

@@ -16,14 +16,18 @@ import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { installBashPlusSettings, resolveConfig, type Config, type RuntimeConfig } from './config/settings.ts'
-import { installBrowserProbeRpc } from './host/browser-probe-rpc.ts'
+import { bashInitEndpoints } from './host/rpc/bash-init.ts'
+import { commandEndpoints } from './host/rpc/commands.ts'
+import { presetEndpoints } from './host/rpc/presets.ts'
+import { installRpcRoute } from './host/rpc/route.ts'
+import { runtimeStatusEndpoints } from './host/rpc/runtime-status.ts'
 import { applyPresetAction, comparePresetAgainstTemplate, listPresetStatuses } from './host/preset-host.ts'
 import { ensureInheritableHiddenConsole } from './host/win32-console.ts'
 import { TOOL_SECTION_ORDERS } from './tool-section-orders.ts'
 import { registerAstEdit } from './tools/ast-edit/adapter/index.ts'
 import { registerAstGrep } from './tools/ast-grep/adapter/index.ts'
 import { installBashLifecycle, registerBash } from './tools/bash/adapter/index.ts'
-import { sweepStaleSpillFiles } from './tools/bash/adapter/spill.ts'
+import { sweepStaleSpillFiles } from './tools/bash/spill.ts'
 import { runtimeLogger, setRuntimeLogger } from './tools/shared/logger.ts'
 import { registerEdit } from './tools/edit/adapter/index.ts'
 import { registerGlob } from './tools/glob/adapter/index.ts'
@@ -40,7 +44,7 @@ export const inject = ['tools', 'systemPrompt', 'shellEnv', 'fs']
 export { Config } from './config/settings.ts'
 
 export function apply(ctx: Context, config: Config = {}): void {
-  // OMP tool code (adapter/omp) is Bun-origin; provide the Bun global on Node
+  // OMP tool code (tools/omp) is Bun-origin; provide the Bun global on Node
   // before any tool executes.
   installBunShim()
   let cfg: RuntimeConfig = resolveConfig(config)
@@ -85,27 +89,24 @@ export function apply(ctx: Context, config: Config = {}): void {
   {
     const nativeStatus = readNativeStatus()
     if (nativeStatus.status === 'active') {
-      runtimeLogger().info(`native addon: ${nativeStatus.packageName}@${nativeStatus.version} (${nativeStatus.loadedPath})`)
+      runtimeLogger().info(`native addon: ${nativeStatus.packageName}@${nativeStatus.version} (${nativeStatus.binary})`)
     } else {
-      const loaded = nativeStatus.loadedPath === undefined ? '' : `, loaded ${nativeStatus.loadedPath}`
-      runtimeLogger().warn(`native addon: fallback (${nativeStatus.reason}${loaded})`)
+      runtimeLogger().warn(`native addon: fallback (${nativeStatus.reason})`)
     }
   }
 
-  const disposeBrowserProbe = installBrowserProbeRpc(ctx, {
-    getRmSafe: () => cfg.rmSafe,
-    bashInit: {
-      getEnabled: () => cfg.bashInitEnabled,
-    },
-    presets: {
-      listPresets: (presetCtx) => listPresetStatuses(presetCtx),
-      applyAction: (presetCtx, id, action, templateId) => applyPresetAction(presetCtx, id, action, templateId),
-      comparePreset: (presetCtx, presetId, templateId) => comparePresetAgainstTemplate(presetCtx, presetId, templateId),
-    },
+  installRpcRoute(ctx, {
+    ...runtimeStatusEndpoints(() => cfg),
+    ...bashInitEndpoints(() => cfg.bashInitEnabled),
+    ...commandEndpoints(() => cfg),
+    ...presetEndpoints({
+      list: () => listPresetStatuses(ctx),
+      apply: (id, action, templateId) => applyPresetAction(ctx, id, action, templateId),
+      compare: (presetId, templateId) => comparePresetAgainstTemplate(ctx, presetId, templateId),
+    }),
   })
 
   installBashLifecycle(ctx)
-  ctx.effect(() => () => { disposeBrowserProbe() }, 'tool-plus rpc teardown')
 
   // Static file tools (description/schema do not vary with hot config).
   registerWrite(ctx, () => cfg)

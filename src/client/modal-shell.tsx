@@ -56,10 +56,8 @@ const CSS = `
  * 注入样式。重复调用用最新一份覆盖旧标签：热更新时旧的样式表不能被「见过就跳过」
  * 留在页面里，否则改了半天看到的是上一版。
  */
-let cssInjected = false
 function injectCss(): void {
   if (typeof document === 'undefined') return
-  cssInjected = true
   const id = 'tool-plus-modal-shell'
   const existing = document.querySelector('style[data-plugin-css="' + id + '"]')
   if (existing !== null) {

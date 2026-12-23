@@ -1,9 +1,10 @@
 /**
- * POSIX single-quote escaping shared by every seam that hands a path or command
- * fragment to a shell (snapshot source line, 试运行, user-shell command).
+ * The one way this plugin hands a path or argument to a shell.
  * @module @xiaoso/dsh-tool-plus/bash/shell-quote
  */
 
+/** Quote one POSIX shell word; a plainly safe word stays readable. */
 export function quoteShellArg(value: string): string {
-  return "'" + value.replace(/'/g, "'\\''") + "'"
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(value)) return value
+  return `'${value.replace(/'/g, "'\\''")}'`
 }

@@ -1,35 +1,32 @@
 import * as path from "node:path";
-import { formatHashlineHeader } from "@oh-my-pi/hashline";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import type { ToolExample } from "@oh-my-pi/pi-ai";
 import { type AstFindMatch, astGrep } from "@oh-my-pi/pi-natives";
-import { prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@oh-my-pi/pi-utils";
+import { formatHashlineHeader } from "../edit/hashline-format.ts";
 import { recordFileSnapshot, recordSeenLinesFromBody } from "../../omp/edit/file-snapshot-store.ts";
-import astGrepDescription from "../prompts/tools/ast-grep.md" with { type: "text" };
-import { isScoutSpawnable } from "../../omp/task/spawn-policy.ts";
 import { ensureGrammar, missingGrammarsNote, rerunWithGrammars } from "../../omp/utils/grammars.ts";
 import { resolveFileDisplayMode } from "../../omp/utils/file-display-mode.ts";
 import type { ToolSession } from "../sdk";
-import { materializeReadUrlToFile, parseReadUrlTarget } from "../../omp/tools/fetch.ts";
+import { materializeUrlTarget } from "./fetch";
 import { isRawSelector } from "../../omp/tools/read-selector.ts";
 import { createFileRecorder, formatResultPath } from "./file-recorder";
-import { classifyGroupedLines, formatGroupedFiles, groupLineIndicesByBlank } from "./grouped-file-output";
+import { formatGroupedFiles } from "./grouped-file-output";
 import { formatMatchLine } from "./match-line-format";
 import type { OutputMeta } from "../../omp/tools/output-meta.ts";
 import { resolveToolSearchScope, toPathList } from "../../omp/tools/path-utils.ts";
-import { capParseErrors, formatCodeFrameLine, formatCount, formatParseErrors } from "../../omp/tools/render-utils.ts";
+import { capParseErrors, formatCodeFrameLine, formatParseErrors } from "../../omp/tools/render-utils.ts";
 import { ToolError } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
+import type { AgentToolResult } from "./tool-types.ts";
 
-const astGrepSchema = type({
-	pat: type("string").describe("ast pattern"),
-	"path?": type("string").describe(
-		'file, directory, glob, or internal URL to search; pass several as a semicolon-delimited list ("src; tests"). Omitted -> searches the workspace root (".")',
-	),
-	"lang?": type("string").describe("language override, e.g. cpp for ambiguous .h files"),
-	"skip?": type("number").describe("matches to skip"),
-});
+export interface AstGrepInput {
+	pat: string;
+	/** File, directory, glob, or URL; several as a semicolon-delimited list. Omitted: the workspace root. */
+	path?: string;
+	/** Language override, e.g. `cpp` for ambiguous `.h` files. */
+	lang?: string;
+	/** Matches to skip. */
+	skip?: number;
+}
 
 function compareAstFindMatch(left: AstFindMatch, right: AstFindMatch): number {
 	const pathCmp = left.path.localeCompare(right.path);
@@ -145,54 +142,12 @@ export interface AstGrepToolDetails {
 	cwd?: string;
 }
 
-export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolDetails> {
-	readonly name = "ast_grep";
-	readonly approval = "read" as const;
-	readonly label = "AST Grep";
-	readonly summary = "Search code with AST patterns (structural grep)";
-	get description(): string {
-		return prompt.render(astGrepDescription, {
-			scoutAvailable: isScoutSpawnable(
-				this.session.settings.get("task.disabledAgents") as string[] | undefined,
-				this.session.getSessionSpawns?.() ?? "*",
-			),
-		});
-	}
-	readonly parameters = astGrepSchema;
-	readonly strict = true;
-
-	readonly examples: readonly ToolExample<typeof astGrepSchema.inferIn>[] = [
-		{
-			caption: "Search TypeScript files under src",
-			call: { pat: "console.log($$$)", path: "src/**/*.ts" },
-		},
-		{
-			caption: "Named imports from a specific package",
-			call: { pat: 'import { $$$IMPORTS } from "react"', path: "src/**/*.ts" },
-		},
-		{
-			caption: "Arrow functions assigned to a const",
-			call: { pat: "const $NAME = ($$$ARGS) => $BODY", path: "src/utils/**/*.ts" },
-		},
-		{
-			caption: "Method call on any object, ignoring method name with `$_`",
-			call: { pat: "logger.$_($$$ARGS)", path: "src/**/*.ts" },
-		},
-		{
-			caption: "Loosest existence check for a symbol in one file",
-			call: { pat: "processItems", path: "src/worker.ts" },
-		},
-	];
-	readonly loadMode = "discoverable";
-
+export class AstGrepTool {
 	constructor(private readonly session: ToolSession) {}
 
 	async execute(
-		_toolCallId: string,
-		params: typeof astGrepSchema.infer,
+		params: AstGrepInput,
 		signal?: AbortSignal,
-		_onUpdate?: AgentToolUpdateCallback<AstGrepToolDetails>,
-		_context?: AgentToolContext,
 	): Promise<AgentToolResult<AstGrepToolDetails>> {
 		return untilAborted(signal, async () => {
 			const pattern = params.pat.trim();
@@ -209,20 +164,10 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 			const scope = await resolveToolSearchScope({
 				rawPaths,
 				cwd: this.session.cwd,
-				internalUrlAction: "search",
-				settings: this.session.settings,
-				signal,
-				localProtocolOptions: this.session.localProtocolOptions,
-				skills: this.session.skills,
+				action: "search",
 				resolveExternalUrl: async rawPath => {
-					const target = parseReadUrlTarget(rawPath);
-					if (!target) return undefined;
-					const materialized = await materializeReadUrlToFile(
-						this.session,
-						{ path: target.path, raw: isRawSelector(target.sel) },
-						signal,
-					);
-					return { sourcePath: materialized.path, immutable: true };
+					const sourcePath = await materializeUrlTarget(this.session, rawPath, signal);
+					return sourcePath ? { sourcePath, immutable: true } : undefined;
 				},
 			});
 			const { searchPath: resolvedSearchPath, scopePath, isDirectory, multiTargets, globFilter } = scope;
@@ -296,7 +241,6 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 				// call has already corrected course by the time compaction runs.
 				return toolResult(baseDetails)
 					.text(`${noMatchMessage}${parseMessage}${grammarMessage}`)
-					.useless()
 					.done();
 			}
 

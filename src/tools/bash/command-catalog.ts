@@ -3,10 +3,9 @@
  * each name comes from.
  *
  * Everything here is measured, never assumed: the list comes from the same
- * brush-based shell the bash tool runs (`createWarmShell`), so disabled
- * builtins and snapshot overrides are reflected exactly as the tool sees them.
- * Only the *attribution* (bash / OMP / plugin-added) is static — those tables
- * ship with the package, in `builtin-commands.ts`.
+ * brush-based shell the bash tool runs, built from the same live settings, so
+ * the init script, overrides and safe `rm` are reflected as the tool sees them.
+ * The native package itself says which names it adds to bash's own builtins.
  *
  * Cost, measured (Windows, 2026-11-17): `compgen -c` ~0.7s, `compgen -b` ~0ms,
  * `declare -F`/`alias` ~0ms; the per-name `type -t` route would be ~9s for
@@ -17,10 +16,14 @@
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { shellBuiltins } from '@oh-my-pi/pi-natives'
+import type { RuntimeConfig } from '../../config/settings.ts'
 import { createWarmShell } from './bash-executor.ts'
-import { OMP_BUILTIN_CANDIDATES, builtinOrigin } from './builtin-commands.ts'
-import { readCommandSettings, shellQuote, type CommandOverride } from './command-config.ts'
+import { readCommandSettings, type CommandOverride } from './command-config.ts'
+import { DSH_CMDS_COMMANDS } from './dsh-cmds.ts'
+import { quoteShellArg } from './shell-quote.ts'
 import { defaultInitScriptPath } from './init-script.ts'
+import { shellOptions } from './run.ts'
 import type {
   CommandDebugPayload,
   CommandDebugRunResult,
@@ -28,7 +31,7 @@ import type {
   CommandEnvValue,
   CommandProbeValue,
   CommandResolutionStep,
-} from '../shared/browser-rpc-channel.ts'
+} from '../../rpc/commands.ts'
 
 /** Where one row's code lives, as the panel labels it. */
 export type CommandOrigin = 'new' | 'omp' | 'bash' | 'sys' | 'fn' | 'custom'
@@ -58,7 +61,6 @@ export interface CommandCatalog {
 
 const SECTION = {
   builtins: '__TP_B__',
-  ompBuiltins: '__TP_O__',
   commands: '__TP_C__',
   path: '__TP_P__',
   functions: '__TP_F__',
@@ -66,13 +68,9 @@ const SECTION = {
   end: '__TP_END__',
 } as const
 
-const OMP_PROBE_WORDS = OMP_BUILTIN_CANDIDATES.join(' ')
-
 const SCAN_SCRIPT = [
   `printf '%s\\n' '${SECTION.builtins}'`,
   'compgen -b',
-  `printf '%s\\n' '${SECTION.ompBuiltins}'`,
-  `for __c in ${OMP_PROBE_WORDS}; do [ "$(type -t "$__c" 2>/dev/null)" = "builtin" ] && printf '%s\\n' "$__c"; done`,
   `printf '%s\\n' '${SECTION.commands}'`,
   'compgen -c 2>/dev/null | sort -u',
   `printf '%s\\n' '${SECTION.path}'`,
@@ -85,16 +83,14 @@ const SCAN_SCRIPT = [
 ].join('\n')
 
 /** Split the marker-delimited output into its lists plus the shell's live `$PATH`. */
-export function parseScanOutput(output: string): {
+function parseScanOutput(output: string): {
   builtins: string[]
   commands: string[]
   functions: string[]
-  aliases: string[]
   pathValue?: string
 } {
   const sections: Record<string, string[]> = {
     [SECTION.builtins]: [],
-    [SECTION.ompBuiltins]: [],
     [SECTION.commands]: [],
     [SECTION.path]: [],
     [SECTION.functions]: [],
@@ -115,10 +111,9 @@ export function parseScanOutput(output: string): {
     .filter(name => name.length > 0)
   const pathLine = sections[SECTION.path][0]
   return {
-    builtins: [...new Set([...(sections[SECTION.builtins] ?? []), ...(sections[SECTION.ompBuiltins] ?? [])])],
+    builtins: sections[SECTION.builtins] ?? [],
     commands: sections[SECTION.commands] ?? [],
     functions: [...new Set([...(sections[SECTION.functions] ?? []), ...aliases])],
-    aliases,
     ...(pathLine === undefined ? {} : { pathValue: pathLine }),
   }
 }
@@ -146,7 +141,7 @@ export function splitPathEntries(pathValue: string, platform: NodeJS.Platform = 
 }
 
 /** Enumerate executable command names visible on a shell's live `$PATH`. */
-export function scanPathExecutables(pathValue: string, platform: NodeJS.Platform = process.platform): string[] {
+function scanPathExecutables(pathValue: string, platform: NodeJS.Platform = process.platform): string[] {
   const names = new Set<string>()
   for (const dir of splitPathEntries(pathValue, platform)) {
     let entries: string[]
@@ -176,7 +171,7 @@ export function scanPathExecutables(pathValue: string, platform: NodeJS.Platform
 }
 
 /** Whether PATH carries a binary with this name (Windows extensions included). */
-export function systemPathOf(name: string, pathValue?: string): string | undefined {
+function systemPathOf(name: string, pathValue?: string): string | undefined {
   const exts = process.platform === 'win32' ? [...WIN32_EXEC_EXTS, ''] : ['']
   const raw = pathValue ?? process.env.PATH ?? process.env.Path ?? ''
   for (const dir of splitPathEntries(raw)) {
@@ -194,60 +189,34 @@ export function systemPathOf(name: string, pathValue?: string): string | undefin
 
 /** Turn one raw scan plus the user's overrides into panel rows. */
 export function buildCatalog(
-  raw: ReturnType<typeof parseScanOutput>,
-  overrides: Record<string, CommandOverride>,
+  raw: { builtins: readonly string[]; commands: readonly string[]; functions: readonly string[] },
+  overrides: Readonly<Record<string, CommandOverride>>,
   system: (name: string) => string | undefined = systemPathOf,
 ): Omit<CommandCatalog, 'scanMs' | 'scannedAt'> {
-  const builtins = new Set(raw.builtins)
+  const omp = new Set(shellBuiltins())
+  const builtins = new Set([...raw.builtins, ...omp])
   const functions = new Set(raw.functions)
-  const byName = new Map<string, CommandEntry>()
+  const bundled = new Set(DSH_CMDS_COMMANDS.filter(name => functions.has(name)))
 
-  for (const name of builtins) {
+  const entryOf = (name: string): CommandEntry => {
     const override = overrides[name]
-    const sys = system(name)
+    // The program of the same name that this row's choice hides, or picks.
+    const found = override !== undefined || builtins.has(name) || bundled.has(name) ? system(name) : undefined
+    const systemPath = found === undefined ? {} : { systemPath: found }
     if (override?.mode === 'custom' && override.path !== undefined) {
-      byName.set(name, { name, origin: 'custom', active: 'custom', customPath: override.path, ...(sys === undefined ? {} : { systemPath: sys }) })
-    } else if (override?.mode === 'system') {
-      byName.set(name, { name, origin: 'sys', active: 'system', ...(sys === undefined ? {} : { systemPath: sys }) })
-    } else {
-      byName.set(name, { name, origin: builtinOrigin(name), active: 'builtin', ...(sys === undefined ? {} : { systemPath: sys }) })
+      return { name, origin: 'custom', active: 'custom', customPath: override.path, ...systemPath }
     }
+    if (override?.mode === 'system') return { name, origin: 'sys', active: 'system', ...systemPath }
+    if (bundled.has(name)) return { name, origin: 'new', active: 'builtin', ...systemPath }
+    if (builtins.has(name)) return { name, origin: omp.has(name) ? 'omp' : 'bash', active: 'builtin', ...systemPath }
+    if (functions.has(name)) return { name, origin: 'fn', active: 'function' }
+    return { name, origin: 'sys', active: 'path' }
   }
 
-  for (const name of raw.commands) {
-    if (byName.has(name) || functions.has(name)) continue
-    byName.set(name, { name, origin: 'sys', active: 'path' })
-  }
-
-  for (const name of functions) {
-    if (byName.has(name)) continue
-    const override = overrides[name]
-    const isPluginAdded = builtinOrigin(name) === 'new'
-    const sys = isPluginAdded ? system(name) : undefined
-    if (override?.mode === 'custom' && override.path !== undefined) {
-      byName.set(name, { name, origin: 'custom', active: 'custom', customPath: override.path, ...(sys === undefined ? {} : { systemPath: sys }) })
-    } else if (isPluginAdded && override?.mode === 'system') {
-      byName.set(name, { name, origin: 'sys', active: 'system', ...(sys === undefined ? {} : { systemPath: sys }) })
-    } else if (isPluginAdded) {
-      byName.set(name, { name, origin: 'new', active: 'builtin', ...(sys === undefined ? {} : { systemPath: sys }) })
-    } else {
-      byName.set(name, { name, origin: 'fn', active: 'function' })
-    }
-  }
-
-  // Overrides for names the shell did not report (e.g. a custom name whose
-  // function failed to load) still deserve a row: that is the state the user
-  // must be able to fix.
-  for (const [name, override] of Object.entries(overrides)) {
-    if (byName.has(name)) continue
-    if (override.mode === 'custom' && override.path !== undefined) {
-      byName.set(name, { name, origin: 'custom', active: 'custom', customPath: override.path })
-    } else if (override.mode === 'system') {
-      byName.set(name, { name, origin: 'sys', active: 'system' })
-    }
-  }
-
-  const entries = [...byName.values()].sort((a, b) => {
+  // Overrides are listed even for names the shell does not report: a choice
+  // that failed to load is exactly the state the user must be able to fix.
+  const names = new Set([...builtins, ...functions, ...raw.commands, ...Object.keys(overrides)])
+  const entries = [...names].map(entryOf).sort((a, b) => {
     const order: CommandOrigin[] = ['custom', 'new', 'omp', 'bash', 'fn', 'sys']
     const delta = order.indexOf(a.origin) - order.indexOf(b.origin)
     return delta !== 0 ? delta : a.name.localeCompare(b.name)
@@ -262,8 +231,8 @@ export function buildCatalog(
   return { entries, counts }
 }
 
-/** Cached scan; invalidated by every write and by the panel's refresh button. */
-let cached: CommandCatalog | undefined
+/** Cached scan; invalidated by every write, a settings change and the panel's refresh button. */
+let cached: { shell: string; catalog: CommandCatalog } | undefined
 const CACHE_TTL_MS = 60_000
 
 /** Drop the cached scan (called after a write and by `command/rescan`). */
@@ -272,24 +241,43 @@ export function invalidateCommandCatalog(): void {
 }
 
 /**
- * Collect one shell's worth of output, then drop the shell. A fresh shell
- * (rather than the tool's session shells) keeps the scan read-only and
- * independent of whatever a session has done to its own shell.
+ * Run one command in a shell of its own and drop the shell: the panel must see
+ * what a new tool shell sees, not what some session has done to its own.
+ * @param maxOutput - stop collecting past this many characters.
  */
-async function runScript(command: string, timeoutMs: number): Promise<string> {
-  const shell = await createWarmShell({ snapshotEnabled: true, initScriptEnabled: true, initScriptPath: undefined })
-  if (shell === null) throw new Error('无法创建用于探测的 shell（初始化失败）')
+async function runInFreshShell(
+  config: RuntimeConfig,
+  command: string,
+  { timeoutMs, maxOutput = Infinity }: { timeoutMs: number; maxOutput?: number },
+): Promise<CommandDebugRunResult> {
+  const shell = await createWarmShell(shellOptions(config))
+  if (shell === null) throw new Error('无法创建 shell（初始化失败）')
   let output = ''
+  let truncated = false
+  const started = Date.now()
   try {
-    const result = await shell.run(
-      { command, cwd: process.cwd(), env: {}, timeoutMs },
-      (_error: unknown, chunk: string) => { output += chunk },
-    )
-    if (result.timedOut) throw new Error('探测超时')
-    if (result.exitCode !== 0 && output.trim().length === 0) throw new Error('探测脚本没有输出（exit ' + String(result.exitCode) + '）')
+    const result = await shell.run({ command, cwd: process.cwd(), env: {}, timeoutMs }, (_error: unknown, chunk: string) => {
+      if (truncated || typeof chunk !== 'string') return
+      truncated = output.length + chunk.length > maxOutput
+      output = truncated ? (output + chunk).slice(0, maxOutput) : output + chunk
+    })
+    return {
+      output,
+      exitCode: result.exitCode ?? null,
+      durationMs: Date.now() - started,
+      truncated,
+      timedOut: result.timedOut === true,
+    }
   } finally {
     void shell.abort().catch(() => undefined)
   }
+}
+
+/** Run one of this module's own scripts, which always print something. */
+async function runScript(config: RuntimeConfig, command: string, timeoutMs: number): Promise<string> {
+  const { output, exitCode, timedOut } = await runInFreshShell(config, command, { timeoutMs })
+  if (timedOut) throw new Error('探测超时')
+  if (exitCode !== 0 && output.trim().length === 0) throw new Error(`探测脚本没有输出（exit ${exitCode}）`)
   return output
 }
 
@@ -297,24 +285,19 @@ async function runScript(command: string, timeoutMs: number): Promise<string> {
  * Scan the current shell state.
  * @param force - ignore the 60s cache (the panel's 「重新探测」).
  */
-export async function scanCommands(force = false): Promise<CommandCatalog> {
-  if (!force && cached !== undefined && Date.now() - cached.scannedAt < CACHE_TTL_MS) return cached
+export async function scanCommands(config: RuntimeConfig, force = false): Promise<CommandCatalog> {
+  const shell = JSON.stringify(shellOptions(config))
+  if (!force && cached?.shell === shell && Date.now() - cached.catalog.scannedAt < CACHE_TTL_MS) return cached.catalog
   const started = Date.now()
-  const output = await runScript(SCAN_SCRIPT, 30_000)
-  const parsed = parseScanOutput(output)
+  const parsed = parseScanOutput(await runScript(config, SCAN_SCRIPT, 30_000))
   const effectivePath = parsed.pathValue ?? process.env.PATH ?? process.env.Path ?? ''
-  const mergedCommands = [...new Set([...parsed.commands, ...scanPathExecutables(effectivePath)])]
-  const settings = readCommandSettings()
+  const commands = [...new Set([...parsed.commands, ...scanPathExecutables(effectivePath)])]
   const catalog = {
-    ...buildCatalog(
-      { ...parsed, commands: mergedCommands },
-      settings.commands,
-      (name) => systemPathOf(name, effectivePath),
-    ),
+    ...buildCatalog({ ...parsed, commands }, readCommandSettings().commands, name => systemPathOf(name, effectivePath)),
     scanMs: Date.now() - started,
     scannedAt: Date.now(),
   }
-  cached = catalog
+  cached = { shell, catalog }
   return catalog
 }
 
@@ -331,8 +314,8 @@ const DEBUG_TIMEOUT_MS = 10_000
 const DEBUG_MAX_OUTPUT_BYTES = 64 * 1024
 
 /** The probe script for one name; `--version` is best-effort and capped. */
-export function probeScript(name: string): string {
-  const quoted = shellQuote(name)
+function probeScript(name: string): string {
+  const quoted = quoteShellArg(name)
   return [
     `printf '%s\\n' '${PROBE_MARK.typeAll}'`,
     `type -a ${quoted} 2>&1 || true`,
@@ -398,7 +381,7 @@ function groupTypeAllLines(typeLines: string[]): CommandResolutionStep[] {
 }
 
 /** Parse structured probe output into resolution chain, resolved identity, and version lines. */
-export function parseProbeOutput(output: string, durationMs: number): CommandProbeValue {
+function parseProbeOutput(output: string, durationMs: number): CommandProbeValue {
   const sections: Record<string, string[]> = {
     [PROBE_MARK.typeAll]: [],
     [PROBE_MARK.resolved]: [],
@@ -435,67 +418,37 @@ export function parseProbeOutput(output: string, durationMs: number): CommandPro
 }
 
 /** Run the probe for one name and return structured resolution + version info. */
-export async function probeCommand(name: string): Promise<CommandProbeValue> {
+export async function probeCommand(config: RuntimeConfig, name: string): Promise<CommandProbeValue> {
   if (!COMMAND_NAME_RE.test(name)) throw new Error('命令名不合法')
   const started = Date.now()
-  const output = await runScript(probeScript(name), 15_000)
+  const output = await runScript(config, probeScript(name), 15_000)
   return parseProbeOutput(output, Date.now() - started)
-}
-
-async function execDebugCommand(command: string): Promise<CommandDebugRunResult> {
-  const shell = await createWarmShell({ snapshotEnabled: true, initScriptEnabled: true, initScriptPath: undefined })
-  if (shell === null) throw new Error('无法创建用于调试的 shell（初始化失败）')
-  let output = ''
-  let truncated = false
-  const started = Date.now()
-  try {
-    const result = await shell.run(
-      { command, cwd: process.cwd(), env: {}, timeoutMs: DEBUG_TIMEOUT_MS },
-      (_error: unknown, chunk: string) => {
-        if (truncated || typeof chunk !== 'string') return
-        if (output.length + chunk.length > DEBUG_MAX_OUTPUT_BYTES) {
-          output += chunk.slice(0, Math.max(0, DEBUG_MAX_OUTPUT_BYTES - output.length))
-          truncated = true
-        } else {
-          output += chunk
-        }
-      },
-    )
-    return {
-      output,
-      exitCode: result.exitCode ?? null,
-      durationMs: Date.now() - started,
-      truncated,
-      timedOut: result.timedOut === true,
-    }
-  } finally {
-    void shell.abort().catch(() => undefined)
-  }
 }
 
 function wrapWithStdin(command: string, stdin?: string): string {
   if (stdin === undefined || stdin.length === 0) return command
   const b64 = Buffer.from(stdin, 'utf8').toString('base64')
-  return `printf '%s' ${shellQuote(b64)} | base64 -d | (${command})`
+  return `printf '%s' ${quoteShellArg(b64)} | base64 -d | (${command})`
 }
 
 /** Run one command (with optional args/stdin and optional system comparison) or a raw pipeline script. */
-export async function debugCommand(payload: CommandDebugPayload): Promise<CommandDebugValue> {
+export async function debugCommand(config: RuntimeConfig, payload: CommandDebugPayload): Promise<CommandDebugValue> {
+  const run = (command: string): Promise<CommandDebugRunResult> =>
+    runInFreshShell(config, wrapWithStdin(command, payload.stdin), { timeoutMs: DEBUG_TIMEOUT_MS, maxOutput: DEBUG_MAX_OUTPUT_BYTES })
   if (typeof payload.script === 'string') {
     const trimmed = payload.script.trim()
     if (trimmed.length === 0) throw new Error('请输入要执行的命令')
-    const primary = await execDebugCommand(wrapWithStdin(trimmed, payload.stdin))
-    return { primary }
+    return { primary: await run(trimmed) }
   }
   const name = payload.name?.trim() ?? ''
   if (!COMMAND_NAME_RE.test(name)) throw new Error('命令名不合法')
   const argsText = payload.args?.trim() ?? ''
-  const primaryCmd = argsText.length > 0 ? `${shellQuote(name)} ${argsText}` : shellQuote(name)
-  const primary = await execDebugCommand(wrapWithStdin(primaryCmd, payload.stdin))
+  const primaryCmd = argsText.length > 0 ? `${quoteShellArg(name)} ${argsText}` : quoteShellArg(name)
+  const primary = await run(primaryCmd)
   if (payload.compareWithSystem === true && typeof payload.systemPath === 'string' && payload.systemPath.trim().length > 0) {
     const sysPath = payload.systemPath.trim()
-    const sysCmd = argsText.length > 0 ? `${shellQuote(sysPath)} ${argsText}` : shellQuote(sysPath)
-    const systemCompare = await execDebugCommand(wrapWithStdin(sysCmd, payload.stdin))
+    const sysCmd = argsText.length > 0 ? `${quoteShellArg(sysPath)} ${argsText}` : quoteShellArg(sysPath)
+    const systemCompare = await run(sysCmd)
     return { primary, systemCompare }
   }
   return { primary }
@@ -509,10 +462,10 @@ const OMP_DISABLE_ENV_KEYS = [
 ] as const
 
 /** Inspect the live omp-shell PATH, active command overrides, init script, and OMP disable flags. */
-export async function inspectShellEnv(): Promise<CommandEnvValue> {
+export async function inspectShellEnv(config: RuntimeConfig): Promise<CommandEnvValue> {
   let rawPath = process.env.PATH ?? process.env.Path ?? ''
   try {
-    const out = await runScript("printf '%s\\n' \"$PATH\"", 10_000)
+    const out = await runScript(config, "printf '%s\\n' \"$PATH\"", 10_000)
     const first = out.split(/\r?\n/).find(line => line.trim().length > 0)
     if (first !== undefined) rawPath = first.trim()
   } catch {
@@ -537,7 +490,7 @@ export async function inspectShellEnv(): Promise<CommandEnvValue> {
   return {
     pathEntries,
     overrides,
-    initScriptEnabled: true,
+    initScriptEnabled: config.bashInitEnabled,
     initScriptPath,
     initScriptExists,
     disabledOmpFlags,

@@ -1,33 +1,24 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import type { ToolExample } from "@oh-my-pi/pi-ai";
 import * as natives from "@oh-my-pi/pi-natives";
 
-import { formatGroupedPaths, hasFsCode, isEnoent, prompt, untilAborted } from "@oh-my-pi/pi-utils";
-import { InternalUrlRouter } from "../../omp/internal-urls/index.ts";
-import globDescription from "../../glob/adapter/prompts/tools/glob.md" with { type: "text" };
+import { formatGroupedPaths, hasFsCode, isEnoent, untilAborted } from "@oh-my-pi/pi-utils";
 import { type TruncationResult, truncateHead } from "../../omp/session/streaming-output.ts";
-import { isScoutSpawnable } from "../../omp/task/spawn-policy.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
 import { applyListLimit } from "../../omp/tools/list-limit.ts";
 import { type OutputMeta } from "../../omp/tools/output-meta.ts";
-import { expandDelimitedPathEntries, formatPathNotFound, formatPathRelativeToCwd, hasGlobPathChars, isSshUrl, normalizePathLikeInput, parseFindPattern, partitionExistingPaths, resolveExplicitFindPatterns, resolveToCwd, toPathList } from "../../omp/tools/path-utils.ts";
-import { formatCount } from "../../omp/tools/render-utils.ts";
+import { expandDelimitedPathEntries, formatPathNotFound, formatPathRelativeToCwd, normalizePathLikeInput, parseFindPattern, partitionExistingPaths, resolveExplicitFindPatterns, resolveToCwd, toPathList } from "../../omp/tools/path-utils.ts";
 import { ToolAbortError, ToolError, throwIfAborted } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
+import type { AgentToolResult } from "./tool-types.ts";
 
-const findSchema = type({
-	"path?": type("string").describe(
-		'glob, file, or directory to search — a single path or a semicolon-delimited list ("src/**/*.ts; test/**/*.ts"). Omitted -> searches the workspace root (".")',
-	),
-	"hidden?": type("boolean").describe("include hidden files"),
-	"gitignore?": type("boolean").describe("respect gitignore"),
-	"limit?": type("number").describe("max results"),
-});
-
-export type GlobToolInput = typeof findSchema.infer;
+export interface GlobToolInput {
+	/** Glob, file, or directory; several as a semicolon-delimited list. Omitted: the workspace root. */
+	path?: string;
+	hidden?: boolean;
+	gitignore?: boolean;
+	limit?: number;
+}
 
 // 上游常量：配置键缺失（或宿主没提供设置）时的兜底，值与上游逐字相同。
 const DEFAULT_LIMIT = 200;
@@ -64,86 +55,18 @@ export interface GlobToolDetails {
 	missingPaths?: string[];
 }
 
-/**
- * Pluggable operations for the find tool.
- * Override these to delegate file search to remote systems (e.g., SSH).
- */
-export interface GlobOperations {
-	/** Check if path exists */
-	exists: (absolutePath: string) => Promise<boolean> | boolean;
-	/** Optional stat for distinguishing files vs directories. */
-	stat?: (
-		absolutePath: string,
-	) => Promise<{ isFile(): boolean; isDirectory(): boolean }> | { isFile(): boolean; isDirectory(): boolean };
-	/** Find files matching glob pattern. Returns relative paths. */
-	glob: (pattern: string, cwd: string, options: { ignore: string[]; limit: number }) => Promise<string[]> | string[];
-}
-
-export interface GlobToolOptions {
-	/** Custom operations for find. Default: local filesystem + rg */
-	operations?: GlobOperations;
-	/** Remap slash-only paths to the session cwd before root-search validation. */
-	rootPathAlias?: boolean;
-}
-
 interface GlobTarget {
 	searchPath: string;
 	globPattern: string;
 	hasGlob: boolean;
 }
 
-export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
-	readonly name = "glob";
-	readonly approval = "read" as const;
-	readonly loadMode = "essential";
-	readonly label = "Glob";
-	get description(): string {
-		return prompt.render(globDescription, {
-			scoutAvailable: isScoutSpawnable(
-				this.session.settings.get("task.disabledAgents") as string[] | undefined,
-				this.session.getSessionSpawns?.() ?? "*",
-			),
-		});
-	}
-	readonly parameters = findSchema;
-
-	readonly examples: readonly ToolExample<typeof findSchema.infer>[] = [
-		{
-			caption: "Glob files",
-			call: { path: "src/**/*.ts" },
-		},
-		{
-			caption: "Multiple targets — semicolon-delimited list",
-			call: { path: "src/**/*.ts; test/**/*.ts" },
-		},
-		{
-			caption: "Glob gitignored files like .env",
-			call: { path: ".env*", gitignore: false },
-		},
-		{
-			caption: "Glob directories matching a name (returns both files and dirs; directories are suffixed with `/`)",
-			call: { path: "**/tests" },
-		},
-	];
-	readonly strict = true;
-
-	readonly #customOps?: GlobOperations;
-	readonly #rootPathAlias: boolean;
-
-	constructor(
-		private readonly session: ToolSession,
-		options?: GlobToolOptions,
-	) {
-		this.#customOps = options?.operations;
-		this.#rootPathAlias = options?.rootPathAlias === true;
-	}
+export class GlobTool {
+	constructor(private readonly session: ToolSession) {}
 
 	async execute(
-		_toolCallId: string,
-		params: typeof findSchema.infer,
+		params: GlobToolInput,
 		signal?: AbortSignal,
-		onUpdate?: AgentToolUpdateCallback<GlobToolDetails>,
-		_context?: AgentToolContext,
 	): Promise<AgentToolResult<GlobToolDetails>> {
 		const { path: pathInput, limit, hidden, gitignore } = params;
 
@@ -151,43 +74,12 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 			const formatScopePath = (targetPath: string): string => formatPathRelativeToCwd(targetPath, this.session.cwd);
 			const scopedPaths = toPathList(pathInput);
 			const effectivePaths = scopedPaths.length > 0 ? scopedPaths : ["."];
-			const rawPatternInputs = this.#customOps
-				? effectivePaths
-				: await expandDelimitedPathEntries(effectivePaths, this.session.cwd, { splitter: parseFindPattern });
-			const rawPatterns = rawPatternInputs.map(input => normalizePathLikeInput(input).replace(/\\/g, "/"));
-			const aliasResolvedPatterns = this.#rootPathAlias
-				? rawPatterns.map(pattern => (/^\/+$/.test(pattern) ? "." : pattern))
-				: rawPatterns;
-			if (aliasResolvedPatterns.some(pattern => /^\/+$/.test(pattern))) {
+			const patternInputs = await expandDelimitedPathEntries(effectivePaths, this.session.cwd, {
+				splitter: parseFindPattern,
+			});
+			const normalizedPatterns = patternInputs.map(input => normalizePathLikeInput(input).replace(/\\/g, "/"));
+			if (normalizedPatterns.some(pattern => /^\/+$/.test(pattern))) {
 				throw new ToolError("Searching from root directory '/' is not allowed");
-			}
-			const internalRouter = InternalUrlRouter.instance();
-			const normalizedPatterns: string[] = [];
-			for (const rawPattern of aliasResolvedPatterns) {
-				if (!internalRouter.canHandle(rawPattern)) {
-					normalizedPatterns.push(rawPattern);
-					continue;
-				}
-				if (isSshUrl(rawPattern)) {
-					throw new ToolError(
-						`find cannot operate on a remote ssh:// path: ${rawPattern}. ssh:// has no local file to glob; use \`read ${rawPattern}\` to list or inspect the remote path.`,
-					);
-				}
-				if (hasGlobPathChars(rawPattern)) {
-					throw new ToolError(`Glob patterns are not supported for internal URLs: ${rawPattern}`);
-				}
-				const resource = await internalRouter.resolve(rawPattern, {
-					cwd: this.session.cwd,
-					settings: this.session.settings,
-					signal,
-					localProtocolOptions: this.session.localProtocolOptions,
-					skills: this.session.skills,
-					pathOnly: true,
-				});
-				if (!resource.sourcePath) {
-					throw new ToolError(`Cannot find internal URL without a backing file: ${rawPattern}`);
-				}
-				normalizedPatterns.push(resource.sourcePath);
 			}
 			if (normalizedPatterns.some(pattern => pattern.length === 0)) {
 				throw new ToolError("`path` must contain non-empty globs or paths");
@@ -199,7 +91,7 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 			// asked about that one path, so silent empty results would be misleading.
 			let missingPaths: string[] = [];
 			let effectivePatterns = normalizedPatterns;
-			if (normalizedPatterns.length > 1 && !this.#customOps) {
+			if (normalizedPatterns.length > 1) {
 				const partition = await partitionExistingPaths(normalizedPatterns, this.session.cwd, parseFindPattern);
 				if (partition.valid.length === 0) {
 					throw new ToolError(formatPathNotFound(partition.missing.map(input => ({ input })), this.session.cwd));
@@ -293,7 +185,7 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 					if (missingPathsNote) parts.push(missingPathsNote);
 					// Zero results is useless regardless of notices: the follow-up
 					// call has already corrected course by the time compaction runs.
-					return toolResult(details).text(parts.join("\n")).useless().done();
+					return toolResult(details).text(parts.join("\n")).done();
 				}
 
 				const listLimit = applyListLimit(files, { limit: effectiveLimit });
@@ -332,68 +224,14 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 			// Collapsing multiple paths to a shared base would force the walker to
 			// traverse and stat every unrelated sibling under that ancestor; per-path
 			// roots keep each scan bounded to exactly what the user asked for.
-			if (this.#customOps?.glob) {
-				const customOps = this.#customOps;
-				const perTarget = await Promise.all(
-					targets.map(async target => {
-						if (!(await customOps.exists(target.searchPath))) {
-							if (isSingle) throw new ToolError(formatPathNotFound([{ input: scopePath, requested: effectivePatterns[0] }], this.session.cwd));
-							return [] as string[];
-						}
-						if (!target.hasGlob && customOps.stat) {
-							const stat = await customOps.stat(target.searchPath);
-							if (stat.isFile()) return [formatScopePath(target.searchPath)];
-						}
-						const results = await customOps.glob(target.globPattern, target.searchPath, {
-							ignore: ["**/node_modules/**", "**/.git/**"],
-							limit: effectiveLimit,
-						});
-						return results.map(matchPath => formatMatchPath(matchPath, target.searchPath));
-					}),
-				);
-				const seen = new Set<string>();
-				const merged: string[] = [];
-				for (const group of perTarget) {
-					for (const entry of group) {
-						if (seen.has(entry)) continue;
-						seen.add(entry);
-						merged.push(entry);
-					}
-				}
-				return buildResult(merged);
-			}
-
-			const onUpdateMatches: string[] = [];
-			const onUpdateMtimes: number[] = [];
-			const updateIntervalMs = 200;
-			let lastUpdate = 0;
-			const emitUpdate = () => {
-				if (!onUpdate) return;
-				const now = Date.now();
-				if (now - lastUpdate < updateIntervalMs) return;
-				lastUpdate = now;
-				const details: GlobToolDetails = {
-					scopePath,
-					fileCount: onUpdateMatches.length,
-					files: onUpdateMatches.slice(),
-					truncated: false,
-				};
-				onUpdate({
-					content: [{ type: "text", text: onUpdateMatches.join("\n") }],
-					details,
-				});
-			};
-			const streamed = new Set<string>();
+			// Matches seen so far, so a timed-out scan can still return them.
+			const streamed = new Map<string, number>();
 			const makeOnMatch =
 				(base: string) =>
 				(err: Error | null, match: natives.GlobMatch | null): void => {
 					if (err || combinedSignal.aborted || !match?.path) return;
 					const relativePath = formatMatchPath(match.path, base, match.fileType);
-					if (streamed.has(relativePath)) return;
-					streamed.add(relativePath);
-					onUpdateMatches.push(relativePath);
-					onUpdateMtimes.push(match.mtime ?? 0);
-					emitUpdate();
+					if (!streamed.has(relativePath)) streamed.set(relativePath, match.mtime ?? 0);
 				};
 
 			let timedOut = false;
@@ -468,9 +306,7 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 				// Drain the partial matches accumulated during streaming and return them
 				// instead of throwing — empty results after a multi-second wait force the
 				// caller to retry blind, which is the worst possible outcome.
-				const partial = onUpdateMatches.map((entry, index) => ({ p: entry, m: onUpdateMtimes[index] ?? 0 }));
-				partial.sort((a, b) => b.m - a.m);
-				const sortedPaths = partial.map(entry => entry.p);
+				const sortedPaths = [...streamed].sort(([, a], [, b]) => b - a).map(([entry]) => entry);
 				const seconds = timeoutMs % 1000 === 0 ? `${timeoutMs / 1000}` : (timeoutMs / 1000).toFixed(1);
 				// Walk cost tracks directory-tree size, not pattern specificity: a
 				// mtime-ranked scan cannot early-exit, so a "narrow" pattern over a

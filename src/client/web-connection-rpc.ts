@@ -8,8 +8,7 @@
  * factory against the same public wire contract (docs/api-gateway.md, the
  * client `rpc.ts` source): a `POST {origin}/{channel}/{endpoint}` with a
  * `client-request` JSON envelope, answered by a `server-response` envelope
- * echoing the rpcId. Host-side registration uses the official
- * `ctx.connection.rpc.handle` — this file only mirrors the caller half.
+ * echoing the rpcId. The host half is `src/host/rpc/route.ts`.
  * @module @xiaoso/dsh-tool-plus/client/web-connection-rpc
  */
 

@@ -134,7 +134,6 @@ function renderToggle(field: ToolPlusField, toggles: Record<string, boolean | nu
   const staged = toggles[field.name]
   const baseVal = Boolean(revertValue(snap, defaults, field.name))
   const userStored = hasOwn(snap.user, field.name)
-  const userVal = (snap.user as Record<string, unknown> | undefined)?.[field.name]
   const effectiveVal = hasStaged ? (staged ?? baseVal) : Boolean(value[field.name])
 
   let overridden = false

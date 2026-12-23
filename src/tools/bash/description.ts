@@ -14,7 +14,7 @@
  */
 
 import type { RuntimeConfig } from '../../config/settings.ts'
-import { formatTimeoutSeconds } from './timeout-meta.ts'
+import { resolveDeadline } from './timeout-meta.ts'
 
 /** 描述里与持久性有关的三个事实。 */
 export interface BashDescriptionFacts {
@@ -61,8 +61,7 @@ const COMMAND_STYLE = 'One fact command/pipeline; dependencies use `&&`. '
  * @returns 与当前配置相符的说明段落。
  */
 function autoBackgroundGuidance(cfg: RuntimeConfig): string {
-  const thresholdSeconds = formatTimeoutSeconds(cfg.autoBackgroundMs / 1000)
-  return `Calls still running after ${thresholdSeconds}s (or 1s before the deadline, if sooner) usually move to a background job `
+  return `Calls still running after ${cfg.autoBackgroundMs / 1_000}s (or 1s before the deadline, if sooner) usually move to a background job `
     + 'and keep running under the same deadline (if any), unless the background-job cap is reached; '
     + 'the result arrives automatically as a follow-up message. NEVER poll. '
 }
@@ -78,11 +77,11 @@ const TAIL = 'No `head`/`tail`/redirection; output trunc by default, full result
  * @returns 与当前配置相符的说明段落。
  */
 function explicitAsyncGuidance(cfg: RuntimeConfig): string {
-  if (cfg.defaultTimeoutMs === 0) {
+  const { effectiveMs } = resolveDeadline(undefined, cfg)
+  if (effectiveMs === 0) {
     return '`async` defers finite results. No deadline applies by default; pass `timeout: <seconds>` to set one. '
   }
-  const defaultSeconds = Math.max(1_000, Math.min(cfg.defaultTimeoutMs, cfg.maxTimeoutMs)) / 1000
-  return `\`async\` defers finite results but keeps the deadline (default ${formatTimeoutSeconds(defaultSeconds)}s); `
+  return `\`async\` defers finite results but keeps the deadline (default ${effectiveMs / 1_000}s); `
     + '`timeout: 0` for watchers and long jobs. '
 }
 

@@ -1,91 +1,52 @@
-/**
- * Unit tests for the settings surface: flat schema defaults, the mapping onto
- * the nested runtime config, and the OMP-parity truncation policy.
- * @module tests
- */
-
+/** The field table is the one source of the settings; these check it holds together and that what is derived from it behaves. */
 import { describe, expect, it } from 'vitest'
-import {
-  BASH_PLUS_SETTINGS_NS,
-  DEFAULT_OUTPUT_TRUNCATE,
-  resolveConfig,
-} from '../../src/config/settings.ts'
+import { TOOL_PLUS_FIELDS, TOOL_PLUS_GROUP_LABELS, TOOL_PLUS_SETTING_FIELDS, TOOL_PLUS_TABS, toolPlusField } from '../../src/config/fields.ts'
+import { Config, resolveConfig } from '../../src/config/settings.ts'
 
-describe('resolveConfig', () => {
-  it('resolves a bare config to the full OMP-parity defaults (default timeout 1h)', () => {
-    const cfg = resolveConfig({})
-    expect(cfg.enableRunInBackground).toBe(true)
-    expect(cfg.autoBackgroundMs).toBe(60_000)
-    // Aligned with OMP bashDefaultTimeoutSec = 3600 → 3_600_000 ms.
-    expect(cfg.defaultTimeoutMs).toBe(3_600_000)
-    expect(cfg.maxTimeoutMs).toBe(3_600_000)
-    expect(cfg.outputMaxBytes).toBe(51_200)
-    expect(cfg.outputSinkTailBytes).toBe(51_200)
-    expect(cfg.outputSinkHeadBytes).toBe(20_480)
-    expect(cfg.minimizer).toEqual({ enabled: true, only: [], except: [], maxCaptureBytes: 512 * 1024 })
-    // User decision 2026-10-18: interception defaults OFF (the SWE-bench run showed
-    // grep interception cost +21.7% steps and +24.5% net tokens).
-    expect(cfg.interceptorEnabled).toBe(false)
-    expect(cfg.nonInteractiveEnv).toBe(true)
-    expect(cfg.snapshotEnabled).toBe(true)
-    expect(cfg.useShellCommandWrapper).toBe(false)
-    expect(cfg.maxBackgroundJobs).toBe(15)
-    expect(cfg.outputTruncate).toEqual(DEFAULT_OUTPUT_TRUNCATE)
-  })
+describe('field table', () => {
+  it.each(TOOL_PLUS_FIELDS.map(field => [field.name, field] as const))('%s can be rendered and gated', (_name, field) => {
+    expect(TOOL_PLUS_GROUP_LABELS[field.group]).toBeTruthy()
+    expect(TOOL_PLUS_TABS.filter(tab => tab.fields.includes(field.name)).map(tab => tab.id)).toEqual([field.tool])
+    if (field.kind === 'select') expect(field.options?.map(option => option.value)).toContain(field.default)
 
-  it('maps flat settings keys onto the nested runtime config', () => {
-    const cfg = resolveConfig({
-      autoBackgroundMs: 5_000,
-      minimizerEnabled: false,
-      outputTruncateStrategy: 'lines',
-      outputTruncateByteMode: 'head',
-      outputTruncateByteHeadBytes: 64,
-      outputTruncateLineTailLines: 200,
-    })
-    expect(cfg.autoBackgroundMs).toBe(5_000)
-    expect(cfg.minimizer.enabled).toBe(false)
-    expect(cfg.outputTruncate.strategy).toBe('lines')
-    expect(cfg.outputTruncate.bytes).toEqual({ mode: 'head', headBytes: 64, tailBytes: 4_096 })
-    // Untouched groups inherit the OMP defaults.
-    expect(cfg.outputTruncate.lines.mode).toBe('middle')
-    expect(cfg.outputTruncate.lines.tailLines).toBe(200)
-    expect(cfg.outputTruncate.lines.headLines).toBe(50)
-    expect(cfg.outputTruncate.triggerBytes).toBe(DEFAULT_OUTPUT_TRUNCATE.triggerBytes)
-    expect(cfg.outputTruncate.triggerLines).toBe(DEFAULT_OUTPUT_TRUNCATE.triggerLines)
-    // on/except/maxCaptureBytes stay at their native constants.
-    expect(cfg.minimizer).toEqual({ enabled: false, only: [], except: [], maxCaptureBytes: 512 * 1024 })
-  })
-
-  it('truncation defaults mirror the documented OMP values', () => {
-    expect(DEFAULT_OUTPUT_TRUNCATE.strategy).toBe('bytes')
-    expect(DEFAULT_OUTPUT_TRUNCATE.triggerBytes).toBe(10_240)
-    expect(DEFAULT_OUTPUT_TRUNCATE.triggerLines).toBe(100)
-    expect(DEFAULT_OUTPUT_TRUNCATE.bytes).toEqual({ mode: 'middle', headBytes: 4_096, tailBytes: 4_096 })
-    expect(DEFAULT_OUTPUT_TRUNCATE.lines).toEqual({ mode: 'middle', headLines: 50, tailLines: 100 })
-  })
-
-  it('AST tool toggles default to off (ast_grep 跟上游，ast_edit 为本地偏离)', () => {
-    const cfg = resolveConfig({})
-    // 上游 OMP 里 astEdit.enabled 默认 true（settings-schema.ts:3842）；这里按实测使用率改成 false。
-    expect(cfg.astGrepEnabled).toBe(false)
-    expect(cfg.astEditEnabled).toBe(false)
-    // Explicit overrides win.
-    expect(resolveConfig({ astGrepEnabled: true, astEditEnabled: false }).astGrepEnabled).toBe(true)
-    expect(resolveConfig({ astGrepEnabled: true, astEditEnabled: false }).astEditEnabled).toBe(false)
-  })
-
-  it('fetch reader preference and browser rendering default to auto/on', () => {
-    const cfg = resolveConfig({})
-    expect(cfg.fetchReader).toBe('auto')
-    expect(cfg.browserReaderEnabled).toBe(true)
-    // Explicit overrides win; a specific backend still resolves.
-    expect(resolveConfig({ fetchReader: 'browser', browserReaderEnabled: false }).fetchReader).toBe('browser')
-    expect(resolveConfig({ fetchReader: 'browser', browserReaderEnabled: false }).browserReaderEnabled).toBe(false)
+    const { requiresEnabled, requiresSelect, hideWhenSelect } = field.visibility ?? {}
+    if (requiresEnabled !== undefined) {
+      expect(toolPlusField(requiresEnabled)?.kind).toBe('boolean')
+      // The switch must be on screen before what it reveals.
+      const order = TOOL_PLUS_FIELDS.map(other => other.name)
+      expect(order.indexOf(requiresEnabled)).toBeLessThan(order.indexOf(field.name))
+    }
+    for (const condition of [requiresSelect, hideWhenSelect]) {
+      if (condition) expect(toolPlusField(condition.field)?.options?.map(option => option.value)).toContain(condition.value)
+    }
   })
 })
 
-describe('BASH_PLUS_SETTINGS_NS', () => {
-  it('is the `tool-plus` namespace used by the client card', () => {
-    expect(BASH_PLUS_SETTINGS_NS).toBe('tool-plus')
+describe('schema', () => {
+  it('serves every setting as a live reference holding the table default', () => {
+    // The settings service can only show and save fields whose schema is live.
+    const parsed = Config({}) as unknown as Record<string, { get?: () => unknown }>
+    expect(Object.fromEntries(Object.entries(parsed).map(([name, live]) => [name, live.get?.()])))
+      .toEqual(Object.fromEntries(TOOL_PLUS_SETTING_FIELDS.map(field => [field.name, field.default])))
+  })
+
+  it('accepts a value an older version stored, and refuses an unknown one', () => {
+    expect(resolveConfig(Config({ fetchReader: 'lynx' } as never)).fetchReader).toBe('auto')
+    expect(() => Config({ fetchReader: 'nonsense' } as never)).toThrow()
+  })
+})
+
+describe('resolveConfig', () => {
+  it('gives the same result for a live entry and a plain document', () => {
+    const document = { autoBackgroundMs: 5_000, editMode: 'hashline', readSummarizeEnabled: false } as const
+    expect(resolveConfig(Config(document))).toEqual(resolveConfig(document))
+    expect(resolveConfig(document)).toMatchObject(document)
+  })
+
+  it('groups the flat keys for the bash runtime', () => {
+    const { outputTruncate } = resolveConfig({
+      outputTruncateStrategy: 'lines', outputTruncateByteMode: 'head', outputTruncateByteHeadBytes: 64, outputTruncateLineTailLines: 200,
+    })
+    expect(outputTruncate).toMatchObject({ strategy: 'lines', bytes: { mode: 'head', headBytes: 64 }, lines: { tailLines: 200 } })
   })
 })

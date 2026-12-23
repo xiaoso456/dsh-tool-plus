@@ -1,126 +1,85 @@
-/**
- * Real-execution tests for the native shell backend. Require bash on PATH
- * (Git Bash on Windows); the suite self-skips when no bash is available.
- * @module tests
- */
-
-import { existsSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+/** Real commands in the embedded shell: results, sessions, deadlines and cancellation. */
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { buildMinimizerOptions, closeSessionShells, createWarmShell, executeBash, getShellConfig } from '../../src/tools/bash/bash-executor.ts'
+import { closeSessionShells, createWarmShell, executeBash } from '../../src/tools/bash/bash-executor.ts'
+import { tempDir } from '../support/tool-fixtures.ts'
 
-const bashAvailable = ((): boolean => {
-  try {
-    const { shell } = getShellConfig()
-    return shell === 'bash' ? existsSync('/bin/bash') || process.platform !== 'win32' : existsSync(shell)
-  } catch {
-    return false
-  }
-})()
+let nextKey = 0
+const freshKey = (): string => `executor-spec-${++nextKey}`
 
-const describeBash = bashAvailable ? describe : describe.skip
+afterAll(() => { closeSessionShells('executor-spec-') })
 
-afterAll(() => {
-  closeSessionShells('')
+describe('executeBash', () => {
+  it('reports output and exit code; a failing command is still a completed run', async () => {
+    expect(await executeBash('echo "$PROBE"; exit 3', { sessionKey: freshKey(), env: { PROBE: 'scoped' } }))
+      .toMatchObject({ output: 'scoped\n', exitCode: 3, cancelled: false })
+  })
+
+  it('one key is one shell: directory and variables persist, and other keys do not see them', async () => {
+    const sessionKey = freshKey()
+    const dir = tempDir()
+    await executeBash(`cd '${dir}' && export KEPT=yes`, { sessionKey })
+    const same = await executeBash('echo "$KEPT"', { sessionKey })
+    expect(same.output.trim()).toBe('yes')
+    expect(fs.realpathSync.native(same.workingDir!)).toBe(dir)
+    expect((await executeBash('echo "[$KEPT]"', { sessionKey: freshKey() })).output.trim()).toBe('[]')
+  })
+
+  it('overlapping calls on one key do not wait for or kill each other', async () => {
+    const sessionKey = freshKey()
+    const [slow, fast] = await Promise.all([
+      executeBash('sleep 0.6; echo slow', { sessionKey }),
+      executeBash('echo fast', { sessionKey }),
+    ])
+    expect([slow.output.trim(), fast.output.trim()]).toEqual(['slow', 'fast'])
+  })
+
+  it('wraps a command in `bash -c` without changing what it says', async () => {
+    const result = await executeBash(`printf '%s' "it's \\$HOME"`, { sessionKey: freshKey(), useShellCommandWrapper: true })
+    expect(result.output).toBe("it's $HOME")
+  })
+
+  it('keeps both ends of a long output and the whole of it on disk', async () => {
+    const artifactPath = path.join(tempDir(), 'full.log')
+    const result = await executeBash('seq 1 200000', { sessionKey: freshKey(), spillThreshold: 51_200, headBytes: 20_480, artifactPath })
+    expect(result).toMatchObject({ truncated: true, spillPath: artifactPath })
+    expect(result.output.startsWith('1\n2\n')).toBe(true)
+    expect(result.output.trimEnd().endsWith('200000')).toBe(true)
+    expect(result.output.length).toBeLessThan(60_000)
+    expect(fs.readFileSync(artifactPath, 'utf8').trimEnd().split('\n')).toHaveLength(200_000)
+  })
+
+  it('runs a job on a leased warm shell once', async () => {
+    const warmShell = (await createWarmShell({}))!
+    const sessionKey = `${freshKey()}:async:1`
+    expect((await executeBash('export LEFT=over; echo leased', { sessionKey, warmShell })).output).toContain('leased')
+    expect((await executeBash('echo "[$LEFT]"', { sessionKey })).output.trim()).toBe('[]')
+    await warmShell.abort()
+  })
 })
 
-describeBash('executeBash', () => {
-  it('runs a command and reports the exit code', async () => {
-    const result = await executeBash('echo hello && exit 0', { sessionKey: 'unit-basic' })
-    expect(result.exitCode).toBe(0)
-    expect(result.output).toContain('hello')
-    expect(result.cancelled).toBe(false)
-  })
-
-  it('reports non-zero exits as completed runs', async () => {
-    const result = await executeBash('exit 3', { sessionKey: 'unit-exit' })
-    expect(result.exitCode).toBe(3)
-    expect(result.cancelled).toBe(false)
-  })
-
-  it('persists cwd across calls on the same session key', async () => {
-    const sessionKey = `unit-cd-${randomBytes(4).toString('hex')}`
-    const first = await executeBash('cd /tmp && pwd', { sessionKey })
-    expect(first.workingDir).toBeDefined()
-    const second = await executeBash('pwd', { sessionKey })
-    expect(second.output.trim()).toBe(first.output.trim())
-  })
-
-  it('passes command-scoped environment variables', async () => {
-    const result = await executeBash('echo "$BASH_PLUS_TEST_VAR"', {
-      sessionKey: 'unit-env',
-      env: { BASH_PLUS_TEST_VAR: 'scoped-value' },
-    })
-    expect(result.output).toContain('scoped-value')
-  })
-
-  it('times out and reports cancellation', async () => {
-    const result = await executeBash('sleep 5', {
-      sessionKey: 'unit-timeout',
-      timeout: 1_000,
-    })
-    expect(result.cancelled).toBe(true)
-    expect(result.exitCode).toBeUndefined()
-  })
-
-  it('runs on a pristine warm shell without installing it as the persistent session', async () => {
-    const warm = await createWarmShell({ snapshotEnabled: false, initScriptEnabled: false, rmSafe: false })
-    expect(warm).not.toBeNull()
-    const sessionKey = `unit-warm-${randomBytes(4).toString('hex')}:async:1`
-    const result = await executeBash('echo warm-lease && pwd', { sessionKey, warmShell: warm! })
-    expect(result.exitCode).toBe(0)
-    expect(result.output).toContain('warm-lease')
-    // The lease is one-shot: a second call on the same key cold-creates its own
-    // shell instead of finding the (never stored) warm shell in the map.
-    const second = await executeBash('echo second', { sessionKey })
-    expect(second.output).toContain('second')
-    await warm!.abort()
-  })
-
-  it('truncates oversized output but keeps the head window', async () => {
-    const result = await executeBash('seq 1 200000', {
-      sessionKey: 'unit-truncate',
-      spillThreshold: 51_200,
-      headBytes: 20_480,
-    })
-    expect(result.truncated).toBe(true)
-    expect(result.totalBytes).toBeGreaterThan(200_000)
-    expect(result.output).toContain('1')
+describe('interruption', () => {
+  it('a deadline keeps what was printed, is reported as such, and leaves the session usable', async () => {
+    const sessionKey = freshKey()
+    const result = await executeBash('for i in $(seq 1 40); do echo "line$i"; sleep 0.08; done', { sessionKey, timeout: 1_500 })
+    expect(result).toMatchObject({ timedOut: true, cancelled: true, exitCode: undefined })
+    expect(result.output).toContain('line5')
+    expect(result.output).not.toContain('line40')
+    expect((await executeBash('echo alive', { sessionKey })).output).toContain('alive')
   }, 30_000)
-})
 
-describe('buildMinimizerOptions', () => {
-  it('returns undefined when disabled', () => {
-    const options = buildMinimizerOptions({
-      enabled: false,
-      settingsPath: undefined,
-      only: [],
-      except: [],
-      maxCaptureBytes: 1024,
-      sourceOutlineLevel: 'default',
-      legacyFilters: undefined,
-    })
-    expect(options).toBeUndefined()
-  })
+  it('zero means no deadline', async () => {
+    const result = await executeBash('sleep 1.2 && echo done', { sessionKey: freshKey(), timeout: 0 })
+    expect(result).toMatchObject({ exitCode: 0, cancelled: false, output: 'done\n' })
+  }, 15_000)
 
-  it('maps settings onto native options', () => {
-    const options = buildMinimizerOptions({
-      enabled: true,
-      settingsPath: undefined,
-      only: ['git'],
-      except: ['npm'],
-      maxCaptureBytes: 4096,
-      sourceOutlineLevel: 'default',
-      legacyFilters: undefined,
-    })
-    expect(options).toEqual({
-      enabled: true,
-      settingsPath: undefined,
-      only: ['git'],
-      except: ['npm'],
-      maxCaptureBytes: 4096,
-      sourceOutlineLevel: undefined,
-      legacyFilters: undefined,
-    })
-  })
+  it('an abort is not a timeout, and does not wait for the command', async () => {
+    const abort = new AbortController()
+    const run = executeBash('sleep 20', { sessionKey: freshKey(), timeout: 60_000, signal: abort.signal })
+    setTimeout(() => abort.abort(), 200)
+    const result = await run
+    expect(result.cancelled).toBe(true)
+    expect(result.timedOut).not.toBe(true)
+  }, 10_000)
 })

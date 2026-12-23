@@ -1,6 +1,6 @@
 /**
  * DSH grep tool — adapter that wires the verbatim OMP grep engine
- * (`src/tools/grep/adapter/omp/`) into DSH's `defineTool` contract.
+ * (`src/tools/omp/tools/grep.ts`) into DSH's `defineTool` contract.
  *
  * This file is pure glue. All grep logic lives in `omp/` (copied verbatim);
  * this adapter only:
@@ -15,53 +15,15 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
 import type { RuntimeConfig } from '../../../config/settings.ts'
+import { detailsOf, noticeOf, textOf } from '../../bridge/result.ts'
+import { createOmpSession } from '../../bridge/session.ts'
 import { ensureArtifactsDir } from '../../shared/artifacts.ts'
-import { renderOmpPrompt, sanitizeGrepPrompt } from '../../shared/omp-prompt.ts'
-import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
-import { Settings } from '../../omp/config/settings.ts'
-import { getDefault } from '../../omp/config/settings-schema.ts'
-import type { ToolSession } from '../../omp/sdk.ts'
-import { formatOutputNotice, type OutputMeta } from '../../omp/tools/output-meta.ts'
+import { renderOmpPrompt } from '../../shared/omp-prompt.ts'
 import { GrepTool } from '../../omp/tools/grep.ts'
 import { searchMatchesCardMeta } from '../../../web/host/search.ts'
 import grepMd from './prompts/tools/grep.md' with { type: 'text' }
-
-// OMP tools import `Settings` from the tools barrel (`..`); surface it here.
-export type { Settings } from '../../omp/config/settings.ts'
-export type { ToolSession } from '../../omp/sdk.ts'
-
-/** Build the OMP ToolSession facade over a DSH exec context. */
-function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
-  const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
-  const settings = new Settings(cfg, getDefault)
-  const sessionId: string = exec?.agent?.session?.id ?? 'anonymous'
-  const session: ToolSession = {
-    cwd,
-    settings,
-    hasEditTool: true,
-    // URL 目标要先把抓取结果落成文件再搜（OMP 引擎的 materializeReadUrlContent）。
-    // 上游按会话给目录（会话日志去掉 .jsonl），DSH 插件拿不到日志路径，用会话 id
-    // 复刻同样的性质：每会话一个目录、互不共享。目录拿不到时引擎会给出
-    // 「cannot materialize read artifacts」而不是抛 IO 异常。
-    getArtifactsDir: () => ensureArtifactsDir(sessionId),
-  }
-  attachOmpSessionState(session, exec?.agent?.session)
-  return session
-}
-
-/** Extract the text content of an OMP AgentToolResult (throws on isError). */
-function toText(result: AgentToolResult<any>): string {
-  const text = result.content
-    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
-    .map(block => block.text)
-    .join('\n')
-  if (result.isError) {
-    throw new Error(text || 'grep failed')
-  }
-  return text
-}
+import type { AgentToolResult } from '../../omp/tools/tool-types.ts'
 
 /** DSH grep 工具输出形状（output.schema 镜像）。 */
 export interface GrepToolOutput {
@@ -86,11 +48,10 @@ export interface GrepToolOutput {
  * 否则 grep 的列宽截断/限量对模型静默。
  */
 export function toGrepToolResult(result: AgentToolResult<any>): GrepToolOutput {
-  const text = toText(result)
-  const details = (result.details ?? {}) as Record<string, unknown>
-  const notice = formatOutputNotice(details.meta as OutputMeta | undefined)
+  const text = textOf(result, 'grep')
+  const details = detailsOf(result)
   return {
-    text: text + notice,
+    text: text + noticeOf(result),
     ...(typeof details.matchCount === 'number' ? { matchCount: details.matchCount } : {}),
     ...(typeof details.fileCount === 'number' ? { fileCount: details.fileCount } : {}),
     ...(Array.isArray(details.files) ? { files: details.files as string[] } : {}),
@@ -101,14 +62,13 @@ export function toGrepToolResult(result: AgentToolResult<any>): GrepToolOutput {
   }
 }
 
-/**
- * 完整执行链路（defineTool.execute 与单测共用）。
- *
- * `ctx` 参数与 read 的 executeReadTool 对齐（grep 引擎不需要 image bridge /
- * session state，仅占位保持签名一致）。
- */
-export async function executeGrepTool(exec: any, cfg: RuntimeConfig, args: any, ctx: Context): Promise<GrepToolOutput> {
-  const session = createToolSession(exec, cfg)
+/** 完整执行链路（defineTool.execute 与单测共用）。 */
+export async function executeGrepTool(exec: any, cfg: RuntimeConfig, args: any): Promise<GrepToolOutput> {
+  // URL 目标要先把抓取结果落成文件再搜（引擎的 materializeUrlTarget）；按会话 id
+  // 分目录，互不共享。目录拿不到时引擎报「cannot materialize read artifacts」。
+  const session = createOmpSession(exec, cfg, {
+    getArtifactsDir: () => ensureArtifactsDir(exec?.agent?.session?.id ?? 'anonymous'),
+  })
   const tool = new GrepTool(session)
   const params: Record<string, unknown> = { pattern: String(args.pattern ?? '') }
   if (args.path !== undefined && args.path !== null && args.path !== '') {
@@ -127,12 +87,8 @@ export async function executeGrepTool(exec: any, cfg: RuntimeConfig, args: any, 
     params.gitignore = cfg.grepGitignoreDefault
   }
   if (typeof args.skip === 'number') params.skip = args.skip
-  try {
-    const result = await tool.execute('grep', params as never, exec.signal)
-    return toGrepToolResult(result)
-  } finally {
-    persistOmpSessionState(exec?.agent?.session, session)
-  }
+  const result = await tool.execute(params as never, exec.signal)
+  return toGrepToolResult(result)
 }
 
 /**
@@ -143,7 +99,7 @@ export function registerGrep(ctx: Context, getConfig: () => RuntimeConfig): void
   ctx.tools.register(defineTool({
     name: 'grep',
     // OMP 原版提示词（prompts/tools/grep.md verbatim），剔除 internal URL/scout 提法。
-    description: renderOmpPrompt(sanitizeGrepPrompt(grepMd), {}),
+    description: renderOmpPrompt(grepMd),
     parameters: {
       pattern: { type: 'string', required: true, description: 'Regex pattern to search for.' },
       path: { type: 'string', description: 'File/directory/glob/URL target with optional inline ":N-M" selector, or a ";"-delimited list; omitted = workspace root (".").' },
@@ -175,7 +131,7 @@ export function registerGrep(ctx: Context, getConfig: () => RuntimeConfig): void
       presentationMeta: (_args: any, value: any) => (searchMatchesCardMeta(value) as any) ?? null,
     },
     async execute(args: any, exec: any) {
-      return executeGrepTool(exec, getConfig(), args, ctx)
+      return executeGrepTool(exec, getConfig(), args)
     },
     presentCall: (args: any) => ({
       card: 'generic',
@@ -183,14 +139,5 @@ export function registerGrep(ctx: Context, getConfig: () => RuntimeConfig): void
       kind: 'execute',
       rawInput: String(args.path ?? '.'),
     }),
-    presentResult: (_args: any, result: any) => {
-      if ((result as any)?.isError) return undefined
-      return undefined
-    },
   }))
 }
-
-// Aliases for integration
-export const applyGrep = registerGrep
-export const registerGrepTool = registerGrep
-export default registerGrep

@@ -4,10 +4,9 @@
  * UI copy keys, and its group/tool membership — plus the tool-tab map the
  * settings page renders.
  *
- * This module is intentionally dependency-free (no host services): both the
- * Host schema (`src/config/settings.ts`) and the browser settings UI
- * (`src/client/*`) read from it, so a default or a field can never drift
- * between the two planes. The only import is the locale key type, which is
+ * This module is intentionally dependency-free (no host services): the Host
+ * schema and resolved config (`src/config/settings.ts`) and the browser settings
+ * UI (`src/client/*`) are derived from it. The only import is the locale key type, which is
  * type-only and erased at build time.
  * @module @xiaoso/dsh-tool-plus/config
  */
@@ -57,6 +56,8 @@ export interface ToolPlusField {
   options?: readonly ToolPlusSelectOption[]
   /** Conditional visibility (master switches, strategy-dependent fields). */
   visibility?: ToolPlusFieldVisibility
+  /** Values older versions stored for a `select`, mapped to what they mean now. */
+  retired?: Readonly<Record<string, string>>
   /** Host RPC endpoint for `action` fields (channel-relative, e.g. `browser/detect`). */
   actionKey?: string
 }
@@ -102,11 +103,11 @@ export const TOOL_PLUS_GROUP_LABELS: Record<string, BashPlusLocaleKey> = {
 }
 
 /**
- * Every field of the plugin, in schema order. Defaults mirror
- * `src/config/settings.ts` schema + `resolveConfig` — this table is the
- * single source; settings.ts reads from here.
+ * Every field of the plugin. The setting types below, the host schema, and the
+ * resolved config (`settings.ts`) are all derived from this table: a new setting
+ * is one entry here plus its two locale keys.
  */
-export const TOOL_PLUS_FIELDS: readonly ToolPlusField[] = [
+const FIELDS = [
   // 全局 tab · 对话卡片分组：本插件的浏览器行组件接管全部八个工具的卡片（关掉回到官方行）
   { name: 'webCards', kind: 'boolean', default: true, labelKey: 'webCards', hintKey: 'webCardsHint', group: 'cards', tool: 'web' },
 
@@ -173,13 +174,10 @@ export const TOOL_PLUS_FIELDS: readonly ToolPlusField[] = [
   { name: 'fetchMaxTimeoutSeconds', kind: 'number', default: 0, labelKey: 'fetchMaxTimeoutSeconds', hintKey: 'fetchMaxTimeoutSecondsHint', group: 'fetch', tool: 'read', visibility: { requiresEnabled: 'fetchEnabled' } },
   { name: 'fetchReader', kind: 'select', default: 'auto', labelKey: 'fetchReader', hintKey: 'fetchReaderHint', group: 'fetch', tool: 'read', options: [
     { value: 'auto', labelKey: 'optReaderAuto' },
-    { value: 'native', labelKey: 'optReaderNative' },
-    { value: 'trafilatura', labelKey: 'optReaderTrafilatura' },
-    { value: 'lynx', labelKey: 'optReaderLynx' },
     { value: 'parallel', labelKey: 'optReaderParallel' },
     { value: 'jina', labelKey: 'optReaderJina' },
     { value: 'browser', labelKey: 'optReaderBrowser' },
-  ] },
+  ], retired: { native: 'auto', trafilatura: 'auto', lynx: 'auto' } },
   { name: 'browserReaderEnabled', kind: 'boolean', default: true, labelKey: 'browserReaderEnabled', hintKey: 'browserReaderEnabledHint', group: 'fetch', tool: 'read' },
   { name: 'browserProbe', kind: 'action', default: '', labelKey: 'browserProbe', hintKey: 'browserProbeHint', group: 'fetch', tool: 'read', actionKey: 'browser/detect' },
   // Read: 图片（拍板#22 融合 + 2026-08-28 配置扩充：新键默认全=上游常量，不配零行为变化）
@@ -220,8 +218,9 @@ export const TOOL_PLUS_FIELDS: readonly ToolPlusField[] = [
   { name: 'globLimitDefault', kind: 'number', default: 100, labelKey: 'globLimitDefault', hintKey: 'globLimitDefaultHint', tipKey: 'globLimitDefaultTip', group: 'searchDefaults', tool: 'glob' },
   { name: 'globLimitMax', kind: 'number', default: 200, labelKey: 'globLimitMax', hintKey: 'globLimitMaxHint', tipKey: 'globLimitMaxTip', group: 'searchDefaults', tool: 'glob' },
   // AST 工具启用开关（OMP settings-schema "Available Tools" 组）
-  // astGrep.enabled 默认 false（OMP 原版：ast_grep 默认禁用，需手动开启）；
-  // astEdit.enabled 默认 true。glob/grep 不设开关，默认开启（用户拍板 2026-08-25）。
+  // 两个 ast 工具都默认关闭：ast_grep 与上游一致；ast_edit 是本地偏离（上游默认开），
+  // 因为 909 个会话 17.4 万次调用里只用了 21 次，关掉每个会话省约 271 token。
+  // glob/grep 不设开关，恒注册。
   { name: 'astGrepEnabled', kind: 'boolean', default: false, labelKey: 'astGrepEnabled', hintKey: 'astGrepEnabledHint', group: 'ast', tool: 'astGrep' },
   { name: 'astEditEnabled', kind: 'boolean', default: false, labelKey: 'astEditEnabled', hintKey: 'astEditEnabledHint', group: 'ast', tool: 'astEdit' },
 
@@ -233,35 +232,58 @@ export const TOOL_PLUS_FIELDS: readonly ToolPlusField[] = [
   ] },
   { name: 'writeRetryEnabled', kind: 'boolean', default: true, labelKey: 'writeRetryEnabled', hintKey: 'writeRetryEnabledHint', tipKey: 'writeRetryTip', group: 'experimental', tool: 'experimental' },
   { name: 'writeRetryCount', kind: 'number', default: 3, labelKey: 'writeRetryCount', hintKey: 'writeRetryCountHint', tipKey: 'writeRetryCountTip', group: 'experimental', tool: 'experimental', visibility: { requiresEnabled: 'writeRetryEnabled' } },
+] as const satisfies readonly ToolPlusField[]
+
+export const TOOL_PLUS_FIELDS: readonly ToolPlusField[] = FIELDS
+
+/** The fields that hold a setting; `action` fields are buttons. */
+export const TOOL_PLUS_SETTING_FIELDS = TOOL_PLUS_FIELDS.filter(field => field.kind !== 'action')
+
+type SettingField = Exclude<(typeof FIELDS)[number], { kind: 'action' }>
+type SettingValue<F> =
+  F extends { kind: 'boolean' } ? boolean
+    : F extends { kind: 'number' } ? number
+      : F extends { options: readonly { value: infer V }[] } ? V : never
+
+/** Every setting of the plugin by key, typed from {@link TOOL_PLUS_FIELDS}. */
+export type ToolPlusSettings = { [F in SettingField as F['name']]: SettingValue<F> }
+
+/** Tool tabs in nav order, each with its label. The plugin-wide one leads; its label key keeps the historical name. */
+const TAB_LABELS = {
+  web: 'tabWeb',
+  bash: 'tabBash',
+  read: 'tabRead',
+  writeEdit: 'tabWriteEdit',
+  grep: 'tabGrep',
+  glob: 'tabGlob',
+  astGrep: 'tabAstGrep',
+  astEdit: 'tabAstEdit',
+  experimental: 'tabExperimental',
+} as const satisfies Record<ToolPlusToolId, BashPlusLocaleKey>
+
+export const TOOL_PLUS_TABS: readonly ToolPlusTab[] = Object.entries(TAB_LABELS).map(([id, labelKey]) => ({
+  id: id as ToolPlusToolId,
+  labelKey,
+  fields: TOOL_PLUS_FIELDS.filter(field => field.tool === id).map(field => field.name),
+}))
+
+/** Sub-pages of the Bash tab, in strip order. */
+export type BashSubtab = 'behavior' | 'output' | 'commands'
+
+export const BASH_SUBTABS: readonly { id: BashSubtab; labelKey: BashPlusLocaleKey }[] = [
+  { id: 'behavior', labelKey: 'cmdSubtabBehavior' },
+  { id: 'output', labelKey: 'cmdSubtabOutput' },
+  { id: 'commands', labelKey: 'cmdSubtabCommands' },
 ]
 
-/** Tool tabs in nav order; empty `fields` = no configurable settings. */
-export const TOOL_PLUS_TABS: readonly ToolPlusTab[] = [
-  // The plugin-level tab leads the strip: it is not a bash option. Its user-facing
-  // name is 「全局」/ Global (labelKey keeps the historical `tabWeb` name — the
-  // host shell's own 「通用」tab must not be confused with this inner tab bar);
-  // it holds the plugin-wide card switch plus the preset group
-  // (`TOOL_PLUS_GROUP_LABELS.preset`).
-  { id: 'web', labelKey: 'tabWeb', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'web').map(f => f.name) },
-  { id: 'bash', labelKey: 'tabBash', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'bash').map(f => f.name) },
-  { id: 'read', labelKey: 'tabRead', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'read').map(f => f.name) },
-  { id: 'writeEdit', labelKey: 'tabWriteEdit', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'writeEdit').map(f => f.name) },
-  { id: 'grep', labelKey: 'tabGrep', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'grep').map(f => f.name) },
-  { id: 'glob', labelKey: 'tabGlob', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'glob').map(f => f.name) },
-  { id: 'astGrep', labelKey: 'tabAstGrep', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'astGrep').map(f => f.name) },
-  { id: 'astEdit', labelKey: 'tabAstEdit', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'astEdit').map(f => f.name) },
-  { id: 'experimental', labelKey: 'tabExperimental', fields: TOOL_PLUS_FIELDS.filter(f => f.tool === 'experimental').map(f => f.name) },
-]
+const BASH_OUTPUT_GROUPS = new Set(['output', 'truncation'])
+
+/** Sub-page a Bash field sits on. A group nobody placed lands on the first page rather than on none. */
+export function bashSubtabOf(field: ToolPlusField): BashSubtab {
+  return BASH_OUTPUT_GROUPS.has(field.group) ? 'output' : 'behavior'
+}
 
 /** Look up one field definition by its schema key. */
 export function toolPlusField(name: string): ToolPlusField | undefined {
   return TOOL_PLUS_FIELDS.find(field => field.name === name)
 }
-
-/** Fields of one tool tab, in table order. */
-export function toolPlusFieldsOf(tool: ToolPlusToolId): readonly ToolPlusField[] {
-  return TOOL_PLUS_FIELDS.filter(field => field.tool === tool)
-}
-
-/** Every schema key, for settings-schema parity tests. */
-export const TOOL_PLUS_FIELD_NAMES: readonly string[] = TOOL_PLUS_FIELDS.map(field => field.name)

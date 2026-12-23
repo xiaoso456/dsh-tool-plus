@@ -10,11 +10,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type {
-  CommandBrowseEntry,
-  CommandBrowsePayload,
-  CommandBrowseValue,
-} from '../tools/shared/browser-rpc-channel.ts'
+import type { CommandBrowseEntry, CommandBrowsePayload, CommandBrowseValue } from '../rpc/commands.ts'
 
 /**
  * Extensions the picker shows while 「全部文件」 is off.

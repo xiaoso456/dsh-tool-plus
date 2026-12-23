@@ -5,16 +5,13 @@ This project contains code adapted from the upstream project
 
 Scope of ported upstream code:
 
-- from **oh-my-pi** (MIT, notice below): the tool suite sources under
-  `src/tools/` (bash runtime, read, write, edit, grep, glob, plus the OMP
-  `omp/` engine sources they wrap), and the thin hashline adapter at
-  `src/tools/hashline/native/` (`diff-preview.ts` is a verbatim port of the
-  former upstream TypeScript engine). The hashline engine itself is no longer
-  vendored: since oh-my-pi 18.x it lives in Rust (`crates/pi-edit`) and reaches
-  this plugin through the `@oh-my-pi/pi-natives` dependency, which ships
-  upstream's compiled binary.
-- upstream hashline **test fixtures** vendored for regression testing under
-  `src/tools/hashline/test/fixtures/` (copied from
+- from **oh-my-pi** (MIT, notice below): the engine sources and tool prompts
+  under `src/tools/omp/`, and the bash runtime under `src/tools/bash/`. The edit
+  and web-reading engines are not vendored: they live in upstream's Rust crates
+  and reach this plugin through the `@oh-my-pi/pi-natives` dependency, which
+  ships upstream's compiled binary.
+- upstream hashline **test fixtures** for regression testing in
+  `tests/fixtures/hashline.json` (adapted from
   `crates/pi-edit/tests/fixtures/hashline/`), MIT, same notice below.
 
 It also contains a verbatim copy of one upstream file set from the project

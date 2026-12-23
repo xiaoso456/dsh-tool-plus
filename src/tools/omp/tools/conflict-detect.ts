@@ -18,8 +18,9 @@
  * merely start with `<` or `=` never match.
  */
 
-import type { ToolSession } from "./index";
+import type { ToolSession } from "../sdk.ts";
 import { ToolError } from "./tool-errors";
+import { getToolConversationState } from "./tool-state.ts";
 
 const OURS_PREFIX = "<<<<<<<";
 const BASE_PREFIX = "|||||||";
@@ -236,10 +237,11 @@ export class ConflictHistory {
 	}
 }
 
-/** Lazily attach a `ConflictHistory` to the session and return it. */
+/** The session's `ConflictHistory`, created on first use. */
 export function getConflictHistory(session: ToolSession): ConflictHistory {
-	if (!session.conflictHistory) session.conflictHistory = new ConflictHistory();
-	return session.conflictHistory;
+	const state = getToolConversationState(session);
+	state.conflictHistory ??= new ConflictHistory();
+	return state.conflictHistory;
 }
 
 /** A side of a conflict block that the `read` tool can render via `conflict://N/<scope>`. */

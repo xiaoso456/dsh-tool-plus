@@ -1,6 +1,6 @@
 /**
  * DSH ast_grep tool — adapter that wires the verbatim OMP AST grep engine
- * (`src/tools/ast-grep/adapter/omp/ast-grep.ts`) into DSH's `defineTool`
+ * (`src/tools/omp/tools/ast-grep.ts`) into DSH's `defineTool`
  * contract.
  *
  * This file is pure glue. All search logic lives in `omp/` (copied verbatim
@@ -18,39 +18,14 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
 import type { RuntimeConfig } from '../../../config/settings.ts'
-import { renderOmpPrompt, sanitizeAstGrepPrompt } from '../../shared/omp-prompt.ts'
-import { attachOmpSessionState, persistOmpSessionState } from '../../shared/session-state.ts'
-import { Settings } from '../../omp/config/settings.ts'
-import { getDefault } from '../../omp/config/settings-schema.ts'
-import type { ToolSession } from './sdk.ts'
+import { detailsOf, textOf } from '../../bridge/result.ts'
+import { createOmpSession } from '../../bridge/session.ts'
+import { renderOmpPrompt } from '../../shared/omp-prompt.ts'
 import { AstGrepTool } from '../../omp/tools/ast-grep.ts'
 import { searchMatchesCardMeta } from '../../../web/host/search.ts'
 import astGrepMd from '../../omp/prompts/tools/ast-grep.md' with { type: 'text' }
-
-export type { ToolSession } from './sdk.ts'
-
-/** Build the OMP ToolSession facade over a DSH exec context. */
-function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
-  const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
-  const settings = new Settings(cfg, getDefault)
-  const session: ToolSession = { cwd, settings, hasEditTool: true }
-  attachOmpSessionState(session, exec?.agent?.session)
-  return session
-}
-
-/** Extract the text content of an OMP AgentToolResult (throws on isError). */
-function toText(result: AgentToolResult<any>): string {
-  const text = result.content
-    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
-    .map(block => block.text)
-    .join('\n')
-  if (result.isError) {
-    throw new Error(text || 'ast_grep failed')
-  }
-  return text
-}
+import type { AgentToolResult } from '../../omp/tools/tool-types.ts'
 
 /** DSH ast_grep 工具输出形状（output.schema 镜像）。 */
 export interface AstGrepToolOutput {
@@ -75,8 +50,8 @@ export interface AstGrepToolOutput {
  * 报错文案不变。
  */
 export function toAstGrepToolResult(result: AgentToolResult<any>): AstGrepToolOutput {
-  const text = toText(result)
-  const details = (result.details ?? {}) as Record<string, unknown>
+  const text = textOf(result, 'ast_grep')
+  const details = detailsOf(result)
   return {
     text,
     ...(typeof details.matchCount === 'number' ? { matchCount: details.matchCount } : {}),
@@ -89,17 +64,31 @@ export function toAstGrepToolResult(result: AgentToolResult<any>): AstGrepToolOu
   }
 }
 
+/** Full execution path shared by `defineTool.execute` and unit tests. */
+export async function executeAstGrepTool(exec: any, cfg: RuntimeConfig, args: any): Promise<AstGrepToolOutput> {
+  const result = await new AstGrepTool(createOmpSession(exec, cfg)).execute(
+    {
+      pat: String(args.pat ?? ''),
+      ...(args.path !== undefined ? { path: String(args.path) } : {}),
+      ...(args.lang !== undefined ? { lang: String(args.lang) } : {}),
+      ...(args.skip !== undefined ? { skip: Number(args.skip) } : {}),
+    },
+    exec?.signal,
+  )
+  return toAstGrepToolResult(result)
+}
+
 /**
  * Register the ast_grep tool. Argument shape matches OMP verbatim:
  * `pat` is a required AST pattern; `path` optionally selects files,
- * directories, globs, or internal URLs (semicolon-delimited list); `skip`
+ * directories, or globs (semicolon-delimited list); `skip`
  * optionally skips the first N matches.
  */
 export function registerAstGrep(ctx: Context, getConfig: () => RuntimeConfig): () => void {
   return ctx.tools.register(defineTool({
     name: 'ast_grep',
     // OMP 原版提示词（omp/prompts/tools/ast-grep.md verbatim），剔除 scout 提法。
-    description: renderOmpPrompt(sanitizeAstGrepPrompt(astGrepMd), {}),
+    description: renderOmpPrompt(astGrepMd),
     parameters: {
       pat: { type: 'string', required: true, description: 'ast pattern to match' },
       path: {
@@ -133,23 +122,7 @@ export function registerAstGrep(ctx: Context, getConfig: () => RuntimeConfig): (
       presentationMeta: (_args: any, value: any) => (searchMatchesCardMeta(value) as any) ?? null,
     },
     async execute(args: any, exec: any) {
-      const session = createToolSession(exec, getConfig())
-      const tool = new AstGrepTool(session)
-      try {
-        const result = await tool.execute(
-          'ast_grep',
-          {
-            pat: String(args.pat ?? ''),
-            ...(args.path !== undefined ? { path: String(args.path) } : {}),
-            ...(args.lang !== undefined ? { lang: String(args.lang) } : {}),
-            ...(args.skip !== undefined ? { skip: Number(args.skip) } : {}),
-          },
-          exec.signal,
-        )
-        return toAstGrepToolResult(result)
-      } finally {
-        persistOmpSessionState(exec?.agent?.session, session)
-      }
+      return executeAstGrepTool(exec, getConfig(), args)
     },
     presentCall: (args: any) => ({
       card: 'generic',
@@ -157,13 +130,5 @@ export function registerAstGrep(ctx: Context, getConfig: () => RuntimeConfig): (
       kind: 'execute',
       rawInput: JSON.stringify({ pat: args.pat, path: args.path, lang: args.lang, skip: args.skip }),
     }),
-    presentResult: (_args: any, result: any) => {
-      if ((result as any)?.isError) return undefined
-      return undefined
-    },
   }))
 }
-
-export const applyAstGrep = registerAstGrep
-export const registerAstGrepTool = registerAstGrep
-export default registerAstGrep

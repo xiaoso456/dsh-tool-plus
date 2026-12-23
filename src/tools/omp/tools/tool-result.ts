@@ -1,8 +1,7 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import type { OutputSummary, TruncationResult } from "../session/streaming-output";
-import type { OutputMeta, TruncationOptions, TruncationSummaryOptions, TruncationTextOptions } from "./output-meta";
+import type { TruncationResult } from "../session/streaming-output";
+import type { OutputMeta, TruncationOptions } from "./output-meta";
 import { outputMeta } from "./output-meta";
+import type { AgentToolResult, ImageContent, TextContent } from "./tool-types.ts";
 
 type ToolContent = Array<TextContent | ImageContent>;
 
@@ -12,8 +11,6 @@ export class ToolResultBuilder<TDetails extends DetailsWithMeta> {
 	#details: TDetails;
 	#meta = outputMeta();
 	#content: ToolContent = [];
-	#isError = false;
-	#useless = false;
 
 	constructor(details?: TDetails) {
 		this.#details = details ?? ({} as TDetails);
@@ -34,16 +31,6 @@ export class ToolResultBuilder<TDetails extends DetailsWithMeta> {
 		return this;
 	}
 
-	truncationFromSummary(summary: OutputSummary, options: TruncationSummaryOptions): this {
-		this.#meta.truncationFromSummary(summary, options);
-		return this;
-	}
-
-	truncationFromText(text: string, options: TruncationTextOptions): this {
-		this.#meta.truncationFromText(text, options);
-		return this;
-	}
-
 	limits(limits: { matchLimit?: number; resultLimit?: number; headLimit?: number; columnMax?: number }): this {
 		this.#meta.limits(limits);
 		return this;
@@ -59,23 +46,6 @@ export class ToolResultBuilder<TDetails extends DetailsWithMeta> {
 		return this;
 	}
 
-	sourceInternal(value: string): this {
-		this.#meta.sourceInternal(value);
-		return this;
-	}
-
-	/** Flag the result as a non-throwing failure (agent-loop surfaces it as a tool error). */
-	error(value = true): this {
-		this.#isError = value;
-		return this;
-	}
-
-	/** Marks the result contextually useless — compaction may elide it once consumed. */
-	useless(value = true): this {
-		this.#useless = value;
-		return this;
-	}
-
 	done(): AgentToolResult<TDetails> {
 		const meta = this.#meta.get();
 		if (meta) {
@@ -86,8 +56,6 @@ export class ToolResultBuilder<TDetails extends DetailsWithMeta> {
 		return {
 			content: this.#content,
 			details: hasDetails ? this.#details : undefined,
-			...(this.#isError ? { isError: true } : {}),
-			...(this.#useless && !this.#isError ? { useless: true } : {}),
 		};
 	}
 }

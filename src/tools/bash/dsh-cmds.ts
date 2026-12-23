@@ -23,7 +23,7 @@ import * as fs from 'node:fs'
 import { createRequire } from 'node:module'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { shellQuote } from './command-config.ts'
+import { quoteShellArg } from './shell-quote.ts'
 
 /** All 18 commands provided by the `dsh-cmds` multi-call binary (sorted). */
 export const DSH_CMDS_COMMANDS: readonly string[] = [
@@ -47,7 +47,7 @@ export const DSH_CMDS_COMMANDS: readonly string[] = [
   'zstdcat',
 ]
 
-export interface ResolveDshCmdsOptions {
+interface ResolveDshCmdsOptions {
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
   arch?: string
@@ -66,15 +66,7 @@ function binaryFilename(platform: NodeJS.Platform): string {
 }
 
 /** Single cross-platform npm package bundling all 6 `dsh-cmds` binaries. */
-export const DSH_CMDS_PACKAGE = '@xiaoso/dsh-tool-plus-cmds'
-
-/** Relative binary path inside {@link DSH_CMDS_PACKAGE} for a target platform/arch. */
-export function dshCmdsBinaryRelativePath(
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch,
-): string {
-  return path.posix.join('bin', `${platform}-${arch}`, binaryFilename(platform))
-}
+const DSH_CMDS_PACKAGE = '@xiaoso/dsh-tool-plus-cmds'
 
 function resolveFromBundledPackage(platform: NodeJS.Platform, arch: string): string | undefined {
   try {
@@ -131,11 +123,6 @@ export function resolveDshCmdsBinary(options?: ResolveDshCmdsOptions): string | 
   return resolved
 }
 
-/** Test seam: clear the cached binary lookup result. */
-export function resetDshCmdsCache(): void {
-  cachedBinary = undefined
-}
-
 /**
  * Render an idempotent bash snippet that registers fallback shell functions
  * for commands missing from the current environment.
@@ -150,7 +137,7 @@ export function renderDshCmdsFallbackSnippet(
 ): string {
   const platform = options?.platform ?? process.platform
   const normalizedBin = platform === 'win32' ? binaryPath.replace(/\\/g, '/') : binaryPath
-  const quotedBin = shellQuote(normalizedBin)
+  const quotedBin = quoteShellArg(normalizedBin)
 
   const lines: string[] = [
     '# dsh-cmds fallback utilities (defined only when absent from shell/PATH)',

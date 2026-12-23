@@ -1,7 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import { Shell } from "@oh-my-pi/pi-natives";
 import type { ReadToolDetails } from "./read";
 import { DEFAULT_MAX_LINES, truncateHead, truncateTail } from "../session/streaming-output.ts";
@@ -20,6 +19,7 @@ import {
 import { parseSel } from "./read-selector";
 import { throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
+import type { AgentToolResult } from "./tool-types.ts";
 
 const JSON_FILE_PATTERN = /\.(?:jsonl?|ndjson)$/i;
 const DEFAULT_JSON_QUERY_LIMIT = 100;

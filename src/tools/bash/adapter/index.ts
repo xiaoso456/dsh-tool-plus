@@ -18,23 +18,21 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { RuntimeConfig } from '../../../config/settings.ts'
-import { applyConfiguredTruncation } from '../truncate.ts'
 import { TOOL_SECTION_ORDERS } from '../../../tool-section-orders.ts'
 import { bashCardMeta } from '../../../web/host/bash.ts'
 import { resolveToCwd } from '../../omp/tools/path-utils.ts'
 import { normalizeWindowsUnixTmpPath } from '../../shared/windows-tmp-path.ts'
 import { closeSessionWarmShells, startBashJob, type ManagedBashJob } from '../background.ts'
-import { closeSessionShells, executeBash } from '../bash-executor.ts'
+import { closeSessionShells } from '../bash-executor.ts'
 import { checkBashInterception, DEFAULT_BASH_INTERCEPTOR_RULES } from '../bash-interceptor.ts'
 import { extractCdWorkdir } from '../cd-workdir.ts'
 import { bashToolDescription } from '../description.ts'
-import { defaultInitScriptPath } from '../init-script.ts'
 import { runtimeLogger } from '../../shared/logger.ts'
 import { parseExitStatus, renderBashResult } from '../render.ts'
+import { runBash } from '../run.ts'
 import { cleanupSnapshots } from '../shell-snapshot.ts'
-import { formatTimeoutClampNotice, timeoutDetails } from '../timeout-meta.ts'
+import { clampNotice, resolveDeadline, timeoutDetails } from '../timeout-meta.ts'
 import type { BashBackgroundOutput, BashForegroundOutput, BashToolArgs } from '../types.ts'
-import { allocateSpillFile, saveOriginalText } from './spill.ts'
 
 const ANONYMOUS_SESSION = 'anonymous'
 
@@ -73,48 +71,14 @@ function optionalDescription(value: unknown): string | undefined {
   return trimmed.length === 0 ? undefined : trimmed
 }
 
-function buildForeground(
-  result: Awaited<ReturnType<typeof executeBash>>,
-  wallTimeMs: number,
-  timeoutMs: number | undefined,
-  requestedTimeoutMs?: number,
-): BashForegroundOutput {
-  return {
-    kind: 'foreground',
-    exitCode: result.exitCode ?? null,
-    timedOut: result.timedOut ?? false,
-    aborted: false,
-    ...timeoutDetails(timeoutMs, requestedTimeoutMs),
-    wallTimeMs,
-    ...result.workingDir !== undefined ? { workingDir: result.workingDir } : {},
-    ...result.minimized !== undefined ? { minimized: result.minimized } : {},
-    ...result.rmSafeInjectionFailed === true ? { rmSafeInjectionFailed: true } : {},
-    output: {
-      text: result.output,
-      truncated: result.truncated,
-      ...result.spillPath !== undefined ? { spillPath: result.spillPath } : {},
-      ...result.originalOutputPath !== undefined ? { originalSpillPath: result.originalOutputPath } : {},
-      totalLines: result.totalLines,
-      totalBytes: result.totalBytes,
-      outputLines: result.outputLines,
-      outputBytes: result.outputBytes,
-      ...result.elidedLines !== undefined ? { elidedLines: result.elidedLines } : {},
-      ...result.elidedBytes !== undefined ? { elidedBytes: result.elidedBytes } : {},
-    },
-  }
-}
-
 /**
  * Text for an async hand-off. The deadline still governs the job, so a clamped
  * request is named here too — the start reply has no result value to render.
  */
 function backgroundStartText(args: BashToolArgs, jobId: string, cfg: RuntimeConfig): string {
   const base = `Backgrounded as job ${jobId}; result will be delivered automatically when it finishes. Continue with other work — do not poll for it.`
-  const requestedMs = args.timeout === undefined ? cfg.defaultTimeoutMs : Math.round(args.timeout * 1_000)
-  if (requestedMs === 0) return base
-  const effectiveMs = Math.max(1_000, Math.min(requestedMs, cfg.maxTimeoutMs))
-  if (effectiveMs === requestedMs) return base
-  return base + '\n[' + formatTimeoutClampNotice(requestedMs / 1000, effectiveMs / 1000) + ']'
+  const clamp = clampNotice(timeoutDetails(resolveDeadline(args.timeout, cfg)))
+  return clamp === undefined ? base : `${base}\n${clamp}`
 }
 
 function presentBashCall(args: BashToolArgs): GenericCallView | TerminalCallView {
@@ -199,7 +163,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       schema: {
         oneOf: [
           { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'background' }, jobId: { type: 'string', required: true } } },
-          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
+          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
         ],
       },
       render: (args, value) => [{ type: 'text', text: value.kind === 'background' ? backgroundStartText(args, value.jobId, getConfig()) : renderBashResult(value) }],
@@ -245,9 +209,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         if (interception.block) throw new Error(interception.message)
       }
 
-      const requestedTimeoutMs = args.timeout === undefined ? liveCfg.defaultTimeoutMs : Math.round(args.timeout * 1_000)
-      const timeoutDisabled = requestedTimeoutMs === 0 && (args.timeout === undefined || args.timeout === 0)
-      const timeoutMs = timeoutDisabled ? 0 : Math.max(1_000, Math.min(requestedTimeoutMs, liveCfg.maxTimeoutMs))
+      const deadline = resolveDeadline(args.timeout, liveCfg)
 
       const shellEnv = ctx.get('shellEnv')
       if (shellEnv === undefined) {
@@ -263,18 +225,8 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         return live < liveCfg.maxBackgroundJobs
       }
 
-      const startManagedJob = (job?: JobHandle): ManagedBashJob =>
-        startBashJob({
-          sessionId,
-          command,
-          cwd: commandCwd,
-          timeoutMs,
-          requestedTimeoutMs,
-          env,
-          config: liveCfg,
-          ...job !== undefined ? { job } : {},
-          formatCompletion: (text, spillPath) => applyConfiguredTruncation(text, spillPath, liveCfg.outputTruncate),
-        })
+      const startManagedJob = (job: JobHandle): ManagedBashJob =>
+        startBashJob({ sessionId, command, cwd: commandCwd, deadline, env, config: liveCfg, job })
 
       const jobSpec = (run: (job: JobHandle) => JobHooks): JobSpec => ({
         kind: 'bash' as const,
@@ -287,37 +239,10 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       })
 
       const runForeground = async (): Promise<BashForegroundOutput> => {
-        const startedAt = performance.now()
-        const result = await executeBash(command, {
-          cwd: commandCwd,
-          timeout: timeoutMs,
-          sessionKey: sessionId,
-          env,
-          signal: exec.signal,
-          minimizerSettings: {
-            enabled: liveCfg.minimizer.enabled,
-            settingsPath: undefined,
-            only: liveCfg.minimizer.only,
-            except: liveCfg.minimizer.except,
-            maxCaptureBytes: liveCfg.minimizer.maxCaptureBytes,
-            sourceOutlineLevel: 'default',
-            legacyFilters: undefined,
-          },
-          minimizerEnabled: liveCfg.minimizer.enabled,
-          spillThreshold: liveCfg.outputSinkTailBytes,
-          headBytes: liveCfg.outputSinkHeadBytes,
-          useShellCommandWrapper: liveCfg.useShellCommandWrapper,
-          snapshotEnabled: liveCfg.snapshotEnabled,
-          initScriptEnabled: liveCfg.bashInitEnabled,
-          initScriptPath: defaultInitScriptPath(),
-          rmSafe: liveCfg.rmSafe,
-          nonInteractiveEnv: liveCfg.nonInteractiveEnv,
-          artifactPath: allocateSpillFile(),
-          onMinimizedSave: (text) => saveOriginalText(text),
-        })
-        if (result.cancelled && exec.signal.aborted) throw abortError()
-        if (result.workingDir !== undefined) state.cwd = result.workingDir
-        return buildForeground(result, performance.now() - startedAt, timeoutMs, requestedTimeoutMs)
+        const value = await runBash({ command, cwd: commandCwd, deadline, env, config: liveCfg, sessionKey: sessionId, signal: exec.signal })
+        if (value.exitCode === null && exec.signal.aborted) throw abortError()
+        if (value.workingDir !== undefined) state.cwd = value.workingDir
+        return value
       }
 
       if (args.async === true) {
@@ -336,7 +261,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       }
 
       if (liveCfg.autoBackgroundMs > 0 && jobs !== undefined && backgroundSlotsAvailable() && !exec.signal.aborted) {
-        const autoBgWaitMs = Math.max(1, timeoutMs === 0 ? liveCfg.autoBackgroundMs : Math.min(liveCfg.autoBackgroundMs, timeoutMs - 1_000))
+        const autoBgWaitMs = Math.max(1, deadline.effectiveMs === 0 ? liveCfg.autoBackgroundMs : Math.min(liveCfg.autoBackgroundMs, deadline.effectiveMs - 1_000))
         let managed: ManagedBashJob
         let id: JobId
         try {
@@ -354,7 +279,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
           settled = view.status !== 'running' && view.status !== 'stopping'
         } catch {
           jobs.kill(id, owner, 'tool call aborted')
-          await jobs.wait(id, Math.max(1_000, timeoutMs), owner)
+          await jobs.wait(id, Math.max(1_000, deadline.effectiveMs), owner)
           throw abortError()
         }
         if (!settled) return { kind: 'background', jobId: id } satisfies BashBackgroundOutput

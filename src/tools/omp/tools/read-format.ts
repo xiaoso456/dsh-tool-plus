@@ -1,13 +1,6 @@
 import * as path from "node:path";
-import {
-	formatHashlineHeader,
-	formatNumberedLine,
-	formatNumberedLines,
-	splitAddressableFileLines,
-} from "@oh-my-pi/hashline";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { canonicalSnapshotKey, getFileSnapshotStore, recordSeenLines } from "../../omp/edit/file-snapshot-store.ts";
-import { normalizeToLF } from "../../omp/edit/normalize.ts";
+import { formatHashlineHeader, formatNumberedLine, formatNumberedLines, normalizeToLF, splitAddressableFileLines } from "../edit/hashline-format.ts";
+import { canonicalSnapshotKey, getEditStore, recordSeenLines } from "../../omp/edit/file-snapshot-store.ts";
 import { isMarkdownPath } from "../../omp/utils/lang-from-path.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
 import {
@@ -25,6 +18,7 @@ import { isRawSelector, type ParsedSelector, resolveTailSelector, selToOffsetLim
 import { formatBytes, shortenPath } from "../../omp/tools/render-utils.ts";
 import { ToolError } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
+import type { AgentToolResult } from "./tool-types.ts";
 
 function prependLineNumbers(text: string, startNum: number): string {
 	const textLines = text.split("\n");
@@ -60,7 +54,7 @@ function recordFullHashlineContext(
 ): HashlineHeaderContext | undefined {
 	if (!absolutePath || !path.isAbsolute(absolutePath)) return undefined;
 	const normalized = normalizeToLF(fullText);
-	const tag = getFileSnapshotStore(session).recordSnapshot(canonicalSnapshotKey(absolutePath), normalized);
+	const tag = getEditStore(session).recordSnapshot(canonicalSnapshotKey(absolutePath), normalized);
 	return {
 		header: formatReadHashlineHeader(displayPath, tag),
 		tag,
@@ -202,7 +196,7 @@ function recordInMemorySeenLines(
 	if (!absolutePath || !path.isAbsolute(absolutePath) || !seenLines || seenLines.length === 0) return;
 	// Native `EditStore.recordSnapshot` takes a mutable array (index.d.ts:130);
 	// copy the readonly span list rather than widening the helper's signature.
-	getFileSnapshotStore(session).recordSnapshot(canonicalSnapshotKey(absolutePath), normalizeToLF(fullText), [
+	getEditStore(session).recordSnapshot(canonicalSnapshotKey(absolutePath), normalizeToLF(fullText), [
 		...seenLines,
 	]);
 }
@@ -288,7 +282,6 @@ export interface InMemoryTextOptions {
 	details?: ReadToolDetails;
 	sourcePath?: string;
 	sourceUrl?: string;
-	sourceInternal?: string;
 	entityLabel: string;
 	ignoreResultLimits?: boolean;
 	raw?: boolean;
@@ -374,9 +367,6 @@ export function buildInMemoryTextResult(
 	}
 	if (options.sourceUrl) {
 		resultBuilder.sourceUrl(options.sourceUrl);
-	}
-	if (options.sourceInternal) {
-		resultBuilder.sourceInternal(options.sourceInternal);
 	}
 
 	if (requestedStart >= allLines.length) {
@@ -552,7 +542,6 @@ export function buildInMemoryMultiRangeResult(
 	const resultBuilder = toolResult(details);
 	if (options.sourcePath) resultBuilder.sourcePath(options.sourcePath);
 	if (options.sourceUrl) resultBuilder.sourceUrl(options.sourceUrl);
-	if (options.sourceInternal) resultBuilder.sourceInternal(options.sourceInternal);
 
 	const outOfBounds: LineRange[] = [];
 	const visibleSpans: Array<{ startLine: number; endLine: number }> = [];

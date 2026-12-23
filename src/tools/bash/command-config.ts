@@ -10,10 +10,10 @@
  * profile patch. Profile config still owns *settings*; this owns *decisions
  * about commands*.
  *
- * The same module renders the shell snippet that makes those decisions true:
- * `enable -n <name>` lets a builtin step aside (verified both directions: the
- * lookup continues to PATH, and `enable <name>` restores it), while
- * `name() { "path" "$@"; }` forwards a name to an executable. The snippet is
+ * The same module renders the shell snippet that makes those decisions true.
+ * `enable -n <name>` lets one of bash's own builtins step aside; the utilities
+ * OMP adds do not answer to `enable`, so those, like a custom program, are
+ * covered by a function that forwards to the executable. The snippet is
  * sourced from the shell snapshot, so a new shell picks it up immediately and
  * an existing one keeps its state (the panel says so).
  * @module @xiaoso/dsh-tool-plus/bash/command-config
@@ -22,6 +22,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { quoteShellArg } from './shell-quote.ts'
 
 /** How one command should resolve. */
 export type CommandMode = 'builtin' | 'system' | 'custom'
@@ -143,12 +144,6 @@ export function writeCommandSettings(settings: CommandSettings): void {
   cache = undefined
 }
 
-/** Quote one POSIX shell word. */
-export function shellQuote(value: string): string {
-  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(value)) return value
-  return `'${value.replace(/'/g, `'\\''`)}'`
-}
-
 /** Names a snippet must touch, in a stable order (builtins first, then functions). */
 function orderedEntries(settings: CommandSettings): Array<[string, CommandOverride]> {
   return Object.entries(settings.commands).sort(([a], [b]) => a.localeCompare(b))
@@ -158,8 +153,8 @@ function orderedEntries(settings: CommandSettings): Array<[string, CommandOverri
  * Render the snapshot lines that apply the overrides.
  *
  * `builtin` entries render nothing (the default is already the builtin);
- * `system` entries disable the builtin so the lookup falls through to PATH;
- * `custom` entries define a forwarding function, which wins over both.
+ * `system` entries reach for the program on PATH, and change nothing when there
+ * is none; `custom` entries forward to the user's executable.
  * @returns one line per effective override; empty when nothing is overridden.
  */
 export function buildCommandScript(settings: CommandSettings): string[] {
@@ -167,9 +162,13 @@ export function buildCommandScript(settings: CommandSettings): string[] {
   for (const [name, override] of orderedEntries(settings)) {
     if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) continue
     if (override.mode === 'system') {
-      lines.push(`enable -n ${name} 2>/dev/null || true; unset -f ${name} 2>/dev/null || true`)
+      // `unset -f` first: a bundled fallback of that name is a function itself.
+      lines.push(
+        `unset -f ${name} 2>/dev/null; enable -n ${name} 2>/dev/null || ! type -P ${name} >/dev/null`
+        + ` || ${name}() { "$(type -P ${name})" "$@"; }`,
+      )
     } else if (override.mode === 'custom' && override.path !== undefined) {
-      const command = [shellQuote(override.path), ...(override.args ?? []).map(shellQuote)].join(' ')
+      const command = [quoteShellArg(override.path), ...(override.args ?? []).map(quoteShellArg)].join(' ')
       lines.push(`${name}() { ${command} \"$@\"; }`)
     }
   }
@@ -184,9 +183,4 @@ export function buildCommandScript(settings: CommandSettings): string[] {
 export function commandOverridesSnippet(): string | undefined {
   const lines = buildCommandScript(readCommandSettings())
   return lines.length === 0 ? undefined : lines.join('\n')
-}
-
-/** Test seam: forget the memoized file identity. */
-export function resetCommandSettingsCache(): void {
-  cache = undefined
 }

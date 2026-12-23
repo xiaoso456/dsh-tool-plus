@@ -12,16 +12,14 @@
  * DSH wrapper around it and keeps the two things the native store cannot know
  * about:
  *
- * 1. **The session slot.** DSH rebuilds its `ToolSession` on every tool call
- *    and round-trips the store through `shared/session-state.ts`, so the store
- *    is reached through {@link getFileSnapshotStore} — a one-line forward to
- *    the adapter's `getEditStore` (single authority: one store per session,
- *    shared by read / search / write / edit).
+ * 1. **The session slot.** One store per conversation, reached through
+ *    {@link getEditStore} and shared by read / search / write / edit.
  * 2. **Key canonicalization** — see {@link canonicalSnapshotKey}.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getEditStore, type EditStore, type EditStoreOwner } from "../../hashline/native/index.ts";
+import { EditStore } from "@oh-my-pi/pi-natives";
+import { getToolConversationState, type ToolStateOwner } from "../tools/tool-state.ts";
 
 /**
  * Upper bound on the file size we snapshot.
@@ -38,26 +36,19 @@ import { getEditStore, type EditStore, type EditStoreOwner } from "../../hashlin
  */
 export const SNAPSHOT_MAX_BYTES = 4 * 1024 * 1024;
 
-/**
- * Look up (or lazily create) the file snapshot store attached to a session.
- *
- * One-line forward to the adapter's `getEditStore` so there is exactly one
- * store per session; the DSH name is kept because this module owns the
- * DSH-side concerns listed in the file header.
- */
-export function getFileSnapshotStore(session: EditStoreOwner): EditStore {
-	return getEditStore(session);
+/** The conversation's edit store, created on first use (upstream `edit/store.ts`). */
+export function getEditStore(session: ToolStateOwner): EditStore {
+	const state = getToolConversationState(session);
+	state.editStore ??= new EditStore();
+	return state.editStore;
 }
 
 /**
  * Canonicalize an absolute path into the stable key the snapshot store uses.
  *
  * Different code paths reach the snapshot store via different path forms:
- * `read local://foo.md` records under the file's `fs.realpath` (the local
- * protocol handler resolves symlinks); a subsequent `edit` may address the
- * same artifact via `local://foo.md`, whose resolver does NOT realpath, or
- * via the absolute path returned in the `[path#tag]` header. macOS adds the
- * same hazard at the working-tree level (`/tmp/...` vs `/private/tmp/...`).
+ * a `read` through a symlink and a later `edit` through the real path, or
+ * `/tmp/...` against `/private/tmp/...` on macOS.
  * Collapsing every key through `realpath` makes those forms fuse onto one
  * snapshot entry, so a freshly-minted tag is never rejected as stale just
  * because the lookup spelled the same file differently.
@@ -104,23 +95,23 @@ export function canonicalSnapshotKey(absolutePath: string): string {
  * 4 MiB cap synchronously, and returns `null` instead of `undefined`.
  */
 export async function recordFileSnapshot(
-	session: EditStoreOwner,
+	session: ToolStateOwner,
 	absolutePath: string,
 	seenLines?: Iterable<number>,
 ): Promise<string | undefined> {
 	const lines = seenLines === undefined ? undefined : [...seenLines];
-	return getFileSnapshotStore(session).recordSnapshotFile(canonicalSnapshotKey(absolutePath), lines) ?? undefined;
+	return getEditStore(session).recordSnapshotFile(canonicalSnapshotKey(absolutePath), lines) ?? undefined;
 }
 
 /** Merge explicit 1-indexed displayed lines into a recorded hashline snapshot. */
 export function recordSeenLines(
-	session: EditStoreOwner,
+	session: ToolStateOwner,
 	absolutePath: string,
 	tag: string,
 	lines: readonly number[],
 ): void {
 	if (lines.length === 0) return;
-	getFileSnapshotStore(session).recordSeenLines(canonicalSnapshotKey(absolutePath), tag, [...lines]);
+	getEditStore(session).recordSeenLines(canonicalSnapshotKey(absolutePath), tag, [...lines]);
 }
 
 /**
@@ -136,11 +127,11 @@ export function recordSeenLines(
  * boundary-line rule), so this is a straight forward with key canonicalization.
  */
 export function recordSeenLinesFromBody(
-	session: EditStoreOwner,
+	session: ToolStateOwner,
 	absolutePath: string,
 	tag: string,
 	body: string,
 ): void {
 	if (body.length === 0) return;
-	getFileSnapshotStore(session).recordSeenLinesFromBody(canonicalSnapshotKey(absolutePath), tag, body);
+	getEditStore(session).recordSeenLinesFromBody(canonicalSnapshotKey(absolutePath), tag, body);
 }

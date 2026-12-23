@@ -8,19 +8,22 @@
 import * as os from "node:os";
 import * as path from "node:path";
 
-export { replaceTabs, truncate as truncateToWidth } from "@oh-my-pi/pi-tui/text/width";
+import { Ellipsis, truncateToWidth as nativeTruncateToWidth } from "@oh-my-pi/pi-natives";
+import { DEFAULT_TAB_WIDTH } from "@oh-my-pi/pi-utils";
+
 export { formatAge, formatBytes, formatCount, formatDuration, pluralize } from "@oh-my-pi/pi-utils";
 
-/**
- * Extract domain from URL, stripping www. prefix.
- */
-export function getDomain(url: string): string {
-	try {
-		const u = new URL(url);
-		return u.hostname.replace(/^www\./, "");
-	} catch {
-		return url;
-	}
+// =============================================================================
+// Text Width
+// =============================================================================
+
+export function replaceTabs(text: string): string {
+	return text.replaceAll("\t", " ".repeat(DEFAULT_TAB_WIDTH));
+}
+
+/** `text` cut to at most `width` terminal cells, ending in `…` when cut. */
+export function truncateToWidth(text: string, width: number): string {
+	return nativeTruncateToWidth(text, Math.max(0, Math.trunc(width)), Ellipsis.Unicode, false, DEFAULT_TAB_WIDTH);
 }
 
 // =============================================================================

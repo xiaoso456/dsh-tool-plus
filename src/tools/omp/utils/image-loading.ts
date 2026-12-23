@@ -14,47 +14,14 @@
  */
 import * as fs from "node:fs/promises";
 import { rasterizeSvg } from "@oh-my-pi/pi-natives";
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { formatBytes, readImageMetadata, SUPPORTED_IMAGE_MIME_TYPES } from "@oh-my-pi/pi-utils";
+import { formatBytes, readImageMetadata } from "@oh-my-pi/pi-utils";
 import { resolveReadPath } from "../tools/path-utils";
 import { formatDimensionNote, type ImageResizeOptions, resizeImage } from "./image-resize";
-
-/**
- * Ollama and its local-backend family decode image input through llama.cpp /
- * `stb_image`, which is compiled without WebP support, so a WebP upload fails
- * with an opaque HTTP 400. Detect those models so the resize pipeline encodes
- * to PNG/JPEG instead — the automatic equivalent of `OMP_NO_WEBP=1`.
- */
-export function modelLacksWebpSupport(
-	model: Pick<Model, "provider" | "api" | "imageInputDecoder"> | undefined,
-): boolean {
-	if (!model) return false;
-	return (
-		model.imageInputDecoder === "stb" ||
-		model.provider === "ollama" ||
-		model.provider === "ollama-cloud" ||
-		model.provider === "llama.cpp" ||
-		model.provider === "lm-studio" ||
-		model.provider === "local-server" ||
-		model.api === "ollama-chat"
-	);
-}
-
-/**
- * `true` when `model` cannot decode WebP, otherwise `undefined` so the
- * `OMP_NO_WEBP` env fallback in {@link resizeImage} still applies. Feed straight
- * into {@link ImageResizeOptions.excludeWebP}.
- */
-export function webpExclusionForModel(model: Pick<Model, "provider" | "api"> | undefined): true | undefined {
-	return modelLacksWebpSupport(model) ? true : undefined;
-}
 
 export const MAX_IMAGE_INPUT_BYTES = 20 * 1024 * 1024;
 
 /** Longest edge used when rasterizing an SVG for the model (same bound as OMP 18.12.6). */
 const SVG_IMAGE_MAX_EDGE_PX = 2048;
-export const SUPPORTED_INPUT_IMAGE_MIME_TYPES = SUPPORTED_IMAGE_MIME_TYPES;
-
 export interface LoadImageInputOptions {
 	path: string;
 	cwd: string;
@@ -91,24 +58,6 @@ export class ImageInputTooLargeError extends Error {
 		this.name = "ImageInputTooLargeError";
 		this.bytes = bytes;
 		this.maxBytes = maxBytes;
-	}
-}
-
-/** Converts an image to PNG, rejecting when the runtime cannot decode or encode it. */
-export async function convertImageToPng(image: ImageContent): Promise<ImageContent> {
-	const bytes = Buffer.from(image.data, "base64");
-	const data = await new Bun.Image(bytes).png().toBase64();
-	return { ...image, data, mimeType: "image/png" };
-}
-
-export async function ensureSupportedImageInput(image: ImageContent): Promise<ImageContent | null> {
-	if (SUPPORTED_INPUT_IMAGE_MIME_TYPES.has(image.mimeType)) {
-		return image;
-	}
-	try {
-		return await convertImageToPng(image);
-	} catch {
-		return null;
 	}
 }
 

@@ -7,11 +7,6 @@
  * Bash command execution with streaming support and cancellation.
  *
  * Uses brush-core via native bindings for shell execution.
-
- * Known deviations from upstream exec/bash-executor.ts:
- * - POSIX getShellConfig does not add `-l` to zsh args and does not honor
- *   PI_BASH_NO_LOGIN — DSH has no PI_BASH_NO_LOGIN semantics and the shell
- *   `args` currently have no consumer beyond the user-shell spawn path.
  */
 import * as fs from "node:fs";
 import { type MinimizerOptions, Shell, type ShellOptions, type ShellRunResult } from "@oh-my-pi/pi-natives";
@@ -22,29 +17,19 @@ import { commandOverridesSnippet } from "./command-config.ts";
 import { dshCmdsFallbackSnippet } from "./dsh-cmds.ts";
 import { initScriptSetup } from "./init-script.ts";
 import { quoteShellArg } from "./shell-quote.ts";
-import { injectRmSafe, rmSafeCliPath } from "./rm-safe.ts";
-import { OutputSink } from "./streaming-output.ts";
+import { rmSafeFunction } from "./rm-safe.ts";
+import { OutputSink } from "../omp/session/streaming-output.ts";
 import { resolveWindowsShell } from "./windows-shell.ts";
-import { ExponentialYield } from "./yield.ts";
 
 // ── Shell configuration ─────────────────────────────────────────────────
 
 export interface ShellConfig {
 	shell: string;
-	args: string[];
 	env: Record<string, string>;
-	prefix: string | undefined;
 }
 
-export interface ShellMinimizerSettings {
-	enabled: boolean;
-	settingsPath: string | undefined;
-	only: string[];
-	except: string[];
-	maxCaptureBytes: number;
-	sourceOutlineLevel: "default" | "aggressive";
-	legacyFilters: boolean | undefined;
-}
+/** The native output minimizer, when it is on. Larger outputs pass through raw. */
+const MINIMIZER: MinimizerOptions = { enabled: true, maxCaptureBytes: 512 * 1024 };
 
 function isExecutable(path: string): boolean {
 	try {
@@ -64,68 +49,40 @@ export function getShellConfig(): ShellConfig {
 	if (process.platform === "win32") {
 		// Windows shell discovery via the procmgr port (windows-shell.ts):
 		// Git install roots → scoop → bash.exe on PATH → sh.exe sibling → cmd.exe.
-		cachedShellConfig = {
-			shell: resolveWindowsShell(),
-			args: ["--login", "-c"],
-			env: {},
-			prefix: undefined,
-		};
+		cachedShellConfig = { shell: resolveWindowsShell(), env: {} };
 		return cachedShellConfig;
 	}
 
 	// POSIX: use $SHELL or /bin/bash
 	const envShell = process.env.SHELL;
 	if (envShell && isExecutable(envShell)) {
-		const isZsh = envShell.includes("zsh");
-		cachedShellConfig = {
-			shell: envShell,
-			args: isZsh ? ["-i", "-c"] : ["-c"],
-			env: { SHELL: envShell },
-			prefix: undefined,
-		};
+		cachedShellConfig = { shell: envShell, env: { SHELL: envShell } };
 		return cachedShellConfig;
 	}
-	cachedShellConfig = { shell: "/bin/bash", args: ["-c"], env: {}, prefix: undefined };
+	cachedShellConfig = { shell: "/bin/bash", env: {} };
 	return cachedShellConfig;
 }
-
-export const DEFAULT_MINIMIZER_SETTINGS: ShellMinimizerSettings = {
-	enabled: true,
-	settingsPath: undefined,
-	only: [],
-	except: [],
-	maxCaptureBytes: 512 * 1024,
-	sourceOutlineLevel: "default",
-	legacyFilters: undefined,
-};
 
 export interface BashExecutorOptions {
 	cwd?: string;
 	/** Milliseconds before aborting the command; 0 disables the executor deadline. */
 	timeout?: number;
 	onChunk?: (chunk: string) => void;
-	chunkThrottleMs?: number;
 	signal?: AbortSignal;
 	/** Session key suffix to isolate shell sessions per agent */
 	sessionKey?: string;
 	/** Additional environment variables to inject */
 	env?: Record<string, string>;
-	/** Run through the configured user shell instead of brush parsing directly. */
-	useUserShell?: boolean;
 	/** Capture the user rc snapshot into the session shell (default true). */
 	snapshotEnabled?: boolean;
 	/** Source the bash init script once per shell (default false). */
 	initScriptEnabled?: boolean;
-	/** Absolute path of the init script to source last. */
-	initScriptPath?: string;
 	/** Redefine `rm` in the session shell to move into the system trash (default false). */
 	rmSafe?: boolean;
 	/** Apply non-interactive env hardening to the command environment (default true). */
 	nonInteractiveEnv?: boolean;
-	/** Enable intelligent output minimizer. Default true. */
+	/** Let the native minimizer rewrite the output of commands it knows (default false). */
 	minimizerEnabled?: boolean;
-	/** Minimizer settings (filters, capture budget). Defaults to {@link DEFAULT_MINIMIZER_SETTINGS}. */
-	minimizerSettings?: ShellMinimizerSettings;
 	/** Wrap the command in `bash -c '…'` before execution (full bash environment). */
 	useShellCommandWrapper?: boolean;
 	/**
@@ -269,26 +226,6 @@ function quarantineShellSession(
 		.catch(() => undefined);
 }
 
-function resolveShellCwd(cwd: string | undefined): string | undefined {
-	// Preserve the caller's logical cwd string. Brush uses this value to update `PWD` and its
-	// internal working directory, so realpathing here collapses symlinks before the shell sees them.
-	return cwd;
-}
-
-/** Translate `ShellMinimizerSettings` into native `MinimizerOptions`, or `undefined` when disabled. */
-export function buildMinimizerOptions(group: ShellMinimizerSettings): MinimizerOptions | undefined {
-	if (!group.enabled) return undefined;
-	return {
-		enabled: true,
-		settingsPath: group.settingsPath || undefined,
-		only: group.only.length > 0 ? group.only : undefined,
-		except: group.except.length > 0 ? group.except : undefined,
-		maxCaptureBytes: group.maxCaptureBytes,
-		sourceOutlineLevel: group.sourceOutlineLevel === "default" ? undefined : group.sourceOutlineLevel,
-		legacyFilters: group.legacyFilters,
-	};
-}
-
 function shellBasename(shell: string): string {
 	return shell.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
 }
@@ -298,77 +235,10 @@ function isBashShell(shell: string): boolean {
 	return basename.includes("bash");
 }
 
-export function needsInteractiveShellArg(shell: string): boolean {
-	const basename = shellBasename(shell);
-	return basename.includes("zsh") || basename.includes("fish");
-}
-
-function supportsAutoUserShell(shell: string): boolean {
-	const basename = shellBasename(shell);
-	return basename.includes("bash") || basename.includes("zsh") || basename.includes("fish");
-}
-
-function hasInteractiveShellArg(args: string[]): boolean {
-	return args.some((arg) => arg === "--interactive" || /^-[^-]*i/.test(arg));
-}
-
-export function ensureInteractiveShellArgs(shell: string, args: string[]): string[] {
-	if (!needsInteractiveShellArg(shell)) return args;
-
-	// fish sources the same config files (config.fish + conf.d) for interactive
-	// shells as for login shells, so the inherited `-l` adds nothing — it only
-	// marks the shell as login, firing `status is-login` blocks in user config
-	// (agent/keychain setup, path mutation) on every `!` command. zsh keeps `-l`
-	// because .zprofile is login-only. Args originate from procmgr's
-	// getShellArgs(), so login only ever appears as a standalone `-l`/`--login`.
-	const effectiveArgs = shellBasename(shell).includes("fish")
-		? args.filter((arg) => arg !== "-l" && arg !== "--login")
-		: args;
-
-	if (hasInteractiveShellArg(effectiveArgs)) return effectiveArgs;
-
-	const commandIndex = effectiveArgs.findIndex((arg) => arg === "-c" || arg === "--command");
-	if (commandIndex !== -1) {
-		return [...effectiveArgs.slice(0, commandIndex), "-i", ...effectiveArgs.slice(commandIndex)];
-	}
-
-	const compactCommandIndex = effectiveArgs.findIndex((arg) => /^-[^-]*c[^-]*$/.test(arg));
-	if (compactCommandIndex !== -1) {
-		return effectiveArgs.map((arg, index) => (index === compactCommandIndex ? arg.replace("c", "ic") : arg));
-	}
-
-	return [...effectiveArgs, "-i"];
-}
-
-
-
-function buildUserShellCommand(shell: string, args: string[], command: string): string {
-	return [shell, ...ensureInteractiveShellArgs(shell, args), command].map(quoteShellArg).join(" ");
-}
-
-function resolveUserShellConfig(baseConfig: ShellConfig): ShellConfig {
-	const envShell = process.env.SHELL;
-	if (process.platform === "win32" || !envShell || envShell === baseConfig.shell) {
-		return baseConfig;
-	}
-	if (!supportsAutoUserShell(envShell) || !isExecutable(envShell)) {
-		return baseConfig;
-	}
-
-	return {
-		...baseConfig,
-		shell: envShell,
-		env: {
-			...baseConfig.env,
-			SHELL: envShell,
-		},
-	};
-}
-
 /** Everything a shell needs before a run: options, command form, and identity. */
 interface PreparedBashExecution {
-	finalCommand: string;
-	commandCwd: string | undefined;
+	command: string;
+	cwd: string | undefined;
 	commandEnv: Record<string, string>;
 	injectionFailedMarker: Pick<BashResult, "rmSafeInjectionFailed">;
 	shellOptions: ShellOptions;
@@ -386,77 +256,36 @@ async function prepareBashExecution(
 ): Promise<PreparedBashExecution> {
 	// Automatically wrap in bash -c for full bash environment
 	if (options?.useShellCommandWrapper === true) {
-		// Standard bash escaping: escape single quotes using '"'"' pattern
-		// This ensures the command runs identically to original
-		const escapedCommand = command.replace(/'/g, "'\"'\"'");
-		command = `bash -c '${escapedCommand}'`;
+		command = `bash -c ${quoteShellArg(command)}`;
 	}
 
-	const baseShellConfig = getShellConfig();
-	const shellConfig = options?.useUserShell === true ? resolveUserShellConfig(baseShellConfig) : baseShellConfig;
-	const { shell, args, env: shellEnv, prefix } = shellConfig;
-	const bashShell = isBashShell(shell);
-	// The init script rides the snapshot: it is sourced last, so it can override
-	// PATH/aliases captured from the user's rc (issue #5). A disabled snapshot
-	// no longer disables it — we then create a minimal file instead of capturing
-	// the user's rc.
-	// One decision point for the init script: which file to source and which
-	// platform env its default content needs. The executor stays about running
-	// commands (see init-script.ts::initScriptSetup).
-	const init = initScriptSetup({
-		enabled: options?.initScriptEnabled === true,
-		scriptPath: options?.initScriptPath,
-	});
-	const initSourceLine = init.sourceLine;
-	// Fallback CLI commands (`dsh-cmds`) run before user overrides so that
-	// Command Panel choices (`enable -n` / custom forwarding functions) always
-	// win. Both ride the snapshot so they are in place before the first command.
-	const fallbackSnippet = dshCmdsFallbackSnippet();
-	const commandSnippet = commandOverridesSnippet();
-	const extraLines = [
-		...(fallbackSnippet === undefined ? [] : fallbackSnippet.split("\n")),
-		...(commandSnippet === undefined ? [] : commandSnippet.split("\n")),
-	];
-	const commandLines = extraLines.length === 0 ? undefined : extraLines;
-	const captureUserRc = options?.snapshotEnabled !== false;
+	const { shell, env: shellEnv } = getShellConfig();
+	const init = initScriptSetup(options?.initScriptEnabled === true);
+	// What the plugin adds on top of the user's own rc. Later lines win.
+	const additions = [
+		init.sourceLine,
+		// Only where nothing on this machine provides the command.
+		dshCmdsFallbackSnippet(),
+		// The Command Panel's choices.
+		commandOverridesSnippet(),
+		options?.rmSafe === true ? rmSafeFunction() : undefined,
+	].filter((line) => line !== undefined);
+	const captureUserRc = isBashShell(shell) && options?.snapshotEnabled !== false;
 	const snapshotPath =
-		bashShell && (captureUserRc || initSourceLine !== undefined || commandLines !== undefined)
-			? await getOrCreateSnapshot(shell, shellEnv, { initSourceLine, captureUserRc, extraLines: commandLines })
+		captureUserRc || additions.length > 0
+			? await getOrCreateSnapshot(shell, shellEnv, { captureUserRc, additions })
 			: null;
-	// rmSafe: redefine `rm` to move into the system trash. The injection rides
-	// the snapshot file (sourced once at session creation), so it applies to
-	// every persistent/one-shot shell without per-command overhead. When
-	// rmSafe is off, the snapshot stays untouched and the system rm applies.
-	// Injection failure must NOT fail the command — it degrades to the system
-	// rm, but is surfaced as a warning (runtime log + result notice) because
-	// the user's expectation of trash-on-rm silently no longer holds.
-	let rmSafeInjectionFailed = false;
-	if (snapshotPath !== null && options?.rmSafe === true) {
-		if (!injectRmSafe(snapshotPath, process.execPath, rmSafeCliPath())) {
-			rmSafeInjectionFailed = true;
-			runtimeLogger().warn("rmSafe: injection failed, rm will delete permanently", {
-				snapshotPath,
-			});
-		}
-	}
+	// Losing the snapshot must not fail the command, but the user expects `rm` to
+	// be recoverable: say so when it is not.
+	const rmSafeInjectionFailed = options?.rmSafe === true && snapshotPath === null;
 	// Carried on every result path so the renderer can surface the warning.
 	const injectionFailedMarker: Pick<BashResult, "rmSafeInjectionFailed"> = rmSafeInjectionFailed
 		? { rmSafeInjectionFailed: true }
 		: {};
 
-	const minimizerSettings = options?.minimizerSettings ?? DEFAULT_MINIMIZER_SETTINGS;
-	const minimizerEnabled = options?.minimizerEnabled ?? minimizerSettings.enabled;
-	const minimizer = minimizerEnabled ? buildMinimizerOptions(minimizerSettings) : undefined;
+	const minimizer = options?.minimizerEnabled === true ? MINIMIZER : undefined;
 
-	const commandCwd = resolveShellCwd(options?.cwd);
 	const commandEnv = options?.nonInteractiveEnv === false ? (options?.env ?? {}) : buildNonInteractiveEnv(options?.env);
-
-	// Apply command prefix if configured
-	const prefixedCommand = prefix ? `${prefix} ${command}` : command;
-	const finalCommand =
-		options?.useUserShell === true && !bashShell
-			? buildUserShellCommand(shell, args, prefixedCommand)
-			: prefixedCommand;
 
 	// The init script's default content consumes its own env (the Git Bash
 	// prefix on Windows, empty on POSIX); no env is injected when the feature
@@ -467,11 +296,12 @@ async function prepareBashExecution(
 		snapshotPath: snapshotPath ?? undefined,
 		minimizer,
 	};
-	const sessionKey = buildSessionKey(shell, prefix, snapshotPath, shellEnv, options?.sessionKey, minimizer);
+	const sessionKey = buildSessionKey(shell, snapshotPath, shellEnv, options?.sessionKey, minimizer);
 
 	return {
-		finalCommand,
-		commandCwd,
+		command,
+		// Kept as written: brush sets PWD from it, and realpathing would collapse symlinks.
+		cwd: options?.cwd,
 		commandEnv,
 		injectionFailedMarker,
 		shellOptions,
@@ -495,8 +325,8 @@ export async function createWarmShell(options?: BashExecutorOptions): Promise<Sh
 		const prepared = await prepareBashExecution(":", options);
 		shell = new Shell(prepared.shellOptions);
 		const result = await shell.run({
-			command: prepared.finalCommand,
-			cwd: prepared.commandCwd,
+			command: prepared.command,
+			cwd: prepared.cwd,
 			env: prepared.commandEnv,
 			timeoutMs: WARM_SHELL_INIT_TIMEOUT_MS,
 		});
@@ -514,7 +344,7 @@ export async function createWarmShell(options?: BashExecutorOptions): Promise<Sh
 
 export async function executeBash(command: string, options?: BashExecutorOptions): Promise<BashResult> {
 	const prepared = await prepareBashExecution(command, options);
-	const { finalCommand, commandCwd, commandEnv, injectionFailedMarker, shellOptions, sessionKey } = prepared;
+	const { commandEnv, injectionFailedMarker, shellOptions, sessionKey } = prepared;
 	const borrowedWarmShell =
 		options?.warmShell !== undefined && options.sessionKey?.includes(":async:") === true
 			? options.warmShell
@@ -526,7 +356,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		spillThreshold: options?.spillThreshold,
 		headBytes: options?.headBytes ?? 20 * 1024,
 		maxColumns: 768,
-		chunkThrottleMs: options?.onChunk ? (options.chunkThrottleMs ?? 50) : 0,
+		chunkThrottleMs: options?.onChunk ? 50 : 0,
 		artifactPath: options?.artifactPath,
 	});
 
@@ -635,8 +465,8 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	try {
 		const runPromise = executionShell.run(
 			{
-				command: finalCommand,
-				cwd: commandCwd,
+				command: prepared.command,
+				cwd: prepared.cwd,
 				env: commandEnv,
 				timeoutMs: nativeTimeoutMs,
 				signal: runAbortController.signal,
@@ -648,8 +478,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			},
 		);
 
-		const ey = new ExponentialYield();
-		const winner = await ey.race<
+		const winner = await Promise.race<
 			{ kind: "result"; result: ShellRunResult } | { kind: "timeout" } | { kind: "abort" }
 		>([
 			runPromise.then((result) => ({ kind: "result" as const, result })),
@@ -671,11 +500,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				cancelled: true,
 				...injectionFailedMarker,
 				...(winner.kind === "timeout" ? { timedOut: true } : {}),
-				...(await settle(
-					winner.kind === "timeout" && deadlineTimeoutMs !== undefined
-						? `Command timed out after ${Math.round(deadlineTimeoutMs / 1000)} seconds`
-						: "Command cancelled",
-				)),
+				...(await settle(winner.kind === "timeout" ? undefined : "Command cancelled")),
 			};
 		}
 		if (timeoutTimer) {
@@ -685,9 +510,6 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 
 		// Handle timeout
 		if (winner.result.timedOut) {
-			const annotation = options?.timeout
-				? `Command timed out after ${Math.round(options.timeout / 1000)} seconds`
-				: "Command timed out";
 			resetSession = true;
 			if (shellSession) {
 				quarantineShellSession(sessionKey, runPromise, abortCleanupPromise);
@@ -697,7 +519,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				cancelled: true,
 				timedOut: true,
 				...injectionFailedMarker,
-				...(await settle(annotation)),
+				...(await settle()),
 			};
 		}
 
@@ -784,7 +606,6 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 
 function buildSessionKey(
 	shell: string,
-	prefix: string | undefined,
 	snapshotPath: string | null,
 	env: Record<string, string>,
 	agentSessionKey?: string,
@@ -794,7 +615,7 @@ function buildSessionKey(
 	entries.sort(([a], [b]) => a.localeCompare(b));
 	const envSerialized = entries.map(([key, value]) => `${key}=${value}`).join("\n");
 	const minimizerSerialized = minimizer ? JSON.stringify(minimizer) : "";
-	return [agentSessionKey ?? "", shell, prefix ?? "", snapshotPath ?? "", envSerialized, minimizerSerialized].join(
+	return [agentSessionKey ?? "", shell, snapshotPath ?? "", envSerialized, minimizerSerialized].join(
 		"\n",
 	);
 }

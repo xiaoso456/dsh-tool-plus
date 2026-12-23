@@ -10,8 +10,7 @@ type TurndownListParent = {
  * Build a Turndown instance configured for GFM with the fixes omp relies on:
  * `~~strikethrough~~`, unescaped heading periods, and single-space list markers.
  *
- * Shared by the web scrapers (HTML → markdown) and the markit document engine
- * (`src/markit`). The rule set must stay identical across both call sites.
+ * Used by the markit document engine (`../markit`).
  */
 export function createTurndown(): TurndownService {
 	const turndown = new TurndownService({

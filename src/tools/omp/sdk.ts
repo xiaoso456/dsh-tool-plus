@@ -8,22 +8,7 @@
  * DSH provides a session adapter implementing this interface.
  */
 import type { Settings } from './config/settings.ts'
-import type { Skill } from './extensibility/skills.ts'
-import type { ConflictHistory } from './tools/conflict-detect.ts'
-import type { Model } from '@oh-my-pi/pi-ai'
-
-declare module '@oh-my-pi/pi-agent-core' {
-  interface AgentToolContext {
-    hasUI?: boolean
-    toolNames?: string[]
-    /** Session settings (cross-module nominal Settings — typed loosely). */
-    settings?: any
-    /** Session manager (DSH: none). */
-    sessionManager?: {
-      saveArtifact: (text: string, toolName: string) => Promise<string | undefined>
-    }
-  }
-}
+import type { ToolConversationState } from './tools/tool-state.ts'
 
 /**
  * Minimal ToolSession surface used by the OMP engines (verbatim member
@@ -37,71 +22,13 @@ export interface ToolSession {
   hasEditTool?: boolean
   /** Session settings (read.* keys; DSH maps them onto tool-plus config). */
   settings: Settings
-  /** Active model string for mode resolution (optional in DSH). */
-  getActiveModelString?: () => string | undefined
-  /** Active model object (image-capability checks; optional in DSH). */
-  getActiveModel?: () => Model | undefined
   /**
    * DSH image bridge (拍板#22): attachment store + route vision-capability
    * probe handed to the read/fetch image paths. Optional — engines degrade to
    * a model-facing metadata text when absent.
    */
   imageBridge?: () => import('../shared/image-bridge.ts').ImageBridge | undefined
-  /**
-   * Native edit store (created lazily by the engine): the hashline snapshot
-   * ring, the `CUT`/`PUT` clipboard registers and the no-op loop guard. Shared
-   * by read / search / write / edit through `file-snapshot-store.ts`, and
-   * round-tripped across tool calls by `shared/session-state.ts`.
-   */
-  editStore?: import('../hashline/native/index.ts').EditStore
-  /** Plan-mode state (DSH plan is a hint layer — never enabled). */
-  getPlanModeState?: () => { enabled: boolean; planFilePath: string } | undefined
-  /** Plan reference path (DSH: none). */
-  getPlanReferencePath?: () => string | null
-  /** Local protocol options (DSH has no local:// sandbox — optional). */
-  localProtocolOptions?: import('./internal-urls/index.ts').LocalProtocolOptions
+  /** Conversation-scoped tool state, shared by reference across calls (`tools/bridge/session.ts`). */
+  state?: ToolConversationState
   getArtifactsDir?: () => string | null
-  /** Allocate a new artifact path (DSH: none). */
-  allocateOutputArtifact?: (toolType: string) => Promise<{ id?: string; path?: string }>
-  getSessionId?: () => string | null
-  /** Session spawn policy (DSH: none — engines fall back to `"*"`). */
-  getSessionSpawns?: () => string | boolean | null | undefined
-  /** Fetch implementation for URL reads (DSH: global fetch). */
-  fetch?: typeof globalThis.fetch
-  /** Tool-choice queue (resolution devices; DSH: none). */
-  getToolChoiceQueue?: () => ToolChoiceQueueLike | undefined
-  /** Plan-proposal handler (resolution devices; DSH: none). */
-  peekPlanProposalHandler?: () => PlanProposalHandler | undefined
-  /** Queued/pending invocation peek (resolution devices; DSH: none). */
-  peekQueueInvoker?: () => ResolveInvoker | undefined
-  peekPendingInvoker?: () => ResolveInvoker | undefined
-  /** Clear pending invokers (resolution devices; DSH: none). */
-  clearPendingInvokers?: () => void
-  /** Whether a built-in tool is active in this turn's tool set. */
-  isToolActive?: (name: string) => boolean
-  /** Pre-loaded skills (DSH: none). */
-  skills?: readonly Skill[]
-  /** Auth storage for search providers (DSH: none). */
-  authStorage?: import('@oh-my-pi/pi-ai').AuthStorage
-  /** Conflict history for conflict:// write-back (DSH: absent). */
-  conflictHistory?: ConflictHistory
-}
-
-/** Tool-choice queue for staged resolution previews (DSH: never present). */
-export interface ToolChoiceQueueLike {
-  registerPendingInvoker: (id: string, toolName: string, invoker: ResolveInvoker) => void
-  removePendingInvoker: (id: string) => void
-}
-
-/** Plan-proposal approval handler (DSH: never present). */
-export type PlanProposalHandler = (title: string) => Promise<import('@oh-my-pi/pi-agent-core').AgentToolResult<unknown>>
-
-/** Staged resolution invocation runner (DSH: never present). */
-export type ResolveInvoker = (invocation: unknown) => Promise<import('@oh-my-pi/pi-agent-core').AgentToolResult<unknown>>
-
-/** DSH: no auth storage discovery — search providers have no credentials. */
-export async function discoverAuthStorage(_agentDir?: string): Promise<import('@oh-my-pi/pi-ai').AuthStorage> {
-  // DSH has no agent auth storage; the verbatim engine throws
-  // "Failed to initialize authentication storage" when it is absent.
-  return undefined as unknown as import('@oh-my-pi/pi-ai').AuthStorage
 }

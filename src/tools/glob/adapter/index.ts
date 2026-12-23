@@ -1,6 +1,6 @@
 /**
  * DSH glob tool — adapter that wires the verbatim OMP glob engine
- * (`src/tools/glob/adapter/omp/glob.ts`) into DSH's `defineTool` contract.
+ * (`src/tools/omp/tools/glob.ts`) into DSH's `defineTool` contract.
  *
  * This file is pure glue. All glob logic lives in `omp/` (copied verbatim);
  * this adapter only:
@@ -16,39 +16,14 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { AgentToolResult } from '@oh-my-pi/pi-agent-core'
 import type { RuntimeConfig } from '../../../config/settings.ts'
-import { renderOmpPrompt, sanitizeGlobPrompt } from '../../shared/omp-prompt.ts'
-import { Settings } from '../../omp/config/settings.ts'
-import { getDefault } from '../../omp/config/settings-schema.ts'
-import type { ToolSession } from '../../omp/sdk.ts'
-import { formatOutputNotice, type OutputMeta } from '../../omp/tools/output-meta.ts'
+import { detailsOf, noticeOf, textOf } from '../../bridge/result.ts'
+import { createOmpSession } from '../../bridge/session.ts'
+import { renderOmpPrompt } from '../../shared/omp-prompt.ts'
 import { GlobTool } from '../../omp/tools/glob.ts'
 import { searchPathsCardMeta } from '../../../web/host/search.ts'
 import globMd from './prompts/tools/glob.md' with { type: 'text' }
-
-// OMP tools import `Settings` from the tools barrel (`..`); surface it here.
-export type { Settings } from '../../omp/config/settings.ts'
-export type { ToolSession } from '../../omp/sdk.ts'
-
-/** Build the OMP ToolSession facade over a DSH exec context. */
-function createToolSession(exec: any, cfg: RuntimeConfig): ToolSession {
-  const cwd: string = exec?.agent?.session?.header?.cwd ?? process.cwd()
-  const settings = new Settings(cfg, getDefault)
-  return { cwd, settings, hasEditTool: true }
-}
-
-/** Extract the text content of an OMP AgentToolResult (throws on isError). */
-function toText(result: AgentToolResult<any>): string {
-  const text = result.content
-    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
-    .map(block => block.text)
-    .join('\n')
-  if (result.isError) {
-    throw new Error(text || 'glob failed')
-  }
-  return text
-}
+import type { AgentToolResult } from '../../omp/tools/tool-types.ts'
 
 /** DSH glob 工具输出形状（output.schema 镜像）。 */
 export interface GlobToolOutput {
@@ -69,28 +44,22 @@ export interface GlobToolOutput {
  * 否则 glob 超限截断对模型静默。
  */
 export function toGlobToolResult(result: AgentToolResult<any>, args: any): GlobToolOutput {
-  const text = toText(result)
-  const details = (result.details ?? {}) as Record<string, unknown>
-  const notice = formatOutputNotice(details.meta as OutputMeta | undefined)
+  const text = textOf(result, 'glob')
+  const details = detailsOf(result)
   return {
     path: String(details.scopePath ?? args.path ?? ''),
-    text: text + notice,
+    text: text + noticeOf(result),
     ...(typeof details.fileCount === 'number' ? { fileCount: details.fileCount } : {}),
     ...(typeof details.truncated === 'boolean' ? { truncated: details.truncated } : {}),
     ...(Array.isArray(details.files) ? { paths: details.files.filter((entry): entry is string => typeof entry === 'string') } : {}),
   }
 }
 
-/**
- * 完整执行链路（defineTool.execute 与单测共用）。
- *
- * `ctx` 参数与 read 的 executeReadTool 对齐（glob 引擎不需要 image bridge /
- * session state，仅占位保持签名一致）。
- */
-export async function executeGlobTool(exec: any, cfg: RuntimeConfig, args: any, ctx: Context): Promise<GlobToolOutput> {
-  const session = createToolSession(exec, cfg)
+/** 完整执行链路（defineTool.execute 与单测共用）。 */
+export async function executeGlobTool(exec: any, cfg: RuntimeConfig, args: any): Promise<GlobToolOutput> {
+  const session = createOmpSession(exec, cfg)
   const tool = new GlobTool(session)
-  const result = await tool.execute('glob', {
+  const result = await tool.execute({
     path: args.path !== undefined ? String(args.path) : undefined,
     // 未显式传参时使用配置默认值（globHiddenDefault/globGitignoreDefault，
     // 默认 true = 现状硬编码行为）
@@ -108,8 +77,10 @@ export async function executeGlobTool(exec: any, cfg: RuntimeConfig, args: any, 
 export function registerGlob(ctx: Context, getConfig: () => RuntimeConfig): void {
   ctx.tools.register(defineTool({
     name: 'glob',
-    // OMP 原版提示词（prompts/tools/glob.md verbatim），剔除 memory:///scout 提法。
-    description: renderOmpPrompt(sanitizeGlobPrompt(globMd), {}),
+    description: renderOmpPrompt(globMd, {
+      // OMP's internal URLs do not exist in DSH.
+      adapt: [['paths or internal URLs (`local://*.md`, `omp://**/*.md`);', 'paths;']],
+    }),
     parameters: {
       path: { type: 'string', description: 'Glob, file, or directory to search — a single path or a semicolon-delimited list ("src/**/*.ts; test/**/*.ts").' },
       hidden: { type: 'boolean', description: 'Include hidden files (default true).' },
@@ -138,7 +109,7 @@ export function registerGlob(ctx: Context, getConfig: () => RuntimeConfig): void
       presentationMeta: (_args: any, value: any) => (searchPathsCardMeta(value) as any) ?? null,
     },
     async execute(args: any, exec: any) {
-      return executeGlobTool(exec, getConfig(), args, ctx)
+      return executeGlobTool(exec, getConfig(), args)
     },
     presentCall: (args: any) => ({
       card: 'generic',
@@ -146,14 +117,5 @@ export function registerGlob(ctx: Context, getConfig: () => RuntimeConfig): void
       kind: 'execute',
       rawInput: String(args.path ?? '*'),
     }),
-    presentResult: (_args: any, result: any) => {
-      if ((result as any)?.isError) return undefined
-      return undefined
-    },
   }))
 }
-
-// Aliases for integration
-export const applyGlob = registerGlob
-export const registerGlobTool = registerGlob
-export default registerGlob

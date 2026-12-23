@@ -176,35 +176,3 @@ export function classifyGroupedLines(
 
 	return result;
 }
-
-/**
- * Split line indices into blank-line-separated groups, mirroring
- * `splitGroupsByBlankLine`: when any blank line is present, break on runs of
- * blanks; otherwise return a single group of the non-empty lines. Returning
- * indices lets callers slice parallel arrays (raw lines, styled lines, contexts).
- */
-export function groupLineIndicesByBlank(rawLines: readonly string[]): number[][] {
-	const hasSeparators = rawLines.some(line => line.trim().length === 0);
-	const groups: number[][] = [];
-	if (hasSeparators) {
-		let current: number[] = [];
-		for (let i = 0; i < rawLines.length; i++) {
-			if (rawLines[i]!.trim().length === 0) {
-				if (current.length > 0) {
-					groups.push(current);
-					current = [];
-				}
-				continue;
-			}
-			current.push(i);
-		}
-		if (current.length > 0) groups.push(current);
-	} else {
-		const current: number[] = [];
-		for (let i = 0; i < rawLines.length; i++) {
-			if (rawLines[i]!.trim().length > 0) current.push(i);
-		}
-		if (current.length > 0) groups.push(current);
-	}
-	return groups;
-}

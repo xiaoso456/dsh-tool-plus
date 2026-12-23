@@ -3,8 +3,6 @@ import * as path from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { type WasmGrammarInfo, type WasmGrammarQuery, wasmGrammarFor } from "@oh-my-pi/pi-natives";
 import { getNativeGrammarsDir, logger, withFileLock } from "@oh-my-pi/pi-utils";
-import { withDownload } from "../downloads/activity";
-import { downloadFile } from "./tools-manager";
 
 /**
  * On-demand tree-sitter grammars. Less common languages ship as WebAssembly
@@ -17,18 +15,13 @@ import { downloadFile } from "./tools-manager";
  * zstd frame whose decompressed bytes must match the pinned size and SHA-256
  * reported by `wasmGrammarFor`.
  *
- * OMP v18.12.6 verbatim except for two DSH boundary adaptations, both marked
- * `DSH port:` below:
- *  - `Bun.zstdDecompressSync` → `node:zlib`'s `zstdDecompressSync` (same frame
- *    decoder; Node 22.15+/24 expose it natively, and the archive layer already
- *    rides `node:zlib` for `tar.zst`).
- *  - `downloadFile(url, dest, { timeoutMs, onProgress })` → our 17.3.5
- *    `downloadFile(url, dest, signal?)`. DSH has no download HUD, so the
- *    progress callback had no subscriber anyway; our downloader applies its own
- *    transfer timeout.
+ * Two differences from upstream: frames are decoded with `node:zlib` instead of
+ * `Bun.zstdDecompressSync`, and the archive is fetched straight into memory
+ * without progress reporting, because DSH has no download HUD to show it.
  */
 
 const DEFAULT_GRAMMARS_URL = "https://github.com/stencil-hq/wasm-grammars/releases/download";
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 /** Lock wait long enough to cover a peer process's whole download. */
 const LOCK_OPTIONS = { retries: 600, retryDelayMs: 100 };
 /** After a failed install, skip that grammar for this long so offline sessions do not refetch on every call. */
@@ -42,13 +35,12 @@ const failedAt = new Map<string, number>();
 async function fetchGrammar(info: WasmGrammarInfo, dest: string): Promise<void> {
 	const base = process.env.PI_GRAMMARS_URL?.trim().replace(/\/+$/, "") || DEFAULT_GRAMMARS_URL;
 	const url = `${base}/${info.release}/${info.file}.zst`;
-	const compressed = `${dest}.zst.part`;
 	const part = `${dest}.part`;
 	logger.debug("grammar: downloading", { language: info.language, url });
 	try {
-		// DSH port: no `{ timeoutMs, onProgress }` — see the header note.
-		await downloadFile(url, compressed);
-		const wasm = new Uint8Array(zstdDecompressSync(await Bun.file(compressed).bytes()));
+		const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+		if (!response.ok) throw new Error(`Failed to download ${url}: HTTP ${response.status}`);
+		const wasm = zstdDecompressSync(await response.arrayBuffer());
 		if (wasm.byteLength !== info.size) {
 			throw new Error(`${info.file}: expected ${info.size} bytes, received ${wasm.byteLength}`);
 		}
@@ -58,7 +50,6 @@ async function fetchGrammar(info: WasmGrammarInfo, dest: string): Promise<void> 
 		// Rename, never rewrite in place: the addon reads `<dir>/<file>` lazily and must never see a partial file.
 		await fs.rename(part, dest);
 	} finally {
-		await fs.rm(compressed, { force: true });
 		await fs.rm(part, { force: true });
 	}
 }
@@ -71,7 +62,7 @@ async function installLocked(info: WasmGrammarInfo, dir: string, dest: string): 
 			async () => {
 				// Another process may have finished the install while we waited.
 				if (await Bun.file(dest).exists()) return true;
-				await withDownload(`${info.language} grammar`, () => fetchGrammar(info, dest), { detail: info.file });
+				await fetchGrammar(info, dest);
 				logger.debug("grammar: installed", { language: info.language, file: info.file });
 				return true;
 			},

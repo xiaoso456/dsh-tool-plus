@@ -33,8 +33,23 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { IconChevronDownOutlineRegular, IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
-import { TOOL_PLUS_FIELDS, TOOL_PLUS_GROUP_LABELS, TOOL_PLUS_TABS, type ToolPlusField, type ToolPlusTab } from '../config/fields.ts'
-import { TOOL_PLUS_RPC_CHANNEL, NATIVE_STATUS_ENDPOINT, RM_SAFE_STATUS_ENDPOINT, type NativeStatusValue, type RmSafeStatusValue } from '../tools/shared/browser-rpc-channel.ts'
+import {
+  BASH_SUBTABS,
+  bashSubtabOf,
+  TOOL_PLUS_FIELDS,
+  TOOL_PLUS_GROUP_LABELS,
+  TOOL_PLUS_TABS,
+  type BashSubtab,
+  type ToolPlusField,
+  type ToolPlusTab,
+} from '../config/fields.ts'
+import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
+import {
+  NATIVE_STATUS_ENDPOINT,
+  RM_SAFE_STATUS_ENDPOINT,
+  type NativeStatusValue,
+  type RmSafeStatusValue,
+} from '../rpc/runtime-status.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { useToolForm, type ToolSettingsValue } from './forms.ts'
 import { useInert, injectSettingsRowsCss, NumberRow, SelectRow, ToggleRow, ActionRow, type ActionControl, type NumberControl, type SelectControl, type ToggleControl } from './rows.tsx'
@@ -166,16 +181,6 @@ function injectSectionCss(): void {
 
 /** Tool tabs with their owned fields, derived from the single-source table. */
 const TOOL_TABS = TOOL_PLUS_TABS
-
-/** Which sub-page of the Bash tab is showing. */
-type BashSubtab = 'behavior' | 'output' | 'commands'
-
-/** Sub-page strip of the Bash tab, in render order. */
-const BASH_SUBTABS: readonly { id: BashSubtab; labelKey: BashPlusLocaleKey }[] = [
-  { id: 'behavior', labelKey: 'cmdSubtabBehavior' },
-  { id: 'output', labelKey: 'cmdSubtabOutput' },
-  { id: 'commands', labelKey: 'cmdSubtabCommands' },
-]
 
 /** All fields the page edits (one shared form). */
 const ALL_FIELDS = TOOL_PLUS_FIELDS
@@ -358,7 +363,6 @@ function ToolTabPanel(props: {
   // edit made mid-save would otherwise race the write it is not part of.
   const disabled = !writable || form.shell.saving
   const commandsView = tab.id === 'bash' && bashSubtab === 'commands'
-  const outputView = tab.id === 'bash' && bashSubtab === 'output'
   if (tab.fields.length === 0) {
     return (
       <div className="tps-empty">
@@ -368,14 +372,12 @@ function ToolTabPanel(props: {
     )
   }
   const owned = new Set(tab.fields)
-  const subtabGroups = tab.id !== 'bash' ? undefined : outputView ? new Set(['output', 'truncation']) : new Set(['behavior', 'timing', 'warmShell'])
   // Every field this sub-page owns — hidden conditional ones included, because
   // they render collapsed rather than disappear.
   const candidates = TOOL_PLUS_FIELDS.filter(
     field => owned.has(field.name)
       && !(tab.id === 'bash' && BASH_INIT_FIELDS.has(field.name))
-      && (subtabGroups === undefined || subtabGroups.has(field.group))
-      && !commandsView,
+      && (tab.id !== 'bash' || bashSubtabOf(field) === bashSubtab),
   )
   const toggleControl = (name: string): ToggleControl | undefined =>
     form.groups.flatMap(group => group.toggles).find(control => control.field === name)
@@ -618,7 +620,7 @@ function BashSubtabs(props: {
  */
 function NativeStatusPanel(props: { t: (key: BashPlusLocaleKey) => string }): ReactNode {
   const { t } = props
-  // `pending` is "installed but nothing loaded yet" — neither success nor failure.
+  // `pending` only while the first check is in flight.
   // Collapsed, the row is one line: title + short state + chevron. The hint and
   // the full sentence (package, loaded path, what to do) sit behind the toggle —
   // this row is a status readout, not something to read every time.
@@ -639,7 +641,7 @@ function NativeStatusPanel(props: { t: (key: BashPlusLocaleKey) => string }): Re
         return
       }
       const value = result.value as NativeStatusValue
-      const tone = value.status === 'active' ? 'ok' : value.reason === 'addon-not-loaded' ? 'pending' : 'error'
+      const tone = value.status === 'active' ? 'ok' : 'error'
       setState({ tone, short: nativeStatusShort(t, value), detail: nativeStatusText(t, value) })
     } catch {
       // No RPC channel (CLI-only deployment): stay silent rather than guess.

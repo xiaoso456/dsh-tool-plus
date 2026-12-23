@@ -10,12 +10,3 @@ export function dlopen(): null {
 }
 
 export const ptr = (): number => 0
-
-/** FFI C-string view (pi-tui ttyid) — never populated since dlopen is null. */
-export class CString {
-  constructor(_ptr: number) {}
-
-  toString(): string {
-    return ''
-  }
-}

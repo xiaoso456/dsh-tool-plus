@@ -41,8 +41,16 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { ToolPlusSection, type ToolPlusSectionInjected } from './ToolPlusSection.tsx'
 import type { ToolSettingsValue } from './forms.ts'
-import { en, zh } from './locales.ts'
+import { en, zh, type BashPlusLocaleKey } from './locales.ts'
 import { registerToolCards } from '../web/client/registerToolCards.ts'
+
+/** Merge this plugin's namespace into the slot locale table (official pattern). */
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface LocaleNamespaceMap {
+    /** This plugin's own settings-card copy. */
+    'tool-plus': BashPlusLocaleKey
+  }
+}
 
 /**
  * Settings namespace of this plugin, spelled here because a client package

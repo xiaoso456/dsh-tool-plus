@@ -1,160 +1,81 @@
 /**
  * DSH write callback for the native edit engine.
  *
- * `EditSession.apply(request, writer)` stages the payload in Rust and then
- * hands every landed change back to the host as an {@link EditWriteRequest};
- * the host owns the bytes. This module is DSH's implementation of that
- * callback, and it deliberately reuses **the existing DSH write path** rather
- * than writing files itself:
+ * `EditSession.apply(request, writer)` stages the payload in Rust and hands
+ * every landed change back to the host as an {@link EditWriteRequest}; the host
+ * owns the bytes. This module maps those requests onto the {@link FileMutations}
+ * port and keeps three contracts:
  *
- * - `writethrough` — the file-write channel built by
- *   `src/tools/edit/adapter/index.ts` (`ctx.fs.writeText` + the session's
- *   sandbox policy, or the plain-Node fallback when there is no host `ctx`).
- *   Routing through it preserves the DSH filesystem sandbox and the host
- *   write-approval tier; `Bun.write` would bypass both.
- * - `assertEditableFile` — the auto-generated guard
- *   (`omp/tools/auto-generated-guard.ts`), which DSH used to run on the read
- *   leg of `HashlineFilesystem.readText`. The native engine reads files
- *   itself, so the guard runs here, before the bytes are written.
- * - **verbatim content** — the engine hands over the final byte sequence
- *   (`EditWriteRequest.content`), including notebook nbformat JSON, which it
- *   serializes itself (`crates/pi-edit/src/files.rs::persist`). The host lands
- *   it unchanged, matching upstream's writer. DSH must *not* run it back
- *   through `serializeEditFileText`: that was the old TS engine's contract
- *   (where `content` was editable cell text) and re-serializing the engine's
- *   JSON makes every `.ipynb` edit throw.
- * - **plan-mode write gate** — omitted by design: DSH's plan mode is a prompt
- *   layer without hard write interception (matching `policy.planActive: false`).
- * - `invalidateFsScanAfter*` — shared scan-cache busting, so grep/glob see the
- *   new state immediately.
+ * - **verbatim content** — `EditWriteRequest.content` is the final byte
+ *   sequence, notebook nbformat JSON included (the engine serializes it itself).
+ *   Re-serializing it here makes every `.ipynb` edit throw.
+ * - **auto-generated guard** — the engine reads files itself, so the guard runs
+ *   here, right before the bytes land.
+ * - **landed-file record** — see {@link EditWriter.landedPaths}.
  *
- * The returned callable also carries the landed-file record
- * ({@link HashlineWriter.landedPaths}): the engine aborts on the first writer
- * throw, so after a rejected multi-file payload the list names exactly the
- * sections that are already on disk. `executeHashlineSingle` re-attaches that
- * list to the model-facing error, restoring the old engine's
- * `Sections already written: …` breadcrumb.
- *
- * Upstream's LSP half of the same callback (workspace `didChangeWatchedFiles`,
- * write-batch flush, pre/post-write byte comparison) is absent by design: DSH
- * cuts the LSP layer (`plan.md` 拍板#5) and its `writethrough` already reports
- * what landed.
+ * Plan mode has no hard write gate in DSH and there is no LSP layer, so
+ * upstream's counterparts of both are absent by design.
  */
-import * as fs from "node:fs/promises";
-import { assertEditableFile } from "../tools/auto-generated-guard.ts";
+import type { EditWriteRequest, EditWriteResponse } from "@oh-my-pi/pi-natives";
 import type { ToolSession } from "../sdk.ts";
-import {
-	invalidateFsScanAfterDelete,
-	invalidateFsScanAfterRename,
-	invalidateFsScanAfterWrite,
-} from "../tools/fs-cache-invalidation.ts";
+import { assertEditableFile } from "../tools/auto-generated-guard.ts";
+import type { FileMutations } from "../tools/file-mutations.ts";
 import { ToolError } from "../tools/tool-errors.ts";
-import type { WritethroughCallback } from "../tools/writethrough.ts";
-import type { EditWriteRequest, EditWriteResponse } from "../../hashline/native/index.ts";
 
-/** Wiring for {@link createHashlineWriter}. */
-export interface HashlineWriterOptions {
+/** Wiring for {@link createEditWriter}. */
+export interface EditWriterOptions {
 	session: ToolSession;
-	/** DSH's sandbox-routed file-write channel. */
-	writethrough: WritethroughCallback;
+	/** The host's file-mutation port. */
+	mutations: FileMutations;
 	signal?: AbortSignal;
 }
 
-/**
- * The `writer` argument for `EditSession.apply`, carrying the landed-file
- * record alongside the callback.
- *
- * The native callback signature carries a leading `error` (used by the
- * streaming *preview* channel, never by write requests) — upstream ignores it
- * the same way (`refs/.../edit/index.ts:576`).
- */
-export interface HashlineWriter {
-	/** The error-first callback the engine invokes for every landed change. */
+/** The `writer` argument for `EditSession.apply`, carrying the landed-file record alongside the callback. */
+export interface EditWriter {
+	/** Error-first by native signature; `error` is only used by the preview channel, never by writes. */
 	(error: Error | null, request: EditWriteRequest): Promise<EditWriteResponse>;
 	/**
-	 * DSH display paths (`EditWriteRequest.displayPath` — the authored form,
-	 * e.g. `a.ts`; for a move the *source*, which is the section that landed) of
-	 * every file this apply actually wrote, in write order.
+	 * Display paths (the authored form; for a move the *source*) of every file this apply wrote, in order.
 	 *
-	 * The engine calls the writer once per file and aborts on the first throw,
-	 * so after a rejected payload this holds exactly the sections that are on
-	 * disk — the breadcrumb `executeHashlineSingle` re-attaches to the
-	 * model-facing error (the old TS engine reported the same list from its
-	 * prepared batch, `engine/patcher.ts:287-296` at v17.3.5).
+	 * The engine calls the writer once per file and aborts on the first throw, so after a rejected payload
+	 * this holds exactly the sections already on disk — `executeNativeEdit` puts them in the error.
 	 */
 	readonly landedPaths: readonly string[];
 }
 
-/**
- * Build the `writer` argument for `EditSession.apply`.
- *
- * The returned callable also exposes {@link HashlineWriter.landedPaths}; only a
- * *successful* write is recorded, so a channel refusal on file #2 leaves just
- * file #1 in the list.
- */
-export function createHashlineWriter(options: HashlineWriterOptions): HashlineWriter {
-	const { session, writethrough, signal } = options;
+/** Build the `writer` argument for `EditSession.apply`. Only successful writes are recorded as landed. */
+export function createEditWriter({ session, mutations, signal }: EditWriterOptions): EditWriter {
 	const landedPaths: string[] = [];
 
-	const write = async (_error: Error | null, request: EditWriteRequest): Promise<EditWriteResponse> => {
+	const land = async (request: EditWriteRequest): Promise<string> => {
 		if (request.op === "delete") {
-			// `REM`: the engine already validated the file exists, so a
-			// vanished target is a genuine race and propagates as ENOENT.
-			await fs.rm(request.path);
-			invalidateFsScanAfterDelete(request.path);
-			landedPaths.push(request.displayPath);
-			return { written: "" };
+			await mutations.remove(request.path, signal);
+			return "";
 		}
-
 		if (request.content === undefined) {
 			throw new ToolError(`Native edit ${request.op} request omitted content`, { path: request.path });
 		}
-
 		if (request.op === "move") {
 			if (!request.moveTo) {
 				throw new ToolError("Native edit move request omitted destination", { path: request.path });
 			}
-			// The destination content is what actually lands, so the
-			// auto-generated guard keys off it. `moveTo` is absolute and the
-			// request carries no second display path, so the destination's own
-			// path is the display form.
+			// The destination is what lands, so the guard keys off it; the request
+			// carries no display path for it, so its own path is the display form.
 			await assertEditableFile(request.moveTo, request.moveTo, session.settings);
-			// `request.content` is already the final byte sequence — the engine
-			// serializes a notebook back to nbformat JSON itself
-			// (`crates/pi-edit/src/files.rs::persist`, handed over by
-			// `session.rs` as `content: file.persisted`), exactly as upstream's
-			// writer does (`packages/coding-agent/src/edit/index.ts`). The host
-			// only lands bytes. The old TS engine handed over *editable* text
-			// instead, so the host had to serialize — do not reintroduce that
-			// here: it double-serializes and makes every `.ipynb` edit throw.
-			const finalContent = request.content;
-			// Destination first, source second: a failed write must not destroy
-			// the original (upstream :600-604 does the same).
-			await writethrough(request.moveTo, finalContent, signal, Bun.file(request.moveTo));
-			await fs.rm(request.path);
-			invalidateFsScanAfterRename(request.path, request.moveTo);
-			// The *source* is the section that landed (what the model authored);
-			// the destination is new state it can discover from the response.
-			landedPaths.push(request.displayPath);
-			return { written: finalContent };
+			// Destination first: a failed write must not destroy the original.
+			await mutations.writeText(request.moveTo, request.content, signal);
+			await mutations.remove(request.path, signal);
+			return request.content;
 		}
-
-		// Missing files are editable (the guard returns "no marker" for ENOENT),
-		// so this is a no-op for a create and the real guard for an update.
 		await assertEditableFile(request.path, request.displayPath, session.settings);
-		// Verbatim, for the same reason as the move branch above: the engine
-		// owns notebook serialization (`files.rs::persist` / `persist_new`), and
-		// DSH re-serializing its JSON output is what broke `.ipynb` edits.
-		const finalContent = request.content;
-		// The channel creates missing parent directories on ENOENT (see
-		// `writethroughNoop`), so creates need no separate mkdir here.
-		await writethrough(request.path, finalContent, signal, Bun.file(request.path));
-		invalidateFsScanAfterWrite(request.path);
-		landedPaths.push(request.displayPath);
-		// Report what actually landed, which is exactly what the engine sent
-		// (`EditWriteResponse.written` — "text actually persisted").
-		return { written: finalContent };
+		await mutations.writeText(request.path, request.content, signal);
+		return request.content;
 	};
 
-	return Object.assign(write, { landedPaths });
+	const writer = async (_error: Error | null, request: EditWriteRequest): Promise<EditWriteResponse> => {
+		const written = await land(request);
+		landedPaths.push(request.displayPath);
+		return { written };
+	};
+	return Object.assign(writer, { landedPaths });
 }

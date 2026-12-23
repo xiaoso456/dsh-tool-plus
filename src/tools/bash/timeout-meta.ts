@@ -1,57 +1,53 @@
 /**
- * Timeout metadata for a settled run, mirroring Oh My Pi's `BashToolDetails`
- * (refs/oh-my-pi, packages/coding-agent/src/tools/bash.ts:#buildCompletedResult):
- * the result states the *effective* deadline in seconds, keeps the caller's
- * requested value only when clamping changed it, and marks a disabled deadline
- * explicitly instead of reporting zero milliseconds.
+ * The deadline of one bash run and how it is worded for the model. The config
+ * and the executor count milliseconds; the tool surface counts seconds, states
+ * the *effective* deadline, and names the requested one only when clamping
+ * changed it (OMP `BashToolDetails`).
  * @module
  */
+import type { BashForegroundOutput } from './types.ts'
 
-import type { BashForegroundOutput } from './types'
+/** Below this the shell could not even start; matches the executor's own floor. */
+const MIN_TIMEOUT_MS = 1_000
 
-/** The timeout facts a settled result carries (OMP `BashToolDetails` subset). */
-export type BashTimeoutDetails = Pick<
-  BashForegroundOutput,
-  'timeoutSeconds' | 'requestedTimeoutSeconds' | 'timeoutDisabled'
->
+/** A run's deadline in milliseconds; 0 means none. */
+export interface Deadline {
+  requestedMs: number
+  effectiveMs: number
+}
 
 /**
- * Describe the deadline a run actually had.
- * @param timeoutMs - effective deadline in ms; `undefined`/0 means disabled.
- * @param requestedTimeoutMs - the deadline before clamping, when the caller asked.
- * @returns the seconds-valued fields for the result object.
+ * @param timeoutSeconds - the tool's `timeout`; omitted means the configured default, 0 means none.
  */
-export function timeoutDetails(timeoutMs: number | undefined, requestedTimeoutMs?: number): BashTimeoutDetails {
-  if (timeoutMs === undefined || timeoutMs === 0) return { timeoutDisabled: true }
-  const details: BashTimeoutDetails = { timeoutSeconds: timeoutMs / 1000 }
-  if (requestedTimeoutMs !== undefined && requestedTimeoutMs !== timeoutMs) {
-    details.requestedTimeoutSeconds = requestedTimeoutMs / 1000
+export function resolveDeadline(
+  timeoutSeconds: number | undefined,
+  limits: { defaultTimeoutMs: number; maxTimeoutMs: number },
+): Deadline {
+  // Only a literal 0 disables the deadline: a tiny value must not round down to it.
+  const requestedMs = timeoutSeconds === undefined ? limits.defaultTimeoutMs
+    : timeoutSeconds === 0 ? 0 : Math.max(1, Math.round(timeoutSeconds * 1_000))
+  if (requestedMs === 0) return { requestedMs, effectiveMs: 0 }
+  return { requestedMs, effectiveMs: Math.max(MIN_TIMEOUT_MS, Math.min(requestedMs, limits.maxTimeoutMs)) }
+}
+
+/** The deadline facts a settled result carries. */
+export type TimeoutDetails = Pick<BashForegroundOutput, 'timeoutSeconds' | 'requestedTimeoutSeconds' | 'timeoutDisabled'>
+
+export function timeoutDetails({ requestedMs, effectiveMs }: Deadline): TimeoutDetails {
+  if (effectiveMs === 0) return { timeoutDisabled: true }
+  return {
+    timeoutSeconds: effectiveMs / 1_000,
+    ...requestedMs !== effectiveMs ? { requestedTimeoutSeconds: requestedMs / 1_000 } : {},
   }
-  return details
 }
 
-/**
- * Spell a seconds deadline for a notice. OMP interpolates the raw seconds, so a
- * fractional value (a config default below a whole second) stays honest.
- * @param seconds - the deadline in seconds.
- * @returns the number as text, `?` when the value is missing.
- */
-export function formatTimeoutSeconds(seconds: number | undefined): string {
-  return seconds === undefined ? '?' : String(seconds)
+/** The notice for a clamped deadline, or nothing when the caller got what it asked for. */
+export function clampNotice({ timeoutSeconds, requestedTimeoutSeconds }: TimeoutDetails): string | undefined {
+  if (requestedTimeoutSeconds === undefined) return undefined
+  return `[Timeout clamped to ${timeoutSeconds}s (requested ${requestedTimeoutSeconds}s).]`
 }
 
-/**
- * The notice OMP appends when the requested deadline was clamped. The caller
- * brackets it; the text itself stays inside the notice line, never the marker
- * line.
- * @param requestedSeconds - the deadline the caller asked for.
- * @param effectiveSeconds - the deadline the run actually had.
- * @returns the human-readable clamp notice, or `undefined` when nothing changed.
- */
-export function formatTimeoutClampNotice(
-  requestedSeconds: number,
-  effectiveSeconds: number,
-): string | undefined {
-  if (requestedSeconds === effectiveSeconds) return undefined
-  return `Timeout clamped to ${formatTimeoutSeconds(effectiveSeconds)}s (requested ${formatTimeoutSeconds(requestedSeconds)}s).`
+/** What killed a run that hit its deadline. */
+export function timedOutText({ timeoutSeconds }: TimeoutDetails): string {
+  return timeoutSeconds === undefined ? 'Command timed out' : `Command timed out after ${timeoutSeconds} seconds`
 }

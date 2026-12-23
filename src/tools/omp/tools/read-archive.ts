@@ -1,8 +1,6 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { TextContent } from "@oh-my-pi/pi-ai";
+import { type ArchiveReader, formatArchiveEntryLines, openArchive, parseArchivePathCandidates } from "@oh-my-pi/pi-utils/ar";
 import type { ToolSession } from "../../omp/sdk.ts";
 import { truncateHead } from "../../omp/session/streaming-output.ts";
-import { type ArchiveReader, formatArchiveEntryLines, openArchive, parseArchivePathCandidates } from "../../shared/archive/index.ts";
 import { applyListLimit } from "../../omp/tools/list-limit.ts";
 import { resolveReadPath } from "../../omp/tools/path-utils.ts";
 import type { ReadToolDetails } from "./read";
@@ -23,6 +21,7 @@ import { isMultiRange, isRawSelector, type ParsedSelector, parseSel, selToOffset
 import { formatBytes } from "../../omp/tools/render-utils.ts";
 import { ToolError, throwIfAborted } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
+import type { AgentToolResult, TextContent } from "./tool-types.ts";
 
 interface ResolvedArchiveReadPath {
 	absolutePath: string;

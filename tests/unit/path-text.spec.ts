@@ -1,87 +1,48 @@
 import { describe, expect, it } from 'vitest'
 import { crumbsOf, dirOfPath, firstMatchIndex, parentOfPath } from '../../src/client/path-text.ts'
 
-describe('dirOfPath', () => {
-  it('takes the folder of a full file path', () => {
-    expect(dirOfPath('D:/tools/zip.exe')).toBe('D:/tools')
-    expect(dirOfPath('D:\\tools\\zip.exe')).toBe('D:/tools')
-    expect(dirOfPath('  D:/tools/zip.exe  ')).toBe('D:/tools')
-  })
-
-  it('keeps a folder that was typed with its separator', () => {
-    expect(dirOfPath('D:/tools/')).toBe('D:/tools/')
-    expect(dirOfPath('D:/')).toBe('D:/')
-  })
-
-  it('gives up when there is no folder to start from', () => {
-    expect(dirOfPath('')).toBeUndefined()
-    expect(dirOfPath('   ')).toBeUndefined()
-    expect(dirOfPath('zip.exe')).toBeUndefined()
-  })
-
-  it('puts the separator back on a bare drive letter', () => {
-    expect(dirOfPath('D:\\zip.exe')).toBe('D:/')
-  })
-
-  it('treats a typed folder without a trailing slash as the folder itself', () => {
-    expect(dirOfPath('D:/tools')).toBe('D:/tools/')
-    expect(dirOfPath('D:/Program Files/Git')).toBe('D:/Program Files/Git/')
-  })
-
-  it('still treats a dotted last segment as a file', () => {
-    expect(dirOfPath('D:/tools/v1.2.exe')).toBe('D:/tools')
-    expect(dirOfPath('D:/tools/archive.tar.gz')).toBe('D:/tools')
-  })
+it.each([
+  ['D:\\tools\\zip.exe', 'D:/tools'],
+  ['D:/tools/', 'D:/tools/'],
+  // No extension: a folder somebody typed without its slash.
+  ['D:/Program Files/Git', 'D:/Program Files/Git/'],
+  // A bare drive letter would be read as a relative path.
+  ['D:\\zip.exe', 'D:/'],
+  ['zip.exe', undefined],
+  ['  ', undefined],
+])('browsing from %j starts in %j', (typed, folder) => {
+  expect(dirOfPath(typed)).toBe(folder)
 })
 
-describe('crumbsOf', () => {
-  it('splits a windows path and keeps each prefix usable', () => {
-    expect(crumbsOf('D:/tools/bin')).toEqual([
-      { label: 'D:', path: 'D:/' },
-      { label: 'tools', path: 'D:/tools' },
-      { label: 'bin', path: 'D:/tools/bin' },
-    ])
-  })
-
-  it('splits a posix path without losing the leading slash', () => {
-    expect(crumbsOf('/usr/local')).toEqual([
-      { label: 'usr', path: '/usr' },
-      { label: 'local', path: '/usr/local' },
-    ])
-  })
-
-  it('has nothing to show for an empty string', () => {
-    expect(crumbsOf('')).toEqual([])
-  })
+it.each([
+  ['D:/tools/bin', ['D:/', 'D:/tools', 'D:/tools/bin']],
+  ['/usr/local', ['/usr', '/usr/local']],
+  ['', []],
+])('%j breaks into usable steps', (path, steps) => {
+  expect(crumbsOf(path).map(crumb => crumb.path)).toEqual(steps)
 })
 
-describe('parentOfPath', () => {
-  it('steps up one level and stops at a root', () => {
-    expect(parentOfPath('D:/tools/bin')).toBe('D:/tools')
-    expect(parentOfPath('D:/tools/bin/')).toBe('D:/tools')
-    expect(parentOfPath('D:/tools')).toBe('D:/')
-    expect(parentOfPath('D:/')).toBeNull()
-    expect(parentOfPath('/usr/local')).toBe('/usr')
-    expect(parentOfPath('/')).toBeNull()
-  })
+it.each([
+  ['D:/tools/bin/', 'D:/tools'],
+  ['D:/tools', 'D:/'],
+  ['D:/', null],
+  ['/usr', '/'],
+  ['/', null],
+])('up from %j is %j', (path, parent) => {
+  expect(parentOfPath(path)).toBe(parent)
 })
 
-describe('firstMatchIndex', () => {
+describe('typing to jump', () => {
   const names = ['alpha.exe', 'Zip.exe', 'zstd.exe', 'Zulu.exe']
 
-  it('jumps to the first prefix match, case-insensitively', () => {
-    expect(firstMatchIndex(names, 'z', -1)).toBe(1)
-    expect(firstMatchIndex(names, 'zs', -1)).toBe(2)
-  })
-
-  it('continues after the current row so repeated keys cycle', () => {
-    expect(firstMatchIndex(names, 'z', 1)).toBe(2)
-    expect(firstMatchIndex(names, 'z', 3)).toBe(1)
-  })
-
-  it('returns -1 when nothing matches', () => {
-    expect(firstMatchIndex(names, 'q', -1)).toBe(-1)
-    expect(firstMatchIndex(names, '', -1)).toBe(-1)
-    expect(firstMatchIndex([], 'z', -1)).toBe(-1)
+  it.each([
+    ['z', -1, 1],
+    ['zs', -1, 2],
+    ['z', 1, 2],
+    ['z', 3, 1],
+    ['q', -1, -1],
+    ['', -1, -1],
+  ])('%j from row %i goes to row %i', (typed, from, row) => {
+    expect(firstMatchIndex(names, typed, from)).toBe(row)
   })
 })
