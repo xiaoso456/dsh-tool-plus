@@ -66,10 +66,10 @@ import {
  * 选择器与按钮/徽标全走宿主 `.tp-*`；颜色一律宿主 token。
  */
 const CSS = `
-.tpp-detail{display:flex;flex-direction:column;gap:8px;padding:12px 0}
+.tpp-detail{display:flex;flex-direction:column;gap:6px;padding:8px 0 10px}
 .tpp-head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
-.tpp-info{flex:1;min-width:min(100%,240px);display:flex;flex-direction:column;gap:2px}
-.tpp-name{font-size:14px;font-weight:400;line-height:22px;color:var(--dsw-alias-label-primary)}
+.tpp-info{flex:1;min-width:min(100%,240px);display:flex;flex-direction:column}
+.tpp-name{font-size:14px;font-weight:400;line-height:20px;color:var(--dsw-alias-label-primary)}
 .tpp-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 .tpp-body{margin:0;max-width:65ch;font-size:12px;font-weight:400;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 /* 动作一行排开、左对齐（保持原来的节奏）；提示卡相对这一行定位。 */
@@ -90,7 +90,7 @@ const CSS = `
    次级按钮），只有悬停时才给危险色填充 + 错误色文字；破坏性由「二次确认 + 提示文案」
    明说，而不是在静止态摆一个红按钮出来（那会显得和整排按钮格格不入）。 */
 .tpp-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);border-color:transparent}
-.tpp-status{display:flex;align-items:center;gap:16px 20px;flex-wrap:wrap;padding:10px 0 2px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.tpp-status{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .tpp-indicator{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .tpp-dot{flex:none;width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-label-tertiary)}
 .tpp-dot[data-tone="ok"]{background:var(--dsw-alias-state-success-primary)}

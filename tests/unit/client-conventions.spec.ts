@@ -6,7 +6,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => import('../support/card-primitives.ts'))
-vi.mock('../../src/client/tooltip.tsx', () => ({ InfoTip: () => null }))
+vi.mock('../../src/client/tooltip.tsx', () => ({ InfoTip: () => null, ClippedText: () => null }))
 
 import * as settingsPage from '../../src/client/locales.ts'
 import { ToggleRow } from '../../src/client/rows.tsx'
@@ -36,7 +36,7 @@ function tokens(directory: string, found = new Set<string>()): Set<string> {
 it('uses only theme tokens the host itself uses', () => {
   const scope = path.join(ROOT, 'node_modules', '@deepseek-ai')
   // Defined by the theme package, which is not installed here; checked against dsh 0.3.0.
-  const known = new Set(['--dsw-alias-bg-mask-3', '--dsw-shadow-lv1-blur', '--dsw-static-neutral-bluish-50'])
+  const known = new Set(['--dsw-alias-bg-mask-3', '--dsw-alias-settings-card-fill', '--dsw-shadow-lv1-blur', '--dsw-static-neutral-bluish-50'])
   for (const name of fs.readdirSync(scope).filter(name => name.startsWith('dsh-client-'))) tokens(path.join(scope, name, 'src'), known)
   const used = tokens(path.join(ROOT, 'src', 'web'), tokens(path.join(ROOT, 'src', 'client')))
   expect(used.size).toBeGreaterThan(20)

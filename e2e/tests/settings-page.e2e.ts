@@ -51,6 +51,12 @@ test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({
     }
   }
 
+  // 说明只占一行，放不下的部分悬停看全文；拿默认可见的最长那条说明来试。
+  const [longest] = TOOL_PLUS_FIELDS.filter(shownByDefault).sort((a, b) => zh[b.hintKey].length - zh[a.hintKey].length)
+  await screen.getByRole('tab', { name: zh[TOOL_PLUS_TABS.find(tab => tab.id === longest?.tool)!.labelKey], exact: true }).tap()
+  await screen.getByText(zh[longest!.hintKey], { exact: true }).hover()
+  await expect(screen.getByRole('tooltip')).toContainText(zh[longest!.hintKey])
+
   await closeSettings(screen)
   await expectNoPageErrors(browser)
 })

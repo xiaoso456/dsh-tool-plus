@@ -26,7 +26,7 @@ import {
 import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { ModalShell } from './modal-shell.tsx'
-import { ToggleRow, type ToggleControl } from './rows.tsx'
+import { RowText, ToggleRow, type ToggleControl } from './rows.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
 
 const CSS_LINES = [
@@ -265,12 +265,9 @@ export function BashInitPanel(props: {
           ? <ToggleRow t={t} control={enable} disabled={disabled} onToggle={onToggle} onReset={onResetField} />
           : null}
         <div className="tp-row">
-          <div className="tp-rowText">
+          <RowText hint={statusText} problem={loadError !== null || status?.lastError !== undefined}>
             <span className="tp-rowTitle">{t('bashInitRowTitle')}</span>
-            <span className={'tp-rowDesc' + (loadError !== null || status?.lastError !== undefined ? ' tpb-error' : '')}>
-              {statusText}
-            </span>
-          </div>
+          </RowText>
           <button type="button" className="tpb-button" onClick={openDialog} disabled={status === null && loadError === null}>
             {t('bashInitEdit')}
           </button>

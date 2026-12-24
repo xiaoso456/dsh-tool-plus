@@ -55,7 +55,7 @@ import {
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { CompactionPresetNote, ModelRow } from './CompactionPanel.tsx'
 import { useToolForm, type ToolForm, type ToolSettingsValue } from './forms.ts'
-import { useInert, injectSettingsRowsCss, NumberRow, OrderRow, SelectRow, ToggleRow, ActionRow, type FieldControl } from './rows.tsx'
+import { useInert, injectSettingsRowsCss, NumberRow, OrderRow, RowText, SelectRow, ToggleRow, ActionRow, type FieldControl } from './rows.tsx'
 import { rmSafeStatusText } from './rm-safe-status-text.ts'
 import { nativeStatusShort, nativeStatusText } from './native-status-text.ts'
 import { PresetPanel } from './PresetPanel.tsx'
@@ -77,12 +77,11 @@ export type ToolPlusSectionProps =
 /**
  * Page CSS, keyed by `data-plugin-css` and injected once.
  *
- * Design language: official settings-section rhythm (18/600 heading, 13px
- * tertiary intro, 760px content column) on the host's `--dsw-alias-*`
- * tokens, so both themes adapt automatically. Tab chrome is the official
+ * Design language: official settings-section look (18/600 heading, 12px
+ * intro, its card fill) on the host's `--dsw-alias-*`
+ * tokens, set tighter than the host's own pages because this one has many rows; so both themes adapt automatically. Tab chrome is the official
  * underline tablist (like the Plugins section), upgraded with a single
- * sliding brand-blue underline; group cards float above the modal surface
- * (layer-3). No backdrop-filter anywhere — solid token colors only.
+ * sliding brand-blue underline. No backdrop-filter anywhere — solid token colors only.
  * All motion is transform/opacity only (GPU-composited): the underline
  * FLIP is driven from JS, entrance stagger and panel fades are CSS
  * keyframes, and the unsaved dot pulses opacity/scale. Everything shuts
@@ -90,21 +89,21 @@ export type ToolPlusSectionProps =
  * JS-driven underline).
  */
 const CSS = `
-.tps-section{box-sizing:border-box;display:flex;flex-direction:column;gap:16px;padding-top:2px;--tps-gutter:10px}
-.tps-heading{margin:0;font-size:18px;font-weight:600;line-height:26px;color:var(--dsw-alias-label-primary);animation:tps-rise .38s cubic-bezier(.22,1,.36,1) both}
-.tps-intro{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);max-width:64ch;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .05s both}
+.tps-section{box-sizing:border-box;display:flex;flex-direction:column;gap:10px;--tps-gutter:10px}
+.tps-heading{margin:0;font-size:18px;font-weight:600;line-height:24px;color:var(--dsw-alias-label-primary);animation:tps-rise .38s cubic-bezier(.22,1,.36,1) both}
+.tps-intro{margin:-6px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);max-width:64ch;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .05s both}
 /* The strip scrolls when the window is too narrow for it. Its line is an inset
    shadow because a scroller clips the underline that sits on a real border. */
-.tps-tabs{position:relative;display:flex;flex:none;align-items:flex-end;gap:22px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;box-shadow:inset 0 -1px var(--dsw-alias-border-l2);margin:2px var(--tps-gutter) 0 0;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .1s both}
+.tps-tabs{position:relative;display:flex;flex:none;align-items:flex-end;gap:22px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;box-shadow:inset 0 -1px var(--dsw-alias-border-l2);margin:0 var(--tps-gutter) 0 0;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .1s both}
 .tps-tabs::-webkit-scrollbar{display:none}
-.tps-tab{position:relative;appearance:none;border:none;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);padding:7px 1px 9px;cursor:pointer;white-space:nowrap;transition:color .16s ease,transform .1s ease}
+.tps-tab{position:relative;appearance:none;border:none;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);padding:4px 1px 8px;cursor:pointer;white-space:nowrap;transition:color .16s ease,transform .1s ease}
 .tps-tab:hover:not([data-active="true"]){color:var(--dsw-alias-label-primary)}
 .tps-tab[data-active="true"]{color:var(--dsw-alias-label-primary)}
 .tps-tab:active:not(:disabled){transform:scale(.97)}
 .tps-tab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;border-radius:2px}
 .tps-tabIndicator{position:absolute;bottom:0;left:0;height:2px;border-radius:2px 2px 0 0;background:var(--dsw-alias-state-business-primary);pointer-events:none;transform-origin:left center}
 .tps-panels{position:relative;display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0}
-.tps-panel{display:flex;flex:1 1 auto;flex-direction:column;gap:14px;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin}
+.tps-panel{display:flex;flex:1 1 auto;flex-direction:column;gap:12px;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin}
 .tps-panel[data-exit="false"]{position:relative;z-index:1;animation:tps-panel-in .14s cubic-bezier(.22,1,.36,1) both}
 .tps-panel[data-exit="true"]{position:absolute;inset:0;z-index:0;pointer-events:none;animation:tps-panel-out .14s ease both}
 .tps-panel::-webkit-scrollbar{width:10px}
@@ -121,20 +120,20 @@ const CSS = `
    it was, so only the hairline runs 4px wider on each side. */
 .tps-rowSlotInner{min-width:0;min-height:0;overflow:hidden;padding:0 4px;margin:0 -4px;border-bottom:1px solid transparent;border-bottom-color:var(--dsw-alias-border-l1);transition:border-bottom-color .2s ease}
 .tps-rowSlot[data-last="true"]>.tps-rowSlotInner{border-bottom:none}
-.tps-subpanel{display:flex;flex-direction:column;gap:14px;min-width:0}
+.tps-subpanel{display:flex;flex-direction:column;gap:12px;min-width:0}
 .tps-group{display:flex;flex-direction:column}
-.tps-groupTitle{font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary);margin:0 0 6px;padding:0 2px}
+.tps-groupTitle{font-size:12px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-secondary);margin:0 0 4px;padding:0 2px}
 .tps-groupToggle{appearance:none;display:inline-flex;align-items:center;gap:6px;margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer;border-radius:4px}
 .tps-groupToggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .tps-groupChevron{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .2s cubic-bezier(.22,1,.36,1)}
 .tps-groupToggle[aria-expanded="false"] .tps-groupChevron{transform:rotate(-90deg)}
 .tps-groupChanged{margin-left:8px;font-size:12px;font-weight:400;color:var(--dsw-alias-label-secondary)}
-.tps-card{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-3);padding:0 16px}
+.tps-card{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-settings-card-fill);padding:0 14px}
 .tps-empty{border:1px dashed var(--dsw-alias-border-l3);border-radius:12px;padding:24px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}
 .tps-emptyTitle{margin:0;font-size:14px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary)}
 .tps-emptyHint{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.tps-readOnly{margin:0;padding:8px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-3);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.tps-footer{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:12px 0;margin-right:var(--tps-gutter);border-top:1px solid var(--dsw-alias-border-l2)}
+.tps-readOnly{margin:0;padding:6px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-settings-card-fill);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.tps-footer{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:10px 0 4px;margin-right:var(--tps-gutter);border-top:1px solid var(--dsw-alias-border-l2)}
 .tps-failed{flex:1;min-width:0;margin:0;font-size:12px;line-height:1.5;color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary))}
 .tps-applies{flex:1;min-width:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
 .tps-pageNote{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
@@ -142,17 +141,17 @@ const CSS = `
 .tps-unsavedDot{flex:none;width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary);animation:tps-pulse 1.8s ease-in-out infinite}
 /* 二级页签：和主页签同一套下划线语言，靠字号小一号、位置低一层表明层级。
    胶囊版的问题是三条 1px 边框在暗色下发灰、选中只换底色没有位置感。 */
-.tps-subtabs{position:relative;display:flex;flex:none;gap:22px;flex-wrap:wrap;margin:-4px var(--tps-gutter) 0 0}
-.tps-subtab{appearance:none;border:0;background:none;padding:0 0 7px;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:color .16s ease}
+.tps-subtabs{position:relative;display:flex;flex:none;gap:22px;flex-wrap:wrap;margin:-2px var(--tps-gutter) 0 0}
+.tps-subtab{appearance:none;border:0;background:none;padding:0 0 5px;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:color .16s ease}
 .tps-subtab:hover:not([aria-selected="true"]){color:var(--dsw-alias-label-primary)}
 .tps-subtab[aria-selected="true"]{color:var(--dsw-alias-label-primary);font-weight:500}
 .tps-subtab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px;border-radius:3px}
 .tps-subtabIndicator{position:absolute;bottom:0;left:0;height:2px;border-radius:2px;background:var(--dsw-alias-state-business-primary);pointer-events:none;transform-origin:left center}
-.tps-skeleton{display:flex;flex:1 1 auto;flex-direction:column;gap:14px;min-height:0}
+.tps-skeleton{display:flex;flex:1 1 auto;flex-direction:column;gap:12px;min-height:0}
 .tps-skeletonLabel{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .tps-skeletonCard{flex:none;height:96px;border-radius:12px;background:var(--dsw-alias-bg-skeleton);animation:tps-breathe 1.4s ease-in-out infinite}
 .tps-skeletonCard[data-tall="true"]{height:168px}
-.tps-discard,.tps-save{appearance:none;border:1px solid transparent;border-radius:8px;padding:5px 14px;font:inherit;font-size:13px;line-height:1.5;cursor:pointer;transition:transform .1s ease,background .16s ease,border-color .16s ease,color .16s ease}
+.tps-discard,.tps-save{appearance:none;border:1px solid transparent;border-radius:8px;padding:4px 14px;font:inherit;font-size:13px;line-height:1.5;cursor:pointer;transition:transform .1s ease,background .16s ease,border-color .16s ease,color .16s ease}
 .tps-discard:active:not(:disabled),.tps-save:active:not(:disabled){transform:scale(.97)}
 .tps-discard{border-color:var(--dsw-alias-border-l2);background:none;color:var(--dsw-alias-label-secondary)}
 .tps-discard:hover:not(:disabled){color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l4)}
@@ -498,10 +497,7 @@ function ToolTabPanel(props: {
             <div className="tps-card">
               <div className="tp-actionField">
                 <div className="tp-actionHead">
-                  <div className="tp-actionInfo">
-                    <div className="tp-actionTitle">{t('cmdPanelTitle')}</div>
-                    <div className="tp-actionDesc">{t('cmdIntro')}</div>
-                  </div>
+                  <RowText hint={t('cmdIntro')}><span className="tp-rowTitle">{t('cmdPanelTitle')}</span></RowText>
                   <button type="button" className="tp-actionButton" disabled={!writable} onClick={onOpenCommands}>{t('cmdOpenPanel')}</button>
                 </div>
               </div>
@@ -720,7 +716,7 @@ function NativeStatusPanel(props: { t: (key: BashPlusLocaleKey) => string }): Re
           {open
             ? (
               <div className="tp-nativeDetail">
-                <p className="tp-actionDesc">{t('nativeStatusHint')}</p>
+                <p className="tps-pageNote">{t('nativeStatusHint')}</p>
                 {state !== null
                   ? (
                     <p className="tp-actionResult" data-state={tone}>
