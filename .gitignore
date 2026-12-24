@@ -13,9 +13,6 @@ coverage/
 tests/benchmarks/data/
 tests/benchmarks/results/
 
-# Legacy vendored OMP build dirs (kept ignored if still present locally)
-vendor/oh-my-pi/upstream/
-vendor/oh-my-pi/build/
 
 # Local logs
 debug.log
@@ -60,7 +57,7 @@ docs/*
 # Benchmark report linked from the README (must ship so the GitHub link works)
 !docs/benchmark/
 !docs/benchmark/**
-# 自研 shell 命令的实现流程与命令文档（必须随仓库发布）
+# 补充命令的参考文档（README 链接到这里，必须随仓库发布）
 !docs/shell-commands/
 !docs/shell-commands/**
 # Windows 路径方言参考（模型/维护者共用的路径契约，随仓库发布）
@@ -72,7 +69,6 @@ docs/*
 
 # Legacy local native build staging dirs (kept ignored if still present locally)
 /build/
-/dl/
 
 # 基准夹具（analysis/shell-speed 生成物，不随仓库发布）
 analysis/shell-speed/fixtures/

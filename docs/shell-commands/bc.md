@@ -1,18 +1,8 @@
 # bc
 
-| 项 | 内容 |
-|---|---|
-| 一句话定位 | 任意精度十进制计算器，脚本里做算数/进制换算 |
-| 实现层 | 内建命令（brush + pi-builtins），进程内执行 |
-| 上游来源 | GNU bc 1.07.1（Windows 上完全缺失，Git Bash 也不带） |
-| 实现位置 | `vendor/oh-my-pi/overlay/crates/pi-builtins/src/shellcmds/bccmd.rs`（约 3000 行，含 49 个单测 + 1 个 ignored 性能探针） |
-| 接入方式 | 统一接线补丁 `patches/0001-shell-commands.patch` 的 `util.shellcmds`；在 `shellcmds.rs` 里注册 |
-| 依赖 | `bigdecimal 0.4` + `num-bigint`（pi-builtins 已有依赖，本命令未引入新依赖） |
-| 测试 | 49 个单测（语法/语义/错误恢复/环境变量/管道 + 真实 shell） |
+任意精度十进制计算器，用于脚本里的算数和进制换算。行为对照 GNU bc 1.07.1。
 
-## 为什么自研
-
-`command -v bc` 在本机 brush 里为空。bc 是 shell 脚本里最常见的算数工具（`echo "scale=2; 1/3" | bc`），缺失会让一批脚本直接失败。表达式求值 + 十进制大数是可控工作量，因此自写，复用仓库里已有的 `bigdecimal`/`num-bigint`。
+代码：[`crates/dsh-cmds/src/cmds/bccmd.rs`](../../crates/dsh-cmds/src/cmds/bccmd.rs)
 
 ## 能力面
 
@@ -69,26 +59,11 @@
 - 非十进制常量按 GNU `push_constant` 的规则转换：单个整数位原样保留，其余位夹到 `ibase-1`；小数部分按 `数字个数` 位截断（`.B` 在 ibase=16 下是 `.6`，不是精确的 `.6875`）。
 - 除法用「按目标 scale 放大后的整数除法」一次得到截断商，开方用整数平方根一次求出 `floor(sqrt(x) * 10^scale)`（`sqrt(1)` 按 GNU 特例返回 1）；输出复刻 bc 习惯：小于 1 的数省略前导零（`.33333`）；obase>16 时每位十进制数字零填充到 `obase-1` 的宽度、空格分隔；`last` 记录最后一次打印的数值；`BC_LINE_LENGTH` 的折行在 `emit` 里统一处理（数字折行加反斜杠，`-s` 下字符串不折）。
 - 函数调用按 POSIX：进入函数时捕获当时的 `ibase`，函数体内的常量用捕获值转换；`auto`/参数保存旧值，返回时按逆序恢复。数组参数 `*x[]` 用别名表实现，每帧局部数组阻断向外的别名查找。
-- 递归在独立线程上跑（栈 32 MiB，帧上限 1000），输出与诊断缓冲在 `Machine` 里，结束后写回宿主。
-
-## 上游测试脚本验证
-
-GNU bc 1.07.1 的 `Test/` 脚本已下载到 `docs/draft/upstream/bc-1.07.1/`（`docs/*` 被 gitignore，不随仓库发布）。逐个跑过：
-
-| 脚本 | 结果 | 备注 |
-|---|---|---|
-| `array.b`、`arrayp.b`、`aryprm.b` | 通过 | 数组、数组参数、`*array` 写回 |
-| `div.b`、`fact.b`、`mul.b`、`raise.b` | 通过 | 见下方性能表 |
-| `sqrt.b`、`sqrt1.b`、`sqrt2.b` | 通过 | `sqrt.b` 的 22.3383079036886766608314514… 与 GNU 输出一致 |
-| `exp.b`、`ln.b`、`atan.b`、`sine.b`、`jn.b` | 通过（无报错） | 受 `f64` 精度限制，高位数字不可靠 |
-| `checklib.b` | 0 failures | 各 scale 下 `e/l/s/a/j` 自洽性检查；只证明跨 scale 一致，不证明高位精度 |
-| `BUG.bc` | 通过 | 16 进制除法/取模回归 |
-
-这些脚本不进 CI（依赖本地下载的 GPL 测试数据）；CI 只跑单测。
+- 递归在独立线程上跑（栈 32 MiB，帧上限 1000），输出与诊断缓冲在 `Machine` 里，结束后一次写出。
 
 ## 性能
 
-环境：Windows，本仓库 `cargo build --profile local` 优化构建；对照 GnuWin32 GNU bc 1.06。每个脚本跑 3 次取中位数；本实现只计 `run()` 的壁钟时间，GNU 计整个进程（含启动，约 10–20 ms 的固定开销）。
+环境：Windows，优化构建；对照 GnuWin32 GNU bc 1.06。每个脚本跑 3 次取中位数；本实现只计 `run()` 的壁钟时间，GNU 计整个进程（含启动，约 10–20 ms 的固定开销）。
 
 | 脚本 | 内容 | 本实现 | GNU bc | 比值 |
 |---|---|---|---|---|
@@ -100,23 +75,11 @@ GNU bc 1.07.1 的 `Test/` 脚本已下载到 `docs/draft/upstream/bc-1.07.1/`（
 
 结论：全部五项的耗时都不高于 GNU。除法的关键是绕开 `bigdecimal` 默认按 100 位有效数字求商、再截断的做法，改为「按目标 scale 放大被除数后做一次整数除法」；开方改成一次整数平方根直接得到 `floor(sqrt(x) * 10^scale)`，不再跑牛顿迭代。乘法/阶乘本来就和 GNU 的 O(n²) 实现同量级，幂运算的二进制快速幂更是明显快于 GNU 的线性连乘。
 
-没有换成 GMP/rug 这类 C bignum：bc 内建要随 addon 跨平台分发（Windows/macOS/Linux、baseline/modern 多套），C 依赖会明显抬高交叉编译与分发成本；`num-bigint` 的整数除法与整数平方根已经足够把这两项做到不慢于 GNU。将来若出现超大规模（十万位以上）高频乘除的需求，再评估 GMP 系。
+没有换成 GMP/rug 这类 C bignum：程序要在 Windows、macOS、Linux 上分发，C 依赖会明显抬高交叉编译与分发成本；`num-bigint` 的整数除法与整数平方根已经足够把这两项做到不慢于 GNU。将来若出现超大规模（十万位以上）高频乘除的需求，再评估 GMP 系。
 
-## 测试与验证
+## 局限
 
-- `cargo test -p pi-builtins bccmd` → 49 通过，1 个 ignored 性能探针。
-- 覆盖：优先级与幂/一元、`scale` 对除法的影响、赋值静默、`(a=1)` 打印、`ibase`/`obase` 换算（含 36 进制、单 digit 夹取、非十进制小数位数）、`sqrt`/`length`/`scale`、`print` 拼接、`-l` 数学库、除零/负数开方错误恢复、shell 管道、`-v` 版本、`-s` 整行跳过、`-w` 告警、`BC_ENV_ARGS`/`POSIXLY_CORRECT`、`BC_LINE_LENGTH`、`if/else/while/for`、`break`/`continue`、递归与 `return`、`auto` 与动态作用域、数组与 `*array` 参数、数组下标截断/越界、`void` 函数、前后缀 `++`/`--`、字符串转义、`read()`（文件模式）、深递归（`length(100!) = 158`）、`last` 赋值、`quit` 后内容不再执行、`limits`/`warranty`、非法字节逐字符报错并继续。
-- 差分校准：用 GnuWin32 GNU bc 1.06 逐字节对拍了 47 个输入（手写用例 + 上游 `Test/` 的 array/aryprm/div/fact/mul/raise/sqrt/sqrt1/sqrt2/BUG.bc 等），stdout 全部一致；`ibase > 16` 是 1.07 新增行为，1.06 会夹到 16，这部分按 1.07 源码实现、无本地对照。
-- **真 addon 端到端已验证**（2026-11-14）：`local` 构建 → `scripts/stamp-pi-natives.mjs` 打戳 → 替换 leaf 包 `.node` → `PI_E2E_EXPECT_TREE=1 pnpm e2e`，24 项全过；步骤 1 的命令含 `echo 'obase = 16; 255' | bc`，输出里出现 `FF`。
-- 写 e2e 断言时踩过一次坑：`xz-ok` 与 `FF` 在结果里是连着的（`xz-okFF`），`\bFF\b` 没有词边界，改用 `xz-ok[\s\S]*FF` 才匹配。
-
-## 局限与后续
-
-- 没有交互式 REPL：`bc` 作为内建命令通常接管道，这一点影响不大；但直接连终端时不会逐行回显。
+- 没有交互式 REPL：`bc` 在这里通常接管道，这一点影响不大；但直接连终端时不会逐行回显。
 - 数学库是 `f64` 近似，`scale` 超过约 15 位后与 GNU 不一致；要真正对齐需要把 `e/l/s/a/j` 改成 `BigDecimal` 级数。
 - `random()`、`history` 等 1.07 扩展未做；`%` 在极端 scale 组合下可能与 GNU 的实现细节不同。
 - 输出/诊断是缓冲的，与 GNU 的流式交错输出不同。
-
-## 维护
-
-- 代码在 `overlay/.../shellcmds/bccmd.rs`；新增命令不需要改补丁（见 `docs/shell-commands/README.md` 第 3 步）。

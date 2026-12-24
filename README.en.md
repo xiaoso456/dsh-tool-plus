@@ -18,7 +18,7 @@
 
 </div>
 
-Essential tools enhancement for DeepSeek Harness: bash takes over the shell work PowerShell used to do, alongside structured read, multi-mode edit, write, full-text search and direct image reading. The core is ported from [Oh My Pi](https://github.com/can1357/oh-my-pi); once installed it takes over the official bash / pwsh / file / search tools.
+Essential tools enhancement for DeepSeek Harness: bash takes over the shell work PowerShell used to do, alongside structured read, multi-mode edit, write, full-text search and direct image reading. It can also take over conversation compaction, writing summaries in the background so that long conversations rarely have to wait. The core is ported from [Oh My Pi](https://github.com/can1357/oh-my-pi); once installed it takes over the official bash / pwsh / file / search tools.
 
 > ⚠️ **DSH's "Read Only" and "Workspace Write" permission modes have no effect on this plugin.**
 > Its `bash`, `write`, `edit` and `ast_edit` tools can change files outside the workspace, without asking first.
@@ -33,7 +33,7 @@ Essential tools enhancement for DeepSeek Harness: bash takes over the shell work
 
 - **dsh**: `>=0.3.0-0 <0.4.0-0` (0.3.x only, pre-releases included; interfaces may change)
 - **Node.js** `^24.22.3 || >=26.13.1`
-- **Git Bash** (recommended on Windows): bash itself is built into the plugin; Git Bash adds common programs beyond the built-in commands (such as `git`, `ssh`, `less`)
+- **Git for Windows** (recommended, not required): bash is built into the plugin and does not run on it; once installed, programs beyond the built-in commands (such as `git`, `less`, `chmod`, `split`) are taken from it automatically
 
 ### Web
 
@@ -45,12 +45,14 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 Install from the app's plugin page by entering the package name `@xiaoso/dsh-tool-plus`.
 
+To try the beta, use `@xiaoso/dsh-tool-plus@beta` as the package name.
+
 ## Features
 
 ### Shell
 
 - **bash**: powered by Oh My Pi `omp-shell` (mostly compatible with Bash 5.3 syntax) with built-in `ls`, `grep`, `sed`, `awk`, `perl`, `jq`, `strings` and more — no reliance on system binaries of the same name
-  - Paired with the standalone `dsh-cmds` fallback CLI covering 18 commonly missing utilities (`zip`, `tree`, `bc`, `gzip`/`zstd`/`xz`, `envsubst`, `hexdump`/`hd`, `uuidgen`, `rev`, `free`, etc.) without shadowing user-installed versions ([details](docs/shell-commands/README.md))
+  - Fills in 18 commands such as `zip`, `tree`, `bc`, `gzip`, `xz` and `zstd` when the system lacks them, never shadowing the ones you installed ([list, in Chinese](docs/shell-commands/README.md))
   - The working directory follows `cd` across calls
   - Verbose logs (git/npm/cargo…) are condensed; overlong output keeps only head and tail, with the full content written to disk for later retrieval
   - Long-running commands move to the background
@@ -61,7 +63,7 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
 
 - **read**: precise line-range reading (`:N-M`, `:raw`, multiple ranges)
   - Large code files return a structural summary by default, with details expanded on demand
-  - zip/tar archives, SQLite, notebooks and PDFs read directly
+  - zip/tar archives, SQLite, notebooks, PDFs and Office files (docx / xlsx / pptx) read directly
   - PNG / JPEG / WebP / GIF images read directly and scaled down when oversized
   - Fetches web content (including images embedded in the page); SPA sites are fetched through local browser rendering
 - **write**: creates or overwrites a file
@@ -70,20 +72,23 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
 ### Search
 
 - **grep / glob**: full-text search and filename matching; mtime sorting, context lines and configurable ignore rules
-- **ast_grep / ast_edit** (optional): syntax-tree based structural search and rewrite, enabled in settings
+- **ast_grep / ast_edit** (optional): syntax-tree based structural search and rewrite, enabled in settings; `ast_edit` shows the model a preview first and writes only once it confirms
 
-### Conversation compaction
+### Conversation compaction (optional)
 
-- **Optional, off by default**: turn it on under Settings → Tool Plus → Compaction, and this plugin's two presets, plus any other preset you switched on, compact conversations the Oh My Pi way instead of the official one
-  - Three methods, tried in order: handoff document, separate summary, moving old outputs out
-  - Summaries are written in the background ahead of time and swapped in when needed
-  - When a file is read several times, only the latest read is kept
-  - The trigger point, how much recent content stays, and the summary model are configurable ([details, in Chinese](docs/reference/compaction.md))
+When a long conversation is about to run out of room, the older part is compacted and the conversation goes on, in place of the official compaction. Off by default; turn it on under Settings → Tool Plus → Compaction.
 
-### Settings and presets
+- **Summaries are written in the background**: one is prepared shortly before it is needed and swapped in at the trigger point, so there is usually no wait
+- **Three methods**, tried in order: when one fails the next takes over. Reorder them, or switch any of them off
 
-- **Command panel**: choose, per command, the plugin's built-in, the system program, or an executable of your own
-- **agent presets**: Standard enhanced and PTC (Code Mode)
+  | Method | What it does | Uses a model |
+  |---|---|---|
+  | Handoff document (`handoff`) | The model continues the conversation with a document of goal, progress and next steps | Yes, the session's |
+  | Separate summary (`soft`) | A separate request turns the older conversation into a summary | Yes, your choice |
+  | Move old output out (`shake`) | Old, long tool outputs move to a file, leaving a short note | No |
+
+- **Repeated reads are cleaned up**: when a file is read several times, only the latest read is kept
+- The trigger point, how much recent content stays and how often a failed request is retried are configurable ([details, in Chinese](docs/reference/compaction.md))
 
 ## Usage
 
@@ -106,20 +111,18 @@ All under Settings → Tool Plus:
 
 - **Command panel** (Bash → Commands): lists every command bash can run and where it comes from; point each one at the plugin's built-in, the system program, or an executable you pick. Changes apply to the next shell
 - **Shell init** (Bash → Shell init): a script run each time a shell is created; edit, test-run or reset it
-- **Compaction**: whether this plugin takes over compaction, with which methods, when, and how often a failed request is retried. If a preset still uses the official compaction, this page asks you to choose "Repair" under Presets
+- **Compaction**: applies to the two Tool Plus presets and to the others you switched on. If a preset still uses the official compaction, this page asks you to choose "Repair" under Presets
 
 ## Performance
 
-> **The only meaningful token saving is in Muse standard mode (−18.6%); Muse PTC is flat and both DeepSeek modes are slightly higher, while final context is shorter in all four model/mode combinations.**
+Measured with 0.3.0 betas: the only meaningful token saving is in Muse standard mode (−18.6%); Muse PTC is flat and both DeepSeek modes are slightly higher, while final context is shorter in all four combinations. 0.4 has not been measured yet.
 
-Full tables, forecast chart and within-group comparisons: [Performance and comparison](docs/benchmark/performance.en.md).
+Full tables and within-group comparisons: [Performance and comparison](docs/benchmark/performance.en.md).
 
 ## Notes
 
 - No standalone `pwsh` tool: shell work is handled by the more capable `bash`
-- **bash state**: by default each command gets its own shell and only the working directory follows `cd`; set `autoBackgroundMs` to `0` to share one persistent shell, where exported variables, aliases and shell functions carry over. The change applies immediately — the description the model sees is rewritten with it, no restart.
-- Presets showing "failed to load": the plugin is too old (0.1.19 or earlier), upgrade it; if the official presets changed after that, click "Update" under Settings → Tool Plus → Global → Presets
-- `~/.dsh/.agent-presets` is where older versions of DSH kept presets; the current DSH no longer reads it. Before deleting it, check whether it holds presets you wrote yourself
+- **bash state**: by default each command gets its own shell and only the working directory follows `cd`; set "Auto-background threshold" under Bash → Behavior to `0` to share one persistent shell, where exported variables, aliases and shell functions carry over; the cost is that long commands no longer move to the background (in PTC mode they are ended at the `run_code` time limit, 120 s by default). The change applies immediately — the description the model sees is rewritten with it, no restart.
 - Pointed a command at the wrong program in the command panel: change it back there, or delete `$DSH_HOME/tool-plus/commands.json` to return to the defaults
 
 **Safe rm sends deleted files to the system trash.** Where they land, and whether you can see them:

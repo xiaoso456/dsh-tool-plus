@@ -1,24 +1,8 @@
 # rev
 
-| 项 | 内容 |
-|---|---|
-| 一句话定位 | 逐行反转字符顺序（默认 UTF-8 按字符，非法序列按字节），支持 NUL 分行 |
-| 实现层 | 内建命令（brush + pi-builtins） |
-| 上游来源 | util-linux 的 `rev`（2.43 手册语义：characterwise，`-0` 用 NUL 分行）；**Windows 上完全缺失**（Git Bash 不提供） |
-| 实现位置 | `vendor/oh-my-pi/overlay/crates/pi-builtins/src/shellcmds/revcmd.rs`（266 行，含 7 个单测 + 2 个 ignored 探针） |
-| 接入方式 | 统一接线补丁 `vendor/oh-my-pi/patches/0001-shell-commands.patch` 提供的 `util.shellcmds` feature；本命令在 overlay 的 `shellcmds.rs` 里加一行注册 |
-| 依赖 | 无（只用标准库） |
-| 测试 | 7 个单测：ASCII/空行/无尾换行、NUL 分行、UTF-8 与非法字节、文件与 stdin、缺文件继续、帮助/版本、真实 shell |
+逐行反转字符顺序。行为对照 util-linux。
 
-## 为什么自研
-
-`command -v rev` 在 Windows 的 brush shell 里为空。它常被用来反转路径、倒序查看流水、生成回文类测试数据；逻辑只有「按分隔符切行 + 反转 + 原样输出」，用标准库几十行就能完成，不值得引入外部依赖。
-
-## 实现规模
-
-| 文件 | 职责 |
-|---|---|
-| `revcmd.rs` | 参数解析、按分隔符切分、UTF-8/字节反转、多文件与错误处理、7 个单测、性能与差分探针 |
+代码：[`crates/dsh-cmds/src/cmds/revcmd.rs`](../../crates/dsh-cmds/src/cmds/revcmd.rs)
 
 ## 能力面
 
@@ -48,28 +32,8 @@
 - 文件读取用 `std::fs::read`，路径先经 `host.resolve()` 解析到当前工作目录。
 - 输出一次性 `BufWriter` 写出，避免逐行 flush。
 
-## 测试与验证
-
-- `cargo test -p pi-builtins revcmd` → 7 通过，2 个 ignored 探针。
-- 覆盖：多行/空行/末行无换行、NUL 分隔（含末尾 NUL）、中文按字符反转、非法 UTF-8 按字节反转、文件与 stdin、缺文件继续且退出码 1、帮助/版本、真实 shell 管道。
-- 差分（2026-11-14）：8,388,643 字节纯 ASCII 文本，与 BusyBox v1.39.0 的 `rev` 输出**逐字节相同**（BusyBox 是字节级实现；本语料不含多字节字符，因此该对比同时验证了分隔与末尾行为）。
-- 性能基线（2026-11-14，纯 ASCII 语料）：环境：Windows 10.0.28000 / i7-12700H / 40 GB，`--profile local` 优化构建，单线程。每项先跑 1 次（记为首次，未清系统文件缓存），再跑 5 次取中位数；本实现只计 `run()` 壁钟（不含进程启动），参考实现用 Node `spawnSync` 计时（含进程启动与 applet 分发）。CPU/IO 未单独分离，只报壁钟。
-
-| 场景 | 本实现 | BusyBox rev | 输出字节 |
-|---|---|---|---|
-| 8 MiB 文本大文件 | **36.9 ms** | 114.1 ms | 8,388,643 |
-| 300 × 4 KiB 文本小文件 | **36.2 ms** | 115.6 ms | 1,239,575 |
-
-  首次运行：本实现 33.0 ms / 参考 114.6 ms（大文件）。两种场景的输出字节数都与参考一致。
-
 ## 局限
 
 - 整文件读入内存：反转 1 GiB 无换行文件会占用约 1 GiB 内存（util-linux 的整行缓冲在无换行时同样会很大）。
 - 固定 UTF-8，不随 locale 切换；在非 UTF-8 编码的文本上会退化为字节反转（不损坏数据，但显示顺序不是“字符”顺序）。
 - 不支持无分隔符时的流式处理，也没有 `--` 之外的额外选项（util-linux 也只有 `-0/-h/-V`）。
-- **分发**：随 addon 注册，但 native 平台包/loader 尚未接线。真实 addon 已用 `PI_NATIVES_DIR` 通道验证加载（24/24 全过），但 e2e 场景未单列 rev 断言；命令本身由真实 shell 单测覆盖。
-
-## 维护
-
-- 升上游 pin 后重跑 `pnpm vendor:apply` / `pnpm vendor:check`，确认聚合补丁仍能应用。
-- 删除条件：上游 pi-builtins 自带 rev，或 Windows 的 Git Bash 开始提供可用的 `rev`。

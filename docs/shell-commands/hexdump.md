@@ -1,24 +1,8 @@
 # hexdump
 
-| 项 | 内容 |
-|---|---|
-| 一句话定位 | 以十六进制/八进制/十进制/ASCII 固定版式查看二进制内容，支持跳过、限长、去重折叠 |
-| 实现层 | 内建命令（brush + pi-builtins） |
-| 上游来源 | util-linux 的 `hexdump`（2.41 手册语义）；**Windows 上完全缺失**（Git Bash 既没有 hexdump 也没有等价的 od 之外工具） |
-| 实现位置 | `vendor/oh-my-pi/overlay/crates/pi-builtins/src/shellcmds/hexdumpcmd.rs`（794 行，含 10 个单测 + 2 个 ignored 探针） |
-| 接入方式 | 统一接线补丁 `vendor/oh-my-pi/patches/0001-shell-commands.patch` 提供的 `util.shellcmds` feature；本命令在 overlay 的 `shellcmds.rs` 里注册 `hexdump` 与 `hd` 两个名字 |
-| 依赖 | 无（只用标准库） |
-| 测试 | 10 个单测：7 种固定版式、`hd` 隐含 `-C`、折叠、跳过/限长、大小后缀、拒绝路径、真实 shell |
+以十六进制、八进制、十进制或字符查看二进制内容。`hd` 等于 `hexdump -C`。行为对照 util-linux 2.41。
 
-## 为什么自研
-
-`command -v hexdump` 在 Windows 的 brush shell 里为空。看文件头、定位协议字段、确认 UTF-8 字节、排查二进制差异都靠它；Git Bash 只有 `od`/`xxd`，前者版式不直观，后者是外部 exe。固定版式本质是逐字节格式化，不需要任何外部库。
-
-## 实现规模
-
-| 文件 | 职责 |
-|---|---|
-| `hexdumpcmd.rs` | 参数解析、版式枚举、大小后缀解析、8 种渲染器、折叠与窗口切片、单测与探针 |
+代码：[`crates/dsh-cmds/src/cmds/hexdumpcmd.rs`](../../crates/dsh-cmds/src/cmds/hexdumpcmd.rs)
 
 ## 能力面
 
@@ -63,29 +47,8 @@
 - 两字节单元按小端组合，再分别以 `%04x`/`%05d`/`%06o` 格式化，缺字段用等宽空格补齐，保证列对齐。
 - `-c` 的控制字符名与八进制回退集中在一个 `char_name()`，避免 8 个渲染器各自复制。
 
-## 测试与验证
-
-- `cargo test -p pi-builtins hexdumpcmd` → 10 通过，2 个 ignored 探针。
-- 覆盖：8 种版式的完整/部分最后一行、`*` 折叠与 `-v`、`-s`/`-n`、`hd` 默认与显式版式覆盖、大小后缀与非法值、`-e`/`-L` 拒绝理由、文件与 stdin、真实 shell 管道。
-- 差分（2026-11-14）：8 MiB 伪随机混合语料，`-v` 下 default/`-b`/`-c`/`-C`/`-d`/`-o`/`-x` 七种输出与 BusyBox v1.39.0 **逐字节相同**（`-C` 输出 41,418,761 字节；其余版式 25–41 MB）。
-- 性能基线（2026-11-14，`-C`）。环境：Windows 10.0.28000 / i7-12700H / 40 GB，`--profile local` 优化构建，单线程。每项先跑 1 次（记为首次，未清系统文件缓存），再跑 5 次取中位数；本实现只计 `run()` 壁钟（不含进程启动），参考实现用 Node `spawnSync` 计时（含进程启动与 applet 分发）。CPU/IO 未单独分离，只报壁钟。
-
-| 场景 | 本实现 | BusyBox hexdump | 输出字节 |
-|---|---|---|---|
-| 8 MiB 混合大文件 | **332.2 ms** | 2,508.9 ms | 41,418,761 |
-| 300 × 4 KiB 小文件 | **68.9 ms** | 453.6 ms | 6,067,209 |
-
-  首次运行：本实现 317.9 ms / 参考 2,620.6 ms（大文件）。两种场景的输出字节数都与参考一致。
-
 ## 局限
 
 - `-e`/`-f` 格式语言与 `-L` 颜色不支持（理由见上）；需要自定义格式时只能用固定版式组合。
 - 整文件读入内存后渲染：8 MiB 生成 41 MB 输出字符串，超大文件（数百 MB）会同时占用输入与输出内存；流式输出是后续可做的优化。
 - 偏移宽度固定为 7 位（`-C` 为 8 位），超过 16 MiB 后按实际位数自然加宽，与参考实现一致。
-- **分发**：随 addon 注册，但 native 平台包/loader 尚未接线。真实 addon 已用 `PI_NATIVES_DIR` 通道验证加载（24/24 全过），但 e2e 场景未单列 hexdump 断言；命令本身由真实 shell 单测覆盖。
-
-## 维护
-
-- 升上游 pin 后重跑 `pnpm vendor:apply` / `pnpm vendor:check`，确认聚合补丁仍能应用。
-- 若将来实现 `-e`，应把格式解析拆成独立模块并补一整套转换字符的差分用例；不要塞进现有渲染器。
-- 删除条件：上游 pi-builtins 自带 hexdump，或 Windows 的 Git Bash 开始提供可用的 `hexdump`。

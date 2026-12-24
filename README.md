@@ -18,7 +18,7 @@
 
 </div>
 
-DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell 场景，并提供结构化 read、多模式 edit、write、全文搜索与图像直读。内核移植自 [Oh My Pi](https://github.com/can1357/oh-my-pi)，安装后自动接管官方的 bash / pwsh / 文件 / 搜索工具。
+DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell 场景，并提供结构化 read、多模式 edit、write、全文搜索与图像直读；还能接管对话压缩，在后台提前写好摘要，长对话一般不用停下来等。内核移植自 [Oh My Pi](https://github.com/can1357/oh-my-pi)，安装后自动接管官方的 bash / pwsh / 文件 / 搜索工具。
 
 > ⚠️ **DSH 的「仅可查看」和「工作区内修改」对本插件不生效。**
 > 本插件的 `bash`、`write`、`edit`、`ast_edit` 都能修改工作区以外的文件，也不会先弹出确认。
@@ -33,7 +33,7 @@ DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell �
 
 - **dsh**：`>=0.3.0-0 <0.4.0-0`（限 0.3.x，含 pre-release；接口可能变动）
 - **Node.js** `^24.22.3 || >=26.13.1`
-- **Git Bash**（Windows 推荐）：bash 本身由插件内置，Git Bash 用于补充内置命令之外的常见程序（如 `git`、`ssh`、`less` 等）
+- **Git for Windows**（推荐，非必需）：bash 由插件内置，不靠它运行；装了以后，内置命令之外的程序（如 `git`、`less`、`chmod`、`split`）会自动用它带的
 
 ### Web 端
 
@@ -45,11 +45,14 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 在插件页输入包名 `@xiaoso/dsh-tool-plus` 安装。
 
+想试用测试版，把包名换成 `@xiaoso/dsh-tool-plus@beta`。
+
 ## 功能特性
 
 ### Shell
 
-- **bash**：基于 Oh My Pi `omp-shell`（兼容大部分 Bash 5.3 语法），内置 `ls`、`grep`、`sed`、`awk`、`perl`、`jq`、`strings` 等常用工具，不依赖系统里的同名程序；并配套独立 `dsh-cmds` 兜底 CLI（在系统缺失时自动补齐 `zip`、`tree`、`bc`、`gzip`/`zstd`/`xz`、`envsubst`、`hexdump`/`hd`、`uuidgen`、`rev`、`free` 等 18 条常用命令，不覆盖用户自装版本）
+- **bash**：基于 Oh My Pi `omp-shell`（兼容大部分 Bash 5.3 语法），内置 `ls`、`grep`、`sed`、`awk`、`perl`、`jq`、`strings` 等常用工具，不依赖系统里的同名程序
+  - 系统没有 `zip`、`tree`、`bc`、`gzip`、`xz`、`zstd` 等 18 条命令时自动补上，不覆盖你自己装的（[清单](docs/shell-commands/README.md)）
   - 工作目录跟随 `cd` 跨调用保持
   - 冗长日志（git/npm/cargo…）自动压缩；超长输出只留头尾，完整内容落盘可回读
   - 长命令自动转后台
@@ -60,7 +63,7 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 - **read**：按行区间读（`:N-M`、`:raw`、多区间）
   - 大代码文件默认给结构摘要，细节按需展开
-  - zip/tar、SQLite、notebook、PDF 直接读
+  - zip/tar、SQLite、notebook、PDF、Office（docx / xlsx / pptx）直接读
   - PNG / JPEG / WebP / GIF 图片直读，超大图自动缩放
   - 可抓网页（含页内图片），SPA 站点改用本机浏览器渲染后再抓
 - **write**：新建或覆盖文件
@@ -69,20 +72,23 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 ### 搜索
 
 - **grep / glob**：全文搜索与文件名匹配；mtime 排序、上下文行、忽略规则可配置
-- **ast_grep / ast_edit**（可选）：基于语法树的结构化搜索与重写，设置里开启
+- **ast_grep / ast_edit**（可选）：基于语法树的结构化搜索与重写，设置里开启；`ast_edit` 先给模型看预览，确认后才写入
 
-### 对话压缩
+### 对话压缩（可选）
 
-- **可选，默认关闭**：在 设置 → Tool Plus → 压缩 打开后，本插件的两个预设和你打开了开关的其他预设改用 Oh My Pi 的压缩方式，代替官方压缩
-  - 三种方法按顺序尝试：交接文档、独立摘要、移出旧输出
-  - 摘要在后台提前写好，到点直接换上
-  - 同一个文件读过多次时，只保留最新一次的内容
-  - 触发位置、保留多少最近内容、写摘要的模型都可以改（[说明](docs/reference/compaction.md)）
+长对话快放不下时，把较早的内容压缩掉再接着聊，代替官方压缩。默认关闭，在 设置 → Tool Plus → 压缩 打开。
 
-### 设置与预设
+- **后台写摘要，对话接着走**：快到触发位置时先在后台写好，到点直接换上，一般不用停下来等
+- **三种方法**按顺序尝试，前一个失败就用下一个；顺序可调，也可以单独关掉
 
-- **命令面板**：逐条指定每个命令用插件内建、系统程序，还是你自选的可执行文件
-- **agent 预设**：标准增强版 / PTC（Code Mode）两套
+  | 方法 | 做法 | 调用模型 |
+  |---|---|---|
+  | 交接文档（`handoff`） | 模型接着当前对话，写一份目标、进展和下一步 | 是，当前会话的模型 |
+  | 独立摘要（`soft`） | 另发请求，把较早的对话写成摘要 | 是，可单独指定 |
+  | 移出旧输出（`shake`） | 旧的长工具输出移到文件，对话里只留简短说明 | 否 |
+
+- **清理重复读取**：同一个文件读过多次时，只保留最新一次的内容
+- 触发位置、保留多少最近内容、失败后重试几次都可以改（[说明](docs/reference/compaction.md)）
 
 ## 使用
 
@@ -105,20 +111,18 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 - **命令面板**（Bash → 命令）：列出 bash 里能跑的每条命令及其来源，可逐条改用插件内建、系统程序或自选的可执行文件；改完对新开的 shell 生效
 - **Shell 初始化**（Bash → Shell 初始化）：每次创建 shell 时执行的脚本，可编辑、试运行、恢复默认
-- **压缩**：选择是否接管对话压缩，用哪些方法、什么时候触发，以及失败后重试几次。有预设还在用官方压缩时，这里会提示到「预设」里点「修复」
+- **压缩**：对两个 Tool Plus 预设和你打开了开关的其他预设生效；有预设还在用官方压缩时，这里会提示到「预设」里点「修复」
 
 ## 性能
 
-> **明显的 token 收益只在 Muse 标准模式（−18.6%）；Muse PTC 持平，DeepSeek 标准/PTC 略升；这四种组合的结束上下文都更短。**
+用 0.3.0 测试版实测：明显的 token 收益只在 Muse 标准模式（−18.6%）；Muse PTC 持平，DeepSeek 标准/PTC 略升；四种组合的结束上下文都更短。0.4 尚未重测。
 
-完整表格、预测图与组内对比见 [性能与对比](docs/benchmark/performance.md)。
+完整表格与组内对比见 [性能与对比](docs/benchmark/performance.md)。
 
 ## 注意事项
 
 - 不提供单独的 `pwsh` 工具：shell 场景由功能更全的 `bash` 统一承担
-- **bash 的状态保持**：默认每条命令单独开 Shell，只有工作目录跟随 `cd`；把 `autoBackgroundMs` 设为 `0` 后共用一个持久 Shell，`export` 的变量、别名与函数都跨调用保留。改完立即生效，工具给模型的说明会同步改写，不用重启
-- 预设显示「加载失败」：插件版本太旧（0.1.19 及以前），升级即可；升级后官方又改过预设的话，在 设置 → Tool Plus → 全局 → 预设 点「更新」
-- `~/.dsh/.agent-presets` 是旧版 DSH 放预设的目录，现在的 DSH 不再读它。删除前先看看里面有没有你自己写的预设
+- **bash 的状态保持**：默认每条命令单独开 Shell，只有工作目录跟随 `cd`；把 Bash → 行为 里的「自动后台阈值」设为 `0` 后共用一个持久 Shell，`export` 的变量、别名与函数都跨调用保留，代价是长命令不再自动转后台（PTC 模式下超过 `run_code` 的时限会被终止，默认 120 秒）。改完立即生效，工具给模型的说明会同步改写，不用重启
 - 命令面板里把某条命令指错了：在同一处改回来，或删掉 `$DSH_HOME/tool-plus/commands.json` 回到默认
 
 **安全 rm 删掉的文件进系统回收站**，各平台的落点与可见性：
