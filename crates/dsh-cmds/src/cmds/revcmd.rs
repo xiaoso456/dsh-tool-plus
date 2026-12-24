@@ -116,8 +116,7 @@ fn app() -> Command {
 		.arg(
 			Arg::new("FILE")
 				.num_args(0..)
-				.value_name("FILE")
-				.allow_hyphen_values(true),
+				.value_name("FILE"),
 		)
 }
 
