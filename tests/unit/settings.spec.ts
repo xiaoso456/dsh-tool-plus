@@ -63,6 +63,7 @@ describe('resolveConfig', () => {
     // 0 means no cap; a model name may contain slashes of its own.
     expect(compaction.soft).toEqual({ outputMaxChars: Infinity, includeThinking: true, model: { provider: 'router', model: 'vendor/model-1' } })
     expect(resolveConfig({ compactionMethods: [] }).compaction.methods).toEqual([])
+    expect([undefined, 0, 3, 2.5, -1, 99].map(count => resolveConfig({ compactionRetryCount: count }).compaction.retries)).toEqual([5, 0, 3, 2, 0, 10])
     expect(resolveConfig({}).compaction.soft.model).toBeUndefined()
   })
 })

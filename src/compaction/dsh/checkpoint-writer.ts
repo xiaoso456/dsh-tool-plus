@@ -65,7 +65,7 @@ async function writeSoft(job: CheckpointJob, calls: CheckpointCalls, signal: Abo
 
 export async function writeCheckpoint(method: WritingMethodId, job: CheckpointJob, signal: AbortSignal): Promise<Checkpoint> {
   const { ctx, session, settings, live, conversation, promptTokens, firstKept } = job
-  const calls = new CheckpointCalls(ctx, session)
+  const calls = new CheckpointCalls(ctx, session, settings.retries)
   const complete = (text: string): string => withFileList(text, callsBefore(session, firstKept))
   if (method === 'soft') return calls.checkpoint(complete(await writeSoft(job, calls, signal)))
   const document = await writeHandoff(await calls.conversation(live, conversation, promptTokens, signal), settings.handoffTimeoutSeconds, signal)

@@ -47,6 +47,15 @@
 
 没有答错的，漏掉的都回答「不知道」。`shake` 漏的几乎都是工具输出里的数值，原文在文件里，这次测试不允许模型去读。样本小，只用来看各方法的差别。设置页「压缩方法」旁的对比表只写快慢和多少，依据是这组数字；重测后如果次序变了，那张表也要改。
 
+### 重试
+
+`handoff` 和 `soft` 的请求失败后，会用同一个请求再试，次数在「重试次数」里设，默认 5 次，填 0 关闭。后台预生成和 `/compact` 也一样。
+
+- **会重试**：断网、限流、服务器出错、回答为空等，也就是 DSH 自己认为值得重试的错误（`RETRY_CODE_CHOICES`）。
+- **不重试**：请求超时、内容过长、密钥无效、请求本身有误，直接换下一个模型或方法。
+- **等待**：从约 0.5 秒起翻倍，最长 8 秒。服务商要求等更久时照它的；超过 30 秒就不等了。
+- 「交接文档超时」算的是总时间，重试也在里面。
+
 ## 什么时候压缩
 
 每一步请求之前检查。上下文超过触发位置就压缩，目标是降到触发位置的 80% 以下，免得马上又触发。
@@ -79,6 +88,7 @@
 - `soft` 默认把工具输出完整交给模型，上游每条只取 2,000 字符。可以在设置里改。一轮对话的开头太长、一次放不下时，仍按 2,000 字符截断，截掉的部分存到文件。
 - 没有把交接文档另存成文件的选项，上游有，默认关闭。文档本来就在会话日志里。
 - 触发位置默认是 420,000 token，上游默认是窗口减去 15%。窗口装不下 420,000 时两者相同。
+- 重试次数是一个设置，对所有压缩请求都一样，默认 5 次，和 DSH 主对话的默认值相同。上游分两种：`handoff` 和手动压缩固定重试 2 次，自动写的 `soft` 跟随全局重试设置，默认 10 次。
 - 不提供 `snapcompact`、`spotlight`、`smolscan` 和服务商自带的远程压缩，也没有上游为了省缓存、在长时间等待工具时提前压缩的功能。
 
 ## 代码在哪里
@@ -89,6 +99,7 @@ src/compaction/core/   规则和提示词，不认识 DSH
   limits.ts            触发位置、保留量、提前量
   prepare.ts           从哪里切开
   handoff.ts soft.ts shake.ts
+  retry.ts             失败后再试一次的规则
 src/compaction/dsh/    接宿主
   engine.ts            继承官方引擎，决定何时压缩、按什么顺序
   checkpoint-writer.ts 按方法写出一份摘要
@@ -98,4 +109,4 @@ src/compaction/dsh/    接宿主
   settings-service.ts  两端共用的设置入口
 ```
 
-上游的 `compaction.ts` 没有直接引用：它会带进整个模型供应商目录，产物要多出 6 MB 以上，所以用到的函数是移植过来的。升级上游时要对照这几处：`compaction.ts`、`messages.ts`、`shake.ts`、`pruning.ts`，以及 `packages/coding-agent/src/session/session-maintenance.ts`。
+上游的 `compaction.ts` 没有直接引用：它会带进整个模型供应商目录，产物要多出 6 MB 以上，所以用到的函数是移植过来的。升级上游时要对照这几处：`compaction.ts`、`messages.ts`、`shake.ts`、`pruning.ts`、`packages/ai/src/oneshot-retry.ts`，以及 `packages/coding-agent/src/session/session-maintenance.ts`。

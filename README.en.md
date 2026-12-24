@@ -104,7 +104,7 @@ All under Settings → Tool Plus:
 
 - **Command panel** (Bash → Commands): lists every command bash can run and where it comes from; point each one at the plugin's built-in, the system program, or an executable you pick. Changes apply to the next shell
 - **Shell init** (Bash → Shell init): a script run each time a shell is created; edit, test-run or reset it
-- **Compaction**: whether this plugin takes over compaction, with which methods and when. If a preset still uses the official compaction, this page asks you to choose "Repair" under Presets
+- **Compaction**: whether this plugin takes over compaction, with which methods, when, and how often a failed request is retried. If a preset still uses the official compaction, this page asks you to choose "Repair" under Presets
 
 ## Performance
 

@@ -5,7 +5,7 @@
  */
 
 import { useId, useState, type ReactNode } from 'react'
-import type { ToolPlusComparison, ToolPlusSelectOption } from '../config/fields.ts'
+import type { ToolPlusComparison, ToolPlusField, ToolPlusSelectOption } from '../config/fields.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
 import { ControlButton, CONTROLS_CSS, ERROR_TEXT, HINT_TEXT, Switch } from './controls.tsx'
 import { useInputModality, useStylesheet } from './dom.ts'
@@ -31,6 +31,8 @@ export interface NumberControl extends ControlBase {
   /** What a blank box falls back to, shown as the placeholder. */
   placeholder: string
   invalid: boolean
+  /** The whole numbers the field takes, when it does not take every number. */
+  wholeBetween?: ToolPlusField['wholeBetween']
 }
 
 export interface ToggleControl extends ControlBase {
@@ -226,6 +228,14 @@ function RowTitle(props: {
   )
 }
 
+/** What to type instead, for a number the field cannot take. */
+function numberProblem(t: (key: BashPlusLocaleKey) => string, { invalid, wholeBetween }: NumberControl): string | undefined {
+  if (!invalid) return undefined
+  return wholeBetween === undefined
+    ? t('invalidNumber')
+    : t('invalidWholeNumber').replace('{min}', String(wholeBetween[0])).replace('{max}', String(wholeBetween[1]))
+}
+
 /**
  * Number row: same left-text / right-control anatomy as toggle and select
  * rows, with the input right-aligned at a fixed width. The title is wired to
@@ -243,14 +253,15 @@ export function NumberRow(props: {
   const { t, control, disabled, onEdit, onReset } = props
   const inputId = useId()
   const descId = useId()
+  const problem = numberProblem(t, control)
   return (
     <div className="tp-row">
-      <RowText hint={control.invalid ? t('invalidNumber') : t(control.hintKey)} hintId={descId} problem={control.invalid}>
+      <RowText hint={problem ?? t(control.hintKey)} hintId={descId} problem={control.invalid}>
         <RowTitle t={t} labelKey={control.labelKey} tipKey={control.tipKey} htmlFor={inputId} />
         <RowBadges t={t} overridden={control.overridden} disabled={disabled} onReset={() => onReset(control.field)} />
       </RowText>
       {/* Announced on its own: the hint above is no live region. */}
-      <span className="tp-srOnly" aria-live="polite">{control.invalid ? t('invalidNumber') : ''}</span>
+      <span className="tp-srOnly" aria-live="polite">{problem}</span>
       {/*
         A text box, not `type="number"`: the native control rejects partial
         input (".", "1e", "-") by reporting an empty value, which used to look

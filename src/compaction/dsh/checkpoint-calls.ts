@@ -5,9 +5,10 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage, LlmError, RETRY_CODE_CHOICES } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, LlmResolvedModelInfo, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
+import { withRetry } from '../core/retry.ts'
 import { PromptTooLong, type LiveConversation, type SummaryModel } from '../core/summary-model.ts'
 import type { Checkpoint, ModelRoute } from './types.ts'
 
@@ -16,6 +17,14 @@ interface ModelCall extends ModelRoute {
   readonly output: ContentBlock[]
   readonly usage?: TokenUsage
 }
+
+type ModelRequest = Omit<GenerateOptions, 'sessionId' | 'purpose' | 'signal'> & { maxTokens: number }
+
+/**
+ * What the host counts as worth sending again. A request that ran out of time
+ * is not: upstream goes on to the next model instead of waiting as long again.
+ */
+const MAY_PASS: ReadonlySet<string> = new Set(RETRY_CODE_CHOICES.filter(code => code !== 'TIMEOUT'))
 
 function sumUsage(calls: readonly ModelCall[]): TokenUsage | undefined {
   const all = calls.flatMap(({ usage }) => usage === undefined ? [] : [usage])
@@ -39,7 +48,8 @@ function failureOf(error: unknown): unknown {
 export class CheckpointCalls {
   private readonly calls: ModelCall[] = []
 
-  constructor(private readonly ctx: Context, private readonly session: Session) {}
+  /** @param retries - how often one request is sent again after a failure that may pass. */
+  constructor(private readonly ctx: Context, private readonly session: Session, private readonly retries: number) {}
 
   /** A model to ask outside the conversation. */
   async model(route: ModelRoute, signal: AbortSignal): Promise<SummaryModel> {
@@ -80,7 +90,19 @@ export class CheckpointCalls {
     return reasoningEffort !== undefined && reasoning?.efforts.some(({ id }) => id === reasoningEffort) === true ? { reasoningEffort } : {}
   }
 
-  private async call(options: Omit<GenerateOptions, 'sessionId' | 'purpose' | 'signal'> & { maxTokens: number }, signal: AbortSignal): Promise<string> {
+  private call(request: ModelRequest, signal: AbortSignal): Promise<string> {
+    return withRetry(() => this.send(request, signal), {
+      retries: this.retries,
+      mayPass: error => error instanceof LlmError && MAY_PASS.has(error.failure.code)
+        ? { retryAfterMs: error.failure.providerRetryAfterMs }
+        : undefined,
+      onRetry: (error, retry, waitMs) => {
+        this.ctx.logger.warn(`compaction: ${request.provider}/${request.model} failed, retry ${retry} of ${this.retries} in ${(waitMs / 1_000).toFixed(1)}s: ${String(error)}`)
+      },
+    }, signal)
+  }
+
+  private async send(options: ModelRequest, signal: AbortSignal): Promise<string> {
     const assembler = new BlockAssembler()
     try {
       for await (const chunk of this.ctx.llm.stream({ ...options, sessionId: this.session.id, purpose: 'compaction', signal })) assembler.push(chunk)

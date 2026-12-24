@@ -68,6 +68,8 @@ export interface ToolPlusField {
   hintKey: BashPlusLocaleKey
   /** Optional hover/focus explanation rendered behind an info icon. */
   tipKey?: BashPlusLocaleKey
+  /** `number` fields: only whole numbers from the first to the second make sense. */
+  wholeBetween?: readonly [min: number, max: number]
   /** `order` fields: a table of the options in place of the text behind the info icon. */
   comparison?: ToolPlusComparison
   /** Group id (a Bash subgroup or the whole-tool group); order = render order. */
@@ -278,6 +280,8 @@ const FIELDS = [
   { name: 'compactionDropSupersededReads', kind: 'boolean', default: true, labelKey: 'compactionDropSupersededReads', hintKey: 'compactionDropSupersededReadsHint', tipKey: 'compactionDropSupersededReadsTip', group: 'compactionKeep', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },
   // 0 = 用 OMP 的公式（触发位置的 1/8，夹在 8192 到 32000 之间）；OMP 自己没有把它做成设置。
   { name: 'compactionWriteAheadTokens', kind: 'number', default: 0, labelKey: 'compactionWriteAheadTokens', hintKey: 'compactionWriteAheadTokensHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionWriteAhead' } },
+  // 上游没有单独的数：交接文档和手动压缩固定重试 2 次，自动写摘要跟随全局的 10 次。这里合成一个，默认取 DSH 主对话的 5 次。
+  { name: 'compactionRetryCount', kind: 'number', default: 5, wholeBetween: [0, 10], labelKey: 'compactionRetryCount', hintKey: 'compactionRetryCountHint', tipKey: 'compactionRetryCountTip', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },
   // 0 = 不限时（上游默认）。
   { name: 'compactionHandoffTimeoutSeconds', kind: 'number', default: 0, labelKey: 'compactionHandoffTimeoutSeconds', hintKey: 'compactionHandoffTimeoutSecondsHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresOption: { field: 'compactionMethods', value: 'handoff' } } },
   // 下面三项只有 soft 读。输出上限 0 = 不截断（用户拍板；上游写死 2000 字符）；摘要长度的默认值就是上游的。

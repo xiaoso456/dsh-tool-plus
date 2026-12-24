@@ -77,7 +77,9 @@ export interface CompactionConfig {
   readonly writeAheadTokens: number
   /** Drop a read once a newer read of the same file replaced it. */
   readonly dropSupersededReads: boolean
-  /** How long one handoff may take; 0 sets no limit. */
+  /** How often a request to the model is sent again after a failure that may pass. */
+  readonly retries: number
+  /** How long one handoff may take, retries included; 0 sets no limit. */
   readonly handoffTimeoutSeconds: number
   /** Length of a separate summary; 0 takes upstream's. */
   readonly summaryMaxTokens: number
@@ -135,15 +137,20 @@ function modelRoute(value: string): { provider: string; model: string } | undefi
 /** What the Loader hands `apply`: one stable reference per field, read through `.get()`. */
 export type LiveConfig = { [K in keyof ToolPlusSettings]: Volatile<ToolPlusSettings[K]> }
 
+/** The nearest value a field allows: a file edited by hand can hold any number. */
+function withinBounds(value: unknown, bounds: ToolPlusField['wholeBetween']): unknown {
+  return bounds === undefined || typeof value !== 'number' ? value : Math.min(bounds[1], Math.max(bounds[0], Math.trunc(value)))
+}
+
 /**
- * Fill in defaults and translate retired values.
+ * Fill in defaults, translate retired values and keep numbers within their bounds.
  * @param input - the entry's live config, or a plain (possibly partial) document.
  */
 export function resolveConfig(input: Config | LiveConfig): RuntimeConfig {
   const given = input as Record<string, unknown>
-  const settings = Object.fromEntries(TOOL_PLUS_SETTING_FIELDS.map(({ name, default: fallback, retired }) => {
+  const settings = Object.fromEntries(TOOL_PLUS_SETTING_FIELDS.map(({ name, default: fallback, retired, wholeBetween }) => {
     const value = isLiveField(given[name]) ? given[name].get() : given[name]
-    return [name, value == null ? fallback : retired?.[String(value)] ?? value]
+    return [name, value == null ? fallback : retired?.[String(value)] ?? withinBounds(value, wholeBetween)]
   })) as ToolPlusSettings
   return {
     ...settings,
@@ -170,6 +177,7 @@ export function resolveConfig(input: Config | LiveConfig): RuntimeConfig {
       writeAhead: settings.compactionWriteAhead,
       writeAheadTokens: settings.compactionWriteAheadTokens,
       dropSupersededReads: settings.compactionDropSupersededReads,
+      retries: settings.compactionRetryCount,
       handoffTimeoutSeconds: settings.compactionHandoffTimeoutSeconds,
       summaryMaxTokens: settings.compactionSummaryMaxTokens,
       soft: {

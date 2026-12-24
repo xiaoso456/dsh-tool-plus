@@ -1,14 +1,18 @@
 /** The compaction rules taken over from oh-my-pi, on plain messages and a scripted model. */
-import { describe, expect, it } from 'vitest'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { withFileList } from '../../src/compaction/core/file-list.ts'
 import { writeHandoff } from '../../src/compaction/core/handoff.ts'
 import { fixedThreshold, percentThreshold, resolveLimits, type LimitOptions } from '../../src/compaction/core/limits.ts'
 import { prepareCompaction, type Preparation } from '../../src/compaction/core/prepare.ts'
+import { withRetry } from '../../src/compaction/core/retry.ts'
 import { shakeToolResults, type ShakeHost } from '../../src/compaction/core/shake.ts'
 import { summarize, type SoftOptions } from '../../src/compaction/core/soft.ts'
 import { PromptTooLong, type LiveConversation, type SummaryModel } from '../../src/compaction/core/summary-model.ts'
 import { countMessage } from '../../src/compaction/core/tokens.ts'
 import { DEFAULT_SHAKE_CONFIG, RESCUE_SHAKE_CONFIG, type AgentMessage, type SessionMessageEntry } from '../../src/compaction/core/upstream.ts'
+
+vi.mock(import('node:timers/promises'), async original => ({ ...await original(), setTimeout: vi.fn() as never }))
 
 const never = new AbortController().signal
 const lines = (label: string, count: number): string => Array.from({ length: count }, (_, line) => `${label} says something of its own on line ${line}`).join('\n')
@@ -215,6 +219,54 @@ describe('handoff', () => {
   it('gives up after its time limit, as a failure and not a cancellation', async () => {
     const slow = conversation({ continueWith: (_instruction, _maxTokens, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason as Error) }) }) })
     await expect(writeHandoff(slow, 0.02, never)).rejects.toThrow(/longer than/)
+  })
+})
+
+describe('retry', () => {
+  beforeEach(() => { vi.mocked(sleep).mockReset().mockResolvedValue(undefined) })
+
+  /** Send a request that fails `failures` times, and say how long each wait was. */
+  const outcome = async (failures: number, retries: number, retryAfterMs?: number, mayPass = true) => {
+    const waits: number[] = []
+    let sent = 0
+    const result = await withRetry(async () => {
+      sent += 1
+      if (sent <= failures) throw new Error(`failure ${sent}`)
+      return 'answer'
+    }, { retries, mayPass: () => mayPass ? { retryAfterMs } : undefined, onRetry: (_error, _retry, waitMs) => { waits.push(waitMs) } }, never)
+      .catch((error: Error) => error.message)
+    return { result, sent, waits }
+  }
+
+  it.each([
+    ['until it is answered', [2, 5], { result: 'answer', sent: 3 }],
+    ['no more often than allowed, and reports the last failure', [9, 2], { result: 'failure 3', sent: 3 }],
+    ['never with 0 retries', [1, 0], { result: 'failure 1', sent: 1 }],
+    ['not when it would only fail again', [1, 5, undefined, false], { result: 'failure 1', sent: 1 }],
+    ['not when the provider asks for a very long wait', [1, 5, 60_000], { result: 'failure 1', sent: 1 }],
+  ] as const)('sends a request again %s', async (_case, [failures, retries, retryAfterMs, mayPass], expected) => {
+    expect(await outcome(failures, retries, retryAfterMs, mayPass)).toMatchObject(expected)
+  })
+
+  it('waits longer every time up to a limit, and as long as the provider asks', async () => {
+    const { waits } = await outcome(7, 7)
+    for (const [index, longest] of [500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000].entries()) {
+      expect(waits[index]).toBeGreaterThanOrEqual(longest * 0.75)
+      expect(waits[index]).toBeLessThanOrEqual(longest)
+    }
+    expect((await outcome(1, 1, 20_000)).waits).toEqual([20_000])
+  })
+
+  it('stops waiting when it is cancelled, and says why', async () => {
+    const { setTimeout: wait } = await vi.importActual<{ setTimeout: typeof sleep }>('node:timers/promises')
+    vi.mocked(sleep).mockImplementation(wait)
+    const cancel = new AbortController()
+    let sent = 0
+    const answer = withRetry(async () => { sent += 1; throw new Error('failure') }, {
+      retries: 5, mayPass: () => ({ retryAfterMs: 20_000 }), onRetry: () => { setTimeout(() => { cancel.abort(new Error('stopped by the user')) }, 1) },
+    }, cancel.signal)
+    await expect(answer).rejects.toThrow('stopped by the user')
+    expect(sent).toBe(1)
   })
 })
 

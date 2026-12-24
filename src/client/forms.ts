@@ -62,6 +62,10 @@ function storedOf(snap: Snapshot, field: ToolPlusField): ToolPlusFieldValue | un
   return (snap.user as ToolSettingsValue | undefined)?.[field.name]
 }
 
+function isAllowed(value: number, bounds: ToolPlusField['wholeBetween']): boolean {
+  return bounds === undefined || (Number.isInteger(value) && value >= bounds[0] && value <= bounds[1])
+}
+
 function outcomeOf(field: ToolPlusField, staged: ToolPlusFieldValue | null, base: ToolPlusFieldValue): Outcome {
   if (staged === null) return { kind: 'revert' }
   let value = staged
@@ -69,7 +73,7 @@ function outcomeOf(field: ToolPlusField, staged: ToolPlusFieldValue | null, base
     const text = String(staged).trim()
     if (text === '') return { kind: 'revert' }
     value = Number(text)
-    if (!Number.isFinite(value)) return { kind: 'invalid' }
+    if (!Number.isFinite(value) || !isAllowed(value, field.wholeBetween)) return { kind: 'invalid' }
   }
   return sameValue(value, base) ? { kind: 'revert' } : { kind: 'set', value }
 }
@@ -103,6 +107,7 @@ function controlOf(field: ToolPlusField, snap: Snapshot, staged: Staged): FieldC
       text: edited ? String(staged[field.name] ?? '') : String(value),
       placeholder: String(base),
       invalid: outcome?.kind === 'invalid',
+      wholeBetween: field.wholeBetween,
     }
     case 'boolean': return { ...common, kind: 'boolean', checked: value === true }
     case 'select':

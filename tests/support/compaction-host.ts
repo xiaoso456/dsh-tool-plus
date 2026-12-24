@@ -48,8 +48,11 @@ export interface RecordedRequest {
 export interface ModelScript {
   /** Paths or whole arguments to read, one per step; then the turn ends. */
   reads: (string | Record<string, unknown>)[]
-  /** Refuse a request of this kind, once per entry. `too-long` is what a provider says about its window. */
-  refuse: { kind: RequestKind; how: 'error' | 'too-long' }[]
+  /**
+   * Refuse a request of this kind, once per entry. `too-long` is what a provider
+   * says about its window; `dropped` loses the connection in the middle of the answer.
+   */
+  refuse: { kind: RequestKind; how: 'error' | 'too-long' | 'dropped' }[]
   /** Refuse any compaction request with more characters than this. */
   longest: number
   /** Awaited before a compaction request is answered. */
@@ -108,6 +111,12 @@ export async function mountCompaction({ settings = {}, official = false, window 
       const refusal = at === -1 ? undefined : script.refuse.splice(at, 1)[0]!.how
       if (refusal === 'too-long' || (kind !== 'step' && text.length > script.longest)) throw new LlmError('prompt is too long', CONTEXT_WINDOW_EXCEEDED_CODE)
       if (refusal === 'error') throw new LlmError('scripted refusal', 'HTTP_400')
+      if (refusal === 'dropped') {
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: 'only the start of ' }
+        yield { type: 'finish', reason: { kind: 'error', failure: { message: 'connection lost mid-reply', code: 'TRANSPORT' } } } as never
+        return
+      }
       const read = kind === 'step' ? script.reads.shift() : undefined
       if (read === undefined) {
         const answer = kind === 'step' ? 'done' : script.answer(kind, requests.filter(request => request.kind === kind).length)

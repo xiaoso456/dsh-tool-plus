@@ -141,6 +141,7 @@ test('打开压缩后它的设置都画得出来，顺序和数值能存下来',
   }
   const enabled = screen.getByRole('checkbox', zh.compactionEnabled)
   const trigger = screen.getByRole('textbox', zh.compactionTriggerPercent)
+  const retries = screen.getByRole('textbox', zh.compactionRetryCount)
   const softUp = screen.getByRole('button', { name: `${zh.orderMoveUp} ${zh.optCompactSoft}`, exact: true })
   const handoffUp = screen.getByRole('button', { name: `${zh.orderMoveUp} ${zh.optCompactHandoff}`, exact: true })
 
@@ -161,6 +162,11 @@ test('打开压缩后它的设置都画得出来，顺序和数值能存下来',
   }
   await softUp.tap()
   await trigger.fill('60')
+  // 有范围的数：超出范围不让存，并说清楚能填什么。
+  await retries.fill('99')
+  await expect(screen.getByText(zh.invalidWholeNumber.replace('{min}', '0').replace('{max}', '10'), { exact: true }).first()).toBeVisible()
+  await expect(screen.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  await retries.fill('0')
   await saveAndClose(screen)
 
   await openCompactionTab()
@@ -168,10 +174,13 @@ test('打开压缩后它的设置都画得出来，顺序和数值能存下来',
   // 排第一的不能再上移：soft 已经在 handoff 前面。
   await expect(softUp).toBeDisabled()
   expect(await trigger.inputValue()).toBe('60')
+  await screen.getByRole('button', zh.groupAdvanced).tap()
+  expect(await retries.inputValue()).toBe('0')
 
   // 还原，别让后面的用例在开着压缩的会话里跑。
   await handoffUp.tap()
   await trigger.fill('80')
+  await retries.fill('')
   await enabled.uncheck()
   await saveAndClose(screen)
   await expectNoPageErrors(browser)

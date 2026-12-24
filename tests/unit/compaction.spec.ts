@@ -144,6 +144,19 @@ describe('when a method fails', () => {
     expect(checkpoints(chat.visible())[0]).toContain('soft-prefix summary')
   })
 
+  it.each([
+    ['sends a dropped request again', { compactionRetryCount: 1 }, ['handoff', 'handoff'], 'handoff summary 2'],
+    ['takes the next one at once when retry is off', { compactionRetryCount: 0 }, ['handoff', 'soft-prefix'], 'soft-prefix summary'],
+  ])('%s', async (_case, change, expected, summary) => {
+    const { chat, script, kinds } = await mount({ ...ON, ...change })
+    script.refuse.push({ kind: 'handoff', how: 'dropped' })
+    await chat.say('go', paths(16))
+    expect(writes(kinds()).slice(0, 2)).toEqual(expected)
+    const [checkpoint] = checkpoints(chat.visible())
+    expect(checkpoint).toContain(summary)
+    expect(checkpoint).not.toContain('only the start of')
+  })
+
   it('needs no model for the last one, and keeps the full outputs readable', async () => {
     const { chat, kinds } = await mount({ ...ON, compactionMethods: ['shake'] }, { window: 60_000 })
     await chat.say('go', paths(50))
