@@ -2,7 +2,7 @@
  * 设置页画得出每一个设置。
  *
  * 字段表（`src/config/fields.ts`）是唯一来源，用例直接照着它走：加、删、改名一个设置都不用
- * 改这里，但凡有一项没画出来就会红。「实验性」页签另外断默认值，并留亮暗两套截图。
+ * 改这里，但凡有一项没画出来就会红。另拿一个页签断默认值，并留亮暗两套截图。
  *
  * @module e2e/tests/settings-page
  */
@@ -61,25 +61,25 @@ test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({
   await expectNoPageErrors(browser)
 })
 
-test('「实验性」页签的开关停在各自的默认值，亮暗两套配色都画得出来', async ({ app, screen, browser }) => {
+test('开关停在各自的默认值，亮暗两套配色都画得出来', async ({ app, screen, browser }) => {
   await openReady(app, screen, browser)
   /** 进来先记下当前配色，跑完还原，别给后面的用例留下一套不是它预期的主题。 */
   const initial = await currentTheme(browser)
-  const switches = fieldsOf('experimental').filter(field => field.kind === 'boolean')
+  const switches = fieldsOf('writeEdit').filter(field => field.kind === 'boolean' && shownByDefault(field))
 
   try {
     for (const theme of ['light', 'dark'] as const) {
       await openSettings(screen)
       await setTheme(screen, browser, theme)
       await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
-      await screen.getByRole('tab', { name: '实验性', exact: true }).tap()
+      await screen.getByRole('tab', { name: zh.tabWriteEdit, exact: true }).tap()
       for (const field of switches) {
         const toggle = screen.getByRole('checkbox', zh[field.labelKey])
         if (field.default === true) await expect(toggle).toBeChecked()
         else await expect(toggle).not.toBeChecked()
       }
       // 文件名用 ASCII：非 ASCII 标签会被产物命名规则折成一串下划线。
-      await app.screenshot(`experimental-tab-${theme}`)
+      await app.screenshot(`write-edit-tab-${theme}`)
       await closeSettings(screen)
     }
   } finally {

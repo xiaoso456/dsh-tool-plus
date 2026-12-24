@@ -27,4 +27,4 @@
 - `src/tools/bridge/file-mutations.ts`：写入，外面套重试。
 - `tests/unit/file-mutations.spec.ts`：哪些错误重试、次数、取消，以及 Windows 上真的占住文件再写。
 
-原来的 DSH 写入通道会报 ReplaceFileW 1175 / 32，通道去掉后不会再出现，见 [write-backend.md](write-backend.md)。
+原来的 DSH 写入通道会报 ReplaceFileW 1175 / 32，通道去掉后不会再出现，见 [write-backend.md](../experimental/write-backend.md)。

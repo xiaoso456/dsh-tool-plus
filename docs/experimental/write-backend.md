@@ -44,7 +44,7 @@ OMP 原生的 write/edit 写盘是 Bun.write（我们的适配层是 node:fs 的
 
 DSH 写入可能遇到 1175（被替换文件删不掉）和 32（文件被占用）。这两种失败时替换没完成，
 原文件和临时文件都还在，原文件完好，所以可以重试。写入重试默认开，详见
-[write-retry.md](write-retry.md)。
+[write-retry.md](../reference/write-retry.md)。
 
 原生写入不会出现这两个错误码，因为不调 ReplaceFileW。但同样的占用会以 EBUSY / EPERM 出现；
 如果占用方允许共享写，直写甚至可能直接写进去，不报错，覆盖别人的修改。这不是更安全，

@@ -9,9 +9,9 @@
 export type BashPlusLocaleKey =
   | 'title' | 'description'
   | 'nav' | 'pageTitle' | 'pageDescription'
-  | 'tabWeb' | 'tabBash' | 'tabRead' | 'tabWriteEdit' | 'tabSearch' | 'tabExperimental'
+  | 'tabWeb' | 'tabBash' | 'tabRead' | 'tabWriteEdit' | 'tabSearch'
   | 'groupCards' | 'groupTiming' | 'groupWarmShell' | 'groupOutput' | 'groupTruncation' | 'groupBehavior'
-  | 'groupReading' | 'groupSummary' | 'groupImages' | 'groupEditMode' | 'groupGuard' | 'groupGrep' | 'groupGlob' | 'groupFetch' | 'groupAst' | 'groupExperimental'
+  | 'groupReading' | 'groupSummary' | 'groupImages' | 'groupEditMode' | 'groupGuard' | 'groupWriting' | 'groupGrep' | 'groupGlob' | 'groupFetch' | 'groupAst'
   | 'groupPresets' | 'groupOtherPresets' | 'groupOtherPresetsHint' | 'presetsOn'
   | 'presetOk' | 'presetOfficialUpdated' | 'presetOriginalUpdated' | 'presetDiffers' | 'presetPartlyOfficial'
   | 'presetBroken' | 'presetUnreadable' | 'presetMissing' | 'presetMissingDetail' | 'presetUserMade' | 'presetBuiltIn'
@@ -189,7 +189,6 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   tabWriteEdit: 'Write & Edit',
   tabSearch: '搜索',
   tabCompaction: '压缩',
-  tabExperimental: '实验性',
     groupCards: '对话卡片',
     groupCompaction: '对话压缩',
     groupCompactionWhen: '触发条件',
@@ -206,6 +205,7 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   groupSummary: '代码摘要',
   groupEditMode: '编辑模式',
   groupGuard: '文件守卫',
+  groupWriting: '写入',
   noConfigTitle: '该工具无全局配置项',
   noConfigHint: '该工具的行为完全由调用参数决定，无需在此调整。',
   readSummarizeEnabled: '代码摘要',
@@ -370,7 +370,6 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   groupGrep: 'Grep',
   groupGlob: 'Glob',
   groupAst: 'AST 工具',
-  groupExperimental: '实验性功能',
   optReplace: 'replace（字面量替换）',
   optPatch: 'patch（unified diff）',
   optHashline: 'hashline（行锚点）',
@@ -708,7 +707,6 @@ export const en: Record<BashPlusLocaleKey, string> = {
   tabWriteEdit: 'Write & Edit',
   tabSearch: 'Search',
   tabCompaction: 'Compaction',
-  tabExperimental: 'Experimental',
     groupCards: 'Conversation cards',
     groupCompaction: 'Conversation compaction',
     groupCompactionWhen: 'Trigger',
@@ -725,6 +723,7 @@ export const en: Record<BashPlusLocaleKey, string> = {
   groupSummary: 'Code summary',
   groupEditMode: 'Edit mode',
   groupGuard: 'File guard',
+  groupWriting: 'Writing',
 
   noConfigTitle: 'No global settings for this tool',
   noConfigHint: 'Its behavior is fully driven by call arguments; nothing to adjust here.',
@@ -890,7 +889,6 @@ export const en: Record<BashPlusLocaleKey, string> = {
   groupGrep: 'Grep',
   groupGlob: 'Glob',
   groupAst: 'AST tools',
-  groupExperimental: 'Experimental',
   optReplace: 'replace (literal)',
   optPatch: 'patch (unified diff)',
   optHashline: 'hashline (line anchors)',
