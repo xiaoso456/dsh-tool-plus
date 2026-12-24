@@ -9,14 +9,18 @@ describe('field table', () => {
     expect(TOOL_PLUS_TABS.filter(tab => tab.fields.includes(field.name)).map(tab => tab.id)).toEqual([field.tool])
     if (field.kind === 'select') expect(field.options?.map(option => option.value)).toContain(field.default)
 
-    const { requiresEnabled, requiresSelect, hideWhenSelect } = field.visibility ?? {}
+    // A comparison table needs a cell for every option under every heading.
+    if (field.comparison) for (const option of field.options ?? []) expect(option.traits).toHaveLength(field.comparison.points.length)
+    if (field.kind === 'order') expect(field.options?.map(option => option.value)).toEqual(expect.arrayContaining([...field.default]))
+
+    const { requiresEnabled, requiresSelect, hideWhenSelect, requiresOption } = field.visibility ?? {}
     if (requiresEnabled !== undefined) {
       expect(toolPlusField(requiresEnabled)?.kind).toBe('boolean')
       // The switch must be on screen before what it reveals.
       const order = TOOL_PLUS_FIELDS.map(other => other.name)
       expect(order.indexOf(requiresEnabled)).toBeLessThan(order.indexOf(field.name))
     }
-    for (const condition of [requiresSelect, hideWhenSelect]) {
+    for (const condition of [requiresSelect, hideWhenSelect, requiresOption]) {
       if (condition) expect(toolPlusField(condition.field)?.options?.map(option => option.value)).toContain(condition.value)
     }
   })
@@ -33,6 +37,7 @@ describe('schema', () => {
   it('accepts a value an older version stored, and refuses an unknown one', () => {
     expect(resolveConfig(Config({ fetchReader: 'lynx' } as never)).fetchReader).toBe('auto')
     expect(() => Config({ fetchReader: 'nonsense' } as never)).toThrow()
+    expect(() => Config({ compactionMethods: ['handoff', 'nonsense'] } as never)).toThrow()
   })
 })
 
@@ -48,5 +53,16 @@ describe('resolveConfig', () => {
       outputTruncateStrategy: 'lines', outputTruncateByteMode: 'head', outputTruncateByteHeadBytes: 64, outputTruncateLineTailLines: 200,
     })
     expect(outputTruncate).toMatchObject({ strategy: 'lines', bytes: { mode: 'head', headBytes: 64 }, lines: { tailLines: 200 } })
+  })
+
+  it('reads the compaction settings into what the engine works with', () => {
+    const { compaction } = resolveConfig({
+      compactionMethods: ['shake', 'handoff', 'shake'], compactionKeepTokens: -5, compactionSoftModel: 'router/vendor/model-1',
+    })
+    expect(compaction).toMatchObject({ enabled: false, methods: ['shake', 'handoff'], keepTokens: 0 })
+    // 0 means no cap; a model name may contain slashes of its own.
+    expect(compaction.soft).toEqual({ outputMaxChars: Infinity, includeThinking: true, model: { provider: 'router', model: 'vendor/model-1' } })
+    expect(resolveConfig({ compactionMethods: [] }).compaction.methods).toEqual([])
+    expect(resolveConfig({}).compaction.soft.model).toBeUndefined()
   })
 })

@@ -6,48 +6,56 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useId, useLayoutEffect, type ReactNode, type RefObject } from 'react'
+import { useId, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react'
+import type { ToolPlusComparison, ToolPlusSelectOption } from '../config/fields.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
-import { InfoTip } from './tooltip.tsx'
-import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { InfoTip, type TipTable } from './tooltip.tsx'
+import {
+  IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconDragHandleOutlineRegular, Menu, type MenuEntry,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 
-/** One rendered number control. */
-export interface NumberControl {
+/** What every rendered control has. */
+interface ControlBase {
   field: string
   labelKey: BashPlusLocaleKey
   hintKey: BashPlusLocaleKey
   /** Optional hover/focus explanation rendered behind an info icon. */
   tipKey?: BashPlusLocaleKey
+  overridden: boolean
+}
+
+export interface NumberControl extends ControlBase {
+  kind: 'number'
   /** Staged text exactly as typed; blank stays blank. */
   text: string
   /** What a blank box falls back to, shown as the placeholder. */
   placeholder: string
-  overridden: boolean
   invalid: boolean
 }
 
-/** One rendered select control. */
-export interface SelectControl {
-  field: string
-  labelKey: BashPlusLocaleKey
-  hintKey: BashPlusLocaleKey
-  /** Optional hover/focus explanation rendered behind an info icon. */
-  tipKey?: BashPlusLocaleKey
-  options: readonly { value: string; labelKey: BashPlusLocaleKey }[]
-  value: string
-  overridden: boolean
+export interface ToggleControl extends ControlBase {
+  kind: 'boolean'
+  checked: boolean
 }
 
-/** One rendered toggle control. */
-export interface ToggleControl {
-  field: string
-  labelKey: BashPlusLocaleKey
-  hintKey: BashPlusLocaleKey
-  /** Optional hover/focus explanation rendered behind an info icon. */
-  tipKey?: BashPlusLocaleKey
-  checked: boolean
-  overridden: boolean
+/** One choice out of a list: the field's own options, or for `model` the host's models. */
+export interface SelectControl extends ControlBase {
+  kind: 'select' | 'model'
+  options: readonly ToolPlusSelectOption[]
+  value: string
 }
+
+/** Several choices whose order matters. */
+export interface OrderControl extends ControlBase {
+  kind: 'order'
+  options: readonly ToolPlusSelectOption[]
+  /** The options that are switched on, in order. */
+  value: readonly string[]
+  comparison?: ToolPlusComparison
+}
+
+/** The control of one settings field. */
+export type FieldControl = NumberControl | ToggleControl | SelectControl | OrderControl
 
 /** One rendered action control (button that calls a host RPC endpoint). */
 export interface ActionControl {
@@ -124,8 +132,30 @@ html[data-tp-pointer] .tp-input.tp-invalid:focus-visible{outline:none}
 .tp-selectTrigger:active:not(:disabled){transform:scale(.97)}
 .tp-selectTrigger:disabled{opacity:.55;cursor:default}
 .tp-selectTrigger:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.tp-selectValue{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tp-selectChevron{flex:none;color:var(--dsw-alias-label-tertiary);display:inline-flex;transition:transform .2s cubic-bezier(.22,1,.36,1)}
 .tp-selectTrigger[aria-expanded="true"] .tp-selectChevron{transform:rotate(180deg)}
+.tp-orderField{padding:12px 0}
+.tp-orderHead{display:flex;align-items:center;gap:12px}
+.tp-orderList{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column}
+/* The options sit straight in the settings card: indented under their title,
+   their switches in the same column as every other switch of the card. */
+.tp-orderItem{display:flex;align-items:center;gap:12px;margin:0 -4px;padding:8px 4px;border-radius:6px}
+.tp-orderItem[data-active="false"] .tp-rowText{opacity:.6}
+.tp-orderItem[data-dragged="true"]{background:var(--dsw-alias-interactive-bg-hover)}
+/* One slot for the position and the grip that replaces it under the pointer. */
+.tp-orderLead{flex:none;display:grid;place-items:center;width:16px;color:var(--dsw-alias-label-secondary)}
+.tp-orderLead>*{grid-area:1/1;transition:opacity .16s ease}
+.tp-orderIndex{font-size:13px;line-height:20px;font-variant-numeric:tabular-nums}
+.tp-orderHandle{opacity:0}
+.tp-orderItem[draggable="true"]{cursor:grab}
+.tp-orderItem[draggable="true"]:hover .tp-orderHandle,.tp-orderItem[data-dragged="true"] .tp-orderHandle{opacity:1}
+.tp-orderItem[draggable="true"]:hover .tp-orderIndex,.tp-orderItem[data-dragged="true"] .tp-orderIndex{opacity:0}
+.tp-orderMoves{flex:none;display:inline-flex}
+.tp-orderMove{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background .16s ease,color .16s ease}
+.tp-orderMove:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.tp-orderMove:disabled{opacity:.3;cursor:default}
+.tp-orderMove:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 .tp-switch{position:relative;width:40px;height:24px;flex:none}
 .tp-switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
 .tp-switchTrack{position:absolute;inset:0;border-radius:999px;background:var(--dsw-alias-border-l3);transition:background .18s ease;pointer-events:none}
@@ -163,7 +193,7 @@ html[data-tp-pointer] .tp-input.tp-invalid:focus-visible{outline:none}
 .tp-nativeDetail{display:flex;flex-direction:column;gap:4px}
 @keyframes tp-soft-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){
-  .tp-row,.tp-reset,.tp-reset::after,.tp-input,.tp-selectTrigger,.tp-selectChevron,.tp-nativeChevron,.tp-switchTrack,.tp-thumb,.tp-actionButton,.tp-infoBtn{transition:none}
+  .tp-row,.tp-reset,.tp-reset::after,.tp-input,.tp-selectTrigger,.tp-selectChevron,.tp-nativeChevron,.tp-switchTrack,.tp-thumb,.tp-actionButton,.tp-infoBtn,.tp-orderMove,.tp-orderLead>*{transition:none}
   .tp-invalidText,.tp-actionResult{animation:none}
 }
 `
@@ -218,10 +248,6 @@ export function injectSettingsRowsCss(): void {
   document.head.appendChild(tag)
 }
 
-function hasOwn(obj: unknown, key: string): boolean {
-  return typeof obj === 'object' && obj !== null && Object.prototype.hasOwnProperty.call(obj, key)
-}
-
 /**
  * The badge cell every row renders, overridden or not.
  *
@@ -256,6 +282,8 @@ function RowTitle(props: {
   t: (key: BashPlusLocaleKey) => string
   labelKey: BashPlusLocaleKey
   tipKey?: BashPlusLocaleKey
+  /** Shown behind the icon instead of the text of `tipKey`. */
+  tipTable?: TipTable
   /** Text-entry/select rows: clicking the title focuses the control. */
   htmlFor?: string
   /** Switch rows: the title names the control via aria-labelledby instead of
@@ -263,12 +291,13 @@ function RowTitle(props: {
   id?: string
 }): ReactNode {
   const text = props.t(props.labelKey)
+  const tip = props.tipTable ?? (props.tipKey === undefined ? undefined : props.t(props.tipKey))
   return (
     <span className="tp-rowTitleLine">
       {props.htmlFor === undefined
         ? <span className="tp-rowTitle" id={props.id}>{text}</span>
         : <label className="tp-rowTitle" htmlFor={props.htmlFor}>{text}</label>}
-      {props.tipKey === undefined ? null : <InfoTip text={props.t(props.tipKey)} label={text + ' ' + props.t('tipLabel')} />}
+      {tip === undefined ? null : <InfoTip content={tip} label={text + ' ' + props.t('tipLabel')} />}
     </span>
   )
 }
@@ -332,22 +361,38 @@ export function NumberRow(props: {
   )
 }
 
+/** One entry of a selector: a choice, or the heading of the choices below it. */
+export type SelectItem =
+  | { readonly value: string; readonly label: string }
+  | { readonly heading: string }
+
+/** A selector with more entries than this gets a search box. */
+const SEARCH_FROM_ITEMS = 12
+
 /** Select row: Title + desc stacked on left, selector pill on right. */
 export function SelectRow(props: {
   t: (key: BashPlusLocaleKey) => string
   control: SelectControl
+  items: readonly SelectItem[]
   disabled: boolean
   open: boolean
   onOpenChange: (field: string | null) => void
   onEdit: (field: string, value: string) => void
   onReset: (field: string) => void
 }): ReactNode {
-  const { t, control, disabled, open, onOpenChange, onEdit, onReset } = props
+  const { t, control, items, disabled, open, onOpenChange, onEdit, onReset } = props
+  const [query, setQuery] = useState('')
   const triggerId = useId()
   const descId = useId()
-  const current = control.options.find(opt => opt.value === control.value)
-  const items = control.options.map(opt => ({ id: opt.value, label: t(opt.labelKey) }))
-  const close = (): void => onOpenChange(null)
+  const current = items.find(item => 'value' in item && item.value === control.value) as { label: string } | undefined
+  const close = (): void => { onOpenChange(null); setQuery('') }
+  const searchable = items.length > SEARCH_FROM_ITEMS
+  const needle = query.trim().toLowerCase()
+  const entries = items
+    .filter(item => needle === '' || ('value' in item && `${item.value} ${item.label}`.toLowerCase().includes(needle)))
+    .map((item): MenuEntry => 'value' in item
+      ? { id: item.value, label: item.label }
+      : { type: 'label', id: `heading:${item.heading}`, text: item.heading })
 
   return (
     <div className="tp-row">
@@ -364,7 +409,9 @@ export function SelectRow(props: {
         onClose={close}
         selectedId={control.value}
         onSelect={(id) => { onEdit(control.field, id); close() }}
-        items={items}
+        items={entries}
+        maxVisibleRows={searchable ? SEARCH_FROM_ITEMS : undefined}
+        search={searchable ? { label: t('selectSearch'), value: query, onChange: setQuery, emptyMessage: t('selectNoMatch') } : undefined}
         anchor={(
           <button
             id={triggerId}
@@ -376,11 +423,116 @@ export function SelectRow(props: {
             disabled={disabled}
             onClick={() => onOpenChange(open ? null : control.field)}
           >
-            <span>{current ? t(current.labelKey) : control.value}</span>
+            <span className="tp-selectValue">{current?.label ?? control.value}</span>
             <IconChevronDownOutlineRegular className="tp-selectChevron" />
           </button>
         )}
       />
+    </div>
+  )
+}
+
+/** The options of an order field side by side, in the order the field lists them. */
+function comparisonTable(t: (key: BashPlusLocaleKey) => string, { labelKey, options, comparison }: OrderControl): TipTable | undefined {
+  return comparison === undefined ? undefined : {
+    head: [t(labelKey), ...comparison.points.map(t)],
+    rows: options.map(option => [t(option.labelKey), ...(option.traits ?? []).map(t)]),
+    note: t(comparison.noteKey),
+  }
+}
+
+/**
+ * Order row: a title, and below it every option with its position, a switch and
+ * two buttons that move it. Options can be dragged as well. The ones switched
+ * off stand at the end and have no position; the last one left cannot be
+ * switched off, because an empty list would mean nothing.
+ */
+export function OrderRow(props: {
+  t: (key: BashPlusLocaleKey) => string
+  control: OrderControl
+  disabled: boolean
+  onEdit: (field: string, value: readonly string[]) => void
+  onReset: (field: string) => void
+}): ReactNode {
+  const { t, control, disabled, onEdit, onReset } = props
+  const [dragged, setDragged] = useState<string | null>(null)
+  const baseId = useId()
+  const on = control.value
+  const shown = [
+    ...on.flatMap(value => control.options.filter(option => option.value === value)),
+    ...control.options.filter(option => !on.includes(option.value)),
+  ]
+  const move = (value: string, to: number): void => {
+    if (to < 0 || to >= on.length) return
+    const rest = on.filter(item => item !== value)
+    onEdit(control.field, [...rest.slice(0, to), value, ...rest.slice(to)])
+  }
+  return (
+    <div className="tp-orderField">
+      <div className="tp-orderHead">
+        <div className="tp-rowText">
+          <RowTitle t={t} labelKey={control.labelKey} tipKey={control.tipKey} tipTable={comparisonTable(t, control)} id={baseId} />
+          <div className="tp-rowDesc">{t(control.hintKey)}</div>
+        </div>
+        <RowBadges t={t} overridden={control.overridden} disabled={disabled} onReset={() => onReset(control.field)} />
+      </div>
+      <ol className="tp-orderList" aria-labelledby={baseId}>
+        {shown.map((option) => {
+          const position = on.indexOf(option.value)
+          const active = position !== -1
+          const label = t(option.labelKey)
+          return (
+            <li
+              key={option.value}
+              className="tp-orderItem"
+              data-active={active ? 'true' : 'false'}
+              data-dragged={dragged === option.value ? 'true' : undefined}
+              data-testid={`order-${control.field}-${option.value}`}
+              draggable={active && !disabled}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = 'move'
+                event.dataTransfer.setData('text/plain', option.value)
+                setDragged(option.value)
+              }}
+              onDragOver={(event) => {
+                if (dragged === null || !active) return
+                event.preventDefault()
+                if (dragged !== option.value) move(dragged, position)
+              }}
+              onDrop={(event) => { event.preventDefault() }}
+              onDragEnd={() => setDragged(null)}
+            >
+              <span className="tp-orderLead" aria-hidden="true">
+                <span className="tp-orderIndex">{active ? position + 1 : ''}</span>
+                <IconDragHandleOutlineRegular className="tp-orderHandle" />
+              </span>
+              <div className="tp-rowText">
+                <span className="tp-rowTitle" id={`${baseId}-${option.value}`}>{label}</span>
+                {option.hintKey === undefined ? null : <span className="tp-rowDesc">{t(option.hintKey)}</span>}
+              </div>
+              <span className="tp-orderMoves">
+                <button type="button" className="tp-orderMove" disabled={disabled || position <= 0} aria-label={`${t('orderMoveUp')} ${label}`} onClick={() => move(option.value, position - 1)}>
+                  <IconChevronUpOutlineRegular />
+                </button>
+                <button type="button" className="tp-orderMove" disabled={disabled || !active || position === on.length - 1} aria-label={`${t('orderMoveDown')} ${label}`} onClick={() => move(option.value, position + 1)}>
+                  <IconChevronDownOutlineRegular />
+                </button>
+              </span>
+              <span className="tp-switch">
+                <input
+                  type="checkbox"
+                  aria-labelledby={`${baseId}-${option.value}`}
+                  disabled={disabled || (active && on.length === 1)}
+                  checked={active}
+                  onChange={event => onEdit(control.field, event.target.checked ? [...on, option.value] : on.filter(item => item !== option.value))}
+                />
+                <span className="tp-switchTrack" />
+                <span className="tp-thumb" />
+              </span>
+            </li>
+          )
+        })}
+      </ol>
     </div>
   )
 }
@@ -460,5 +612,3 @@ export function ActionRow(props: {
     </div>
   )
 }
-
-export { hasOwn }

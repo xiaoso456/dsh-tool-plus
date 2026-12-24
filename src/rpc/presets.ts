@@ -77,6 +77,8 @@ export interface PresetStatusValue {
   customized: boolean
   /** For our own presets: following the current official preset would change this row (drives the 推荐 tag). */
   followOfficial: boolean
+  /** The preset mounts this plugin's compaction rows, so the 压缩 settings reach it. */
+  ourCompaction: boolean
 }
 
 /** One concrete difference between a preset's effective content and a template. */

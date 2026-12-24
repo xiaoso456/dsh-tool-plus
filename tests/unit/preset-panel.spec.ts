@@ -23,7 +23,7 @@ const t = (key: string): string => key
 
 const status = (over: Partial<PresetStatusValue> = {}): PresetStatusValue => ({
   id: 'tool-plus-standard', entryId: 'preset-tool-plus-standard', source: 'ours',
-  conflicts: [], unrecognized: false, customized: false, followOfficial: false, ...over,
+  conflicts: [], unrecognized: false, customized: false, followOfficial: false, ourCompaction: true, ...over,
 })
 const compare = (over: Partial<PresetCompareValue> = {}): PresetCompareValue => ({
   presetId: 'a', templateId: 'b', status: 'ok', conflicts: [], items: [], ...over,

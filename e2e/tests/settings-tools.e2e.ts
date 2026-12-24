@@ -12,6 +12,8 @@
 
 import { test } from '@e2e-dev/web'
 import { expect, type Screen } from 'e2e'
+import { zh } from '../../src/client/locales.ts'
+import { TOOL_PLUS_FIELDS } from '../../src/config/fields.ts'
 import { expectNoPageErrors, openReady, openSettings, sendPrompt, toolNamesOf, waitForMainTurnRequest } from './support/dsh-web'
 
 /** 开关的无障碍名（`src/client/locales.ts` 的 `astGrepEnabled`）。 */
@@ -28,7 +30,7 @@ async function setAstGrep(screen: Screen, on: boolean): Promise<void> {
   // 不是侧栏底部一颗叫「设置」的按钮。
   await openSettings(screen)
   await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
-  await screen.getByRole('tab', { name: 'Ast Grep', exact: true }).tap()
+  await screen.getByRole('tab', { name: zh.tabSearch, exact: true }).tap()
 
   const toggle = screen.getByRole('checkbox', AST_GREP_TOGGLE)
   if (on) await toggle.check()
@@ -72,13 +74,13 @@ async function saveAndClose(screen: Screen): Promise<void> {
 test('glob 的条数配置在设置页可改并持久化', async ({ app, screen, browser }) => {
   await openReady(app, screen, browser)
 
-  const openGlobTab = async (): Promise<void> => {
+  const openSearchTab = async (): Promise<void> => {
     await openSettings(screen)
     await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
-    await screen.getByRole('tab', { name: 'Glob', exact: true }).tap()
+    await screen.getByRole('tab', { name: zh.tabSearch, exact: true }).tap()
   }
 
-  await openGlobTab()
+  await openSearchTab()
   const defaultField = screen.getByRole('textbox', '单次结果条数（默认）')
   const maxField = screen.getByRole('textbox', '单次结果上限')
   await expect(defaultField).toBeVisible()
@@ -91,7 +93,7 @@ test('glob 的条数配置在设置页可改并持久化', async ({ app, screen,
   await saveAndClose(screen)
 
   // 重开：值真的落进了 profile，而不只是留在这张草稿表里
-  await openGlobTab()
+  await openSearchTab()
   expect(await screen.getByRole('textbox', '单次结果上限').inputValue()).toBe('150')
   await screen.getByRole('textbox', '单次结果上限').fill(original)
   await saveAndClose(screen)
@@ -126,4 +128,51 @@ test('设置页关掉 ast_grep 会当轮改变会话工具面', async ({ app, sc
   expect(await ask('back')).toContain('ast_grep')
   await expectNoPageErrors(browser)
   await app.screenshot('restored')
+})
+
+/** 「压缩」页平时只有一个开关，打开后才有其余设置，所以按默认状态画页签的用例看不到它们。 */
+test('打开压缩后它的设置都画得出来，顺序和数值能存下来', async ({ app, screen, browser }) => {
+  await openReady(app, screen, browser)
+
+  const openCompactionTab = async (): Promise<void> => {
+    await openSettings(screen)
+    await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+    await screen.getByRole('tab', { name: zh.tabCompaction, exact: true }).tap()
+  }
+  const enabled = screen.getByRole('checkbox', zh.compactionEnabled)
+  const trigger = screen.getByRole('textbox', zh.compactionTriggerPercent)
+  const softUp = screen.getByRole('button', { name: `${zh.orderMoveUp} ${zh.optCompactSoft}`, exact: true })
+  const handoffUp = screen.getByRole('button', { name: `${zh.orderMoveUp} ${zh.optCompactHandoff}`, exact: true })
+
+  await openCompactionTab()
+  await enabled.check()
+  await screen.getByRole('button', zh.compactionTrigger).tap()
+  await screen.getByRole('menuitem', zh.optTriggerPercent).tap()
+  const advanced = screen.getByText(zh.compactionSoftThinking, { exact: true }).first()
+  await expect(advanced).toBeHidden()
+  await app.screenshot('compaction-tab-on')
+  await screen.getByRole('button', `${zh.compactionMethods} ${zh.tipLabel}`).hover()
+  await expect(screen.getByRole('tooltip')).toContainText(zh.compactShakeModel)
+  await app.screenshot('compaction-methods-compared')
+  await screen.getByRole('button', zh.groupAdvanced).tap()
+  // 三种触发方式只显示选中的那一个数。
+  for (const field of TOOL_PLUS_FIELDS.filter(({ tool, name }) => tool === 'compaction' && name !== 'compactionTriggerTokens')) {
+    await expect(screen.getByText(zh[field.labelKey], { exact: true }).first()).toBeVisible()
+  }
+  await softUp.tap()
+  await trigger.fill('60')
+  await saveAndClose(screen)
+
+  await openCompactionTab()
+  await expect(enabled).toBeChecked()
+  // 排第一的不能再上移：soft 已经在 handoff 前面。
+  await expect(softUp).toBeDisabled()
+  expect(await trigger.inputValue()).toBe('60')
+
+  // 还原，别让后面的用例在开着压缩的会话里跑。
+  await handoffUp.tap()
+  await trigger.fill('80')
+  await enabled.uncheck()
+  await saveAndClose(screen)
+  await expectNoPageErrors(browser)
 })

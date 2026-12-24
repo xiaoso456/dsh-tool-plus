@@ -20,7 +20,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
-import { DOC_ROW, FORCED_DISABLED_ROW_IDS, HOST_PLANE_ROW_IDS, OFFICIAL_BASE_OF, rebasePlugins } from '../src/presets/rebase.ts'
+import { COMPACTION_MODULES, DOC_ROW, FORCED_DISABLED_ROW_IDS, HOST_PLANE_ROW_IDS, OFFICIAL_BASE_OF, rebasePlugins } from '../src/presets/rebase.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const baselineDir = join(root, 'presets', 'baseline')
@@ -114,6 +114,9 @@ function header(spec) {
     '#     agent plane would create a per-session shadow instance',
     `#   - ${FORCED_DISABLED_ROW_IDS.join(', ')} is forced \`disabled: true\` (neither Tool Plus preset enables pwsh)`,
     `#   - an inert \`${DOC_ROW.id}\` row documents where an agent-plane plugin row would go`,
+    '#   - the two compaction rows name this plugin\'s modules, ids and config kept:',
+    ...Object.entries(COMPACTION_MODULES).map(([official, ours]) => `#       ${official} -> ${ours}`),
+    '#     they run the official code until compaction is switched on in the settings',
     '#   - everything else is the baseline, byte-equivalent',
     '#',
     '# A profile patch overriding this row BY THE ROW ID BELOW replaces the whole',

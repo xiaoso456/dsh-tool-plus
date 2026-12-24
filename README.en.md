@@ -70,6 +70,14 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
 - **grep / glob**: full-text search and filename matching; mtime sorting, context lines and configurable ignore rules
 - **ast_grep / ast_edit** (optional): syntax-tree based structural search and rewrite, enabled in settings
 
+### Conversation compaction
+
+- **Optional, off by default**: turn it on under Settings → Tool Plus → Compaction, and this plugin's two presets compact conversations the Oh My Pi way instead of the official one
+  - Three methods, tried in order: handoff document, separate summary, moving old outputs out
+  - Summaries are written in the background ahead of time and swapped in when needed
+  - When a file is read several times, only the latest read is kept
+  - The trigger point, how much recent content stays, and the summary model are configurable ([details, in Chinese](docs/reference/compaction.md))
+
 ### Settings and presets
 
 - **Command panel**: choose, per command, the plugin's built-in, the system program, or an executable of your own
@@ -92,6 +100,7 @@ All under Settings → Tool Plus:
 
 - **Command panel** (Bash → Commands): lists every command bash can run and where it comes from; point each one at the plugin's built-in, the system program, or an executable you pick. Changes apply to the next shell
 - **Shell init** (Bash → Shell init): a script run each time a shell is created; edit, test-run or reset it
+- **Compaction**: whether this plugin takes over compaction, with which methods, and when. If you changed a preset in your configuration, this page asks you to click "Follow official" once
 
 ## Performance
 

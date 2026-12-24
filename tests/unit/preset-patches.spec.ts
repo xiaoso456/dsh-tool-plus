@@ -12,12 +12,24 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 /** The entry-list dialect's `!!js`. Only compared, never evaluated. */
 const JS_TAG = { tag: 'tag:yaml.org,2002:js', resolve: (source: string) => ({ __jsExpr: source }) }
 
-interface Row { id: string; name: string; disabled?: unknown }
+interface Row { id: string; name: string; disabled?: unknown; config?: unknown }
 interface Declaration { id: string; name: string; config: { id: string; plugins: Row[] } }
 
 function declarationIn(file: string): Declaration {
   const document = parse(readFileSync(`${ROOT}presets/${file}.patch.yml`, 'utf8'), { schema: 'core', customTags: [JS_TAG] }) as [{ insert: [Declaration] }]
   return document[0].insert[0]
+}
+
+/** Our compaction runs the official code until it is switched on, so its rows only change their module. */
+const OUR_COMPACTION: Record<string, string> = {
+  '@xiaoso/dsh-tool-plus/compaction': '@deepseek-ai/dsh-compaction-basic',
+  '@xiaoso/dsh-tool-plus/tool-result-pruner': '@deepseek-ai/dsh-compaction-tool-result-pruner',
+}
+function withOfficialCompaction(row: Row): Row {
+  if (row.id !== 'compaction') return row
+  const rows = row.config as Row[]
+  expect(rows.map(({ name }) => name)).toEqual(expect.arrayContaining(Object.keys(OUR_COMPACTION)))
+  return { ...row, config: rows.map(inner => ({ ...inner, name: OUR_COMPACTION[inner.name] ?? inner.name })) }
 }
 
 describe('shipped preset patches', () => {
@@ -35,7 +47,7 @@ describe('shipped preset patches', () => {
       ...ours.config.plugins.filter(row => row.id !== 'tool-plus'),
     ]
     expect(doc).toEqual({ id: 'tool-plus', name: '@xiaoso/dsh-tool-plus', disabled: true })
-    expect(rest).toEqual(theirs
+    expect(rest.map(withOfficialCompaction)).toEqual(theirs
       .filter(row => !['tool-bash', 'tool-fs', 'tool-fs-search'].includes(row.id))
       .map(row => (row.id === 'tool-pwsh' ? { ...row, disabled: true } : row)))
   })

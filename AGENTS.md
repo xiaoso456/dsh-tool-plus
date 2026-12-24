@@ -27,7 +27,7 @@ scripts/build-preset-patches.mjs            ← 拿 delta 套基线 → 生成�
 presets/tool-plus-{standard,ptc}.patch.yml  ← 生成物，入库，别手改
 ```
 
-delta 只有四项，每一项都是有记录的产品决定：删 `tool-bash`/`tool-fs`/`tool-fs-search`（宿主面已由 `cordis.patch.yml` 接管，agent 面再挂一份会造成 per-session 影子实例）、强制 `tool-pwsh` 关闭、插一行文档用的 `tool-plus`（disabled）、以及身份/顺序元数据。其余**逐项等于官方基线**——官方改包名、加行、收窄默认（如官方关掉某个默认工具）都会随基线继承。
+delta 只有五项，每一项都是有记录的产品决定：删 `tool-bash`/`tool-fs`/`tool-fs-search`（宿主面已由 `cordis.patch.yml` 接管，agent 面再挂一份会造成 per-session 影子实例）、强制 `tool-pwsh` 关闭、插一行文档用的 `tool-plus`（disabled）、压缩的两行换成本插件的模块（行 id 和配置不动；开关在设置页，关着时跑的就是官方代码，所以**不要**随开关增删行）、以及身份/顺序元数据。其余**逐项等于官方基线**——官方改包名、加行、收窄默认（如官方关掉某个默认工具）都会随基线继承。
 
 **为什么这么做**：手抄副本已经害过一次——两个预设的 `delegation` group 里挂着 `@deepseek-ai/dsh-workflow-worker-thread`，而上游后来把它改名成 `dsh-workflow-ptc`，于是整份预设激活失败且无测试能发现。`tests/unit/preset-patches.spec.ts` 钉住两件事：生成物等于生成器重算的结果；去掉 delta 后逐行等于官方基线。
 
@@ -129,6 +129,8 @@ e2e/tsconfig.json            独立配置，不进主 tsconfig 的 include（主
 - **OMP 提示词保持上游原文**：DSH 的出入写在各适配器的 `renderOmpPrompt(md, { adapt })` 里。上游改了那句话会直接抛错，升级时照着改，别改成静默替换。
 - **直连官方 `@oh-my-pi/pi-natives`**：自建原生包、`vendor/oh-my-pi/` 补丁链与 vendored 加载器都已退役。构建把它的 JS 加载器**打进产物**（`tsdown.config.ts` 的 `alwaysBundle`），平台 `.node` 仍从官方 npm 包解析；**不要再引入运行时自愈**（postinstall 改写、启动期 bootstrap 已删）。Windows 隐藏控制台（`src/host/win32-console.ts`）与它无关，按需加载独立可选包，缺失时静默降级。
 - **一次 bash 运行只有一条路**：前台、后台、自动转后台都走 `tools/bash/run.ts::runBash`，输出形状、超时口径只在那里定。会影响 shell 本身的设置（选哪个 shell、初始化脚本、命令覆盖、安全 `rm`、兜底命令）从 `shellOptions(config)` 取，最后变成 `getOrCreateSnapshot` 的 `additions`——它同时是缓存键，所以改设置立刻生效；命令面板和状态探测也必须用同一份 `shellOptions`，否则面板说的和工具做的不是一回事。
+- **压缩行为以上游为准**：`src/compaction/` 的触发、切点、回退、后台写摘要都照 OMP 19.6.0，**不要加自己的规则**；想改的做成设置，默认值和上游不同要写进 `docs/reference/compaction.md`。`core/` 不认识宿主，`dsh/` 不含上游规则。引擎继承官方的 `BasicCompactionEngine`，锁、提交、超长重试和 `/compact` 都是官方代码；开关每次用到时现读。宿主通过 cordis 代理调用引擎，类里不能用 `#private` 字段。
+- **`@oh-my-pi/pi-agent-core` 只在构建时用**：它是 devDependency，`shake`/`pruning` 两个模块打进产物，运行时不解析它。不要引用它的 `compaction.ts`，会把整个模型供应商目录带进来（6 MB 以上）。
 - **加一个设置**：在 `src/config/fields.ts` 加一条，再在 `src/client/locales.ts` 加中英文案，schema、类型、默认值、面板都会跟着有。引擎要读它，就在 `bridge/settings.ts` 的键名表里登记，引擎不直接认识我们的字段名。
 - **加一个设置页接口**：契约（端点名、请求和返回类型）放 `src/rpc/<功能>.ts`，两端都从那里取；宿主侧写成端点表 `src/host/rpc/<功能>.ts`，在 `src/index.ts` 里合进同一条路由。鉴权、信封、请求体上限只在 `host/rpc/route.ts`，不要另开路由。
 - **测试写在功能上，不写在实现上**：用例走工具或接口的真实入口（`tests/support/plugin-host.ts` 起整套插件，`tool-fixtures.ts` 给单个工具），同类情况用表驱动。不要逐字钉文案、源码文本或导出个数；改坏代码时会红、换种写法时不红，才值得留。

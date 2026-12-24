@@ -12,6 +12,10 @@
 #     agent plane would create a per-session shadow instance
 #   - tool-pwsh is forced `disabled: true` (neither Tool Plus preset enables pwsh)
 #   - an inert `tool-plus` row documents where an agent-plane plugin row would go
+#   - the two compaction rows name this plugin's modules, ids and config kept:
+#       @deepseek-ai/dsh-compaction-basic -> @xiaoso/dsh-tool-plus/compaction
+#       @deepseek-ai/dsh-compaction-tool-result-pruner -> @xiaoso/dsh-tool-plus/tool-result-pruner
+#     they run the official code until compaction is switched on in the settings
 #   - everything else is the baseline, byte-equivalent
 #
 # A profile patch overriding this row BY THE ROW ID BELOW replaces the whole
@@ -86,11 +90,11 @@
               toolResultPruner: true
             config:
               - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
+                name: '@xiaoso/dsh-tool-plus/compaction'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                name: '@xiaoso/dsh-tool-plus/tool-result-pruner'
                 config:
                   thresholdChars: 8192
                   headChars: 4096

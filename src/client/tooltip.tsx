@@ -10,11 +10,19 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useEffect, useInsertionEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useInsertionEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 const CSS = `
-.tpt-tip{position:fixed;z-index:1400;box-sizing:border-box;max-width:320px;padding:5px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:12px;line-height:17px;white-space:normal;overflow-wrap:anywhere;pointer-events:none;animation:tpt-in .12s ease both}
+.tpt-tip{position:fixed;z-index:1400;box-sizing:border-box;max-width:min(320px,calc(100vw - 16px));padding:5px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:12px;line-height:17px;white-space:normal;overflow-wrap:anywhere;pointer-events:none;animation:tpt-in .12s ease both}
+.tpt-tip[data-wide="true"]{max-width:min(480px,calc(100vw - 16px));padding:10px 12px}
+.tpt-table{border-collapse:collapse;width:100%}
+.tpt-table th,.tpt-table td{padding:4px 14px 4px 0;text-align:left;vertical-align:top;font-weight:400}
+.tpt-table th:last-child,.tpt-table td:last-child{padding-right:0}
+.tpt-table thead th{padding-top:0;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.tpt-table tbody th{white-space:nowrap}
+@media (min-width: 520px){.tpt-table td{white-space:nowrap}}
+.tpt-note{display:block;margin-top:6px;color:var(--dsw-alias-label-secondary)}
 @keyframes tpt-in{from{opacity:0}}
 @media (prefers-reduced-motion: reduce){.tpt-tip{animation:none}}
 `
@@ -38,15 +46,23 @@ type TipBox = { left: number; top: number; above: boolean }
 /** 悬停后多久出提示，跟系统 tooltip 的节奏对齐，但不至于要等一秒。 */
 const SHOW_DELAY_MS = 320
 
-/** 提示卡最大宽度 + 视口边距，用于夹取 left。 */
-const TIP_MAX_WIDTH = 320
+/** 一张表格形式的提示：表头、每行（首格是行名）、表下的说明。 */
+export interface TipTable {
+  readonly head: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+  readonly note: string
+}
+
+/** 提示卡预留的宽（与 CSS 的 max-width 一致）和高，用于夹取 left、判断下方够不够放。 */
+const TEXT_ROOM = { width: 320, height: 48 }
+const TABLE_ROOM = { width: 480, height: 190 }
 const VIEWPORT_PAD = 8
 
 /** 由目标元素的位置算提示卡位置：下方放不下就翻到上方。 */
-function tipBoxFromRect(rect: DOMRect): TipBox {
-  const above = rect.bottom + 48 > window.innerHeight
+function tipBoxFromRect(rect: DOMRect, room = TEXT_ROOM): TipBox {
+  const above = rect.bottom + room.height > window.innerHeight
   return {
-    left: Math.max(VIEWPORT_PAD, Math.min(rect.left, window.innerWidth - TIP_MAX_WIDTH - VIEWPORT_PAD)),
+    left: Math.max(VIEWPORT_PAD, Math.min(rect.left, window.innerWidth - room.width - VIEWPORT_PAD)),
     top: above ? rect.top - 6 : rect.bottom + 6,
     above,
   }
@@ -90,15 +106,33 @@ function useTip(): { box: TipBox | null; schedule: (measure: TipMeasure) => void
   return { box, schedule, hide }
 }
 
-function TipCard(props: { box: TipBox; text: string }): ReactNode {
+function TipCard(props: { box: TipBox; content: string | TipTable; id?: string }): ReactNode {
+  const { box, content, id } = props
   return createPortal(
-    <span
+    <div
+      id={id}
       className="tpt-tip"
+      data-wide={typeof content === 'string' ? undefined : 'true'}
       role="tooltip"
-      style={{ left: String(props.box.left) + 'px', top: String(props.box.top) + 'px', transform: props.box.above ? 'translateY(-100%)' : undefined }}
+      style={{ left: `${box.left}px`, top: `${box.top}px`, transform: box.above ? 'translateY(-100%)' : undefined }}
     >
-      {props.text}
-    </span>,
+      {typeof content === 'string' ? content : (
+        <>
+          <table className="tpt-table">
+            <thead><tr>{content.head.map(cell => <th key={cell} scope="col">{cell}</th>)}</tr></thead>
+            <tbody>
+              {content.rows.map(([name, ...cells]) => (
+                <tr key={name}>
+                  <th scope="row">{name}</th>
+                  {cells.map((cell, index) => <td key={index}>{cell}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <span className="tpt-note">{content.note}</span>
+        </>
+      )}
+    </div>,
     document.body,
   )
 }
@@ -107,14 +141,15 @@ function TipCard(props: { box: TipBox; text: string }): ReactNode {
  * 设置页选项后的信息图标：悬停或键盘聚焦时显示完整说明。
  * 真实 button，Tab 可达；图标本身 aria-hidden，可读文本由 aria-label 提供。
  */
-export function InfoTip(props: { text: string; label: string }): ReactNode {
-  const { text, label } = props
+export function InfoTip(props: { content: string | TipTable; label: string }): ReactNode {
+  const { content, label } = props
+  const tipId = useId()
   const ref = useRef<HTMLButtonElement | null>(null)
   const { box, schedule, hide } = useTip()
   const show = (): void => {
     schedule(() => {
       const element = ref.current
-      return element === null ? null : tipBoxFromRect(element.getBoundingClientRect())
+      return element === null ? null : tipBoxFromRect(element.getBoundingClientRect(), typeof content === 'string' ? TEXT_ROOM : TABLE_ROOM)
     })
   }
   return (
@@ -124,6 +159,7 @@ export function InfoTip(props: { text: string; label: string }): ReactNode {
         type="button"
         className="tp-infoBtn"
         aria-label={label}
+        aria-describedby={box === null ? undefined : tipId}
         onPointerEnter={show}
         onPointerLeave={hide}
         onFocus={show}
@@ -135,7 +171,7 @@ export function InfoTip(props: { text: string; label: string }): ReactNode {
           <circle cx="8" cy="4.6" r="0.9" fill="currentColor" />
         </svg>
       </button>
-      {box === null ? null : <TipCard box={box} text={text} />}
+      {box === null ? null : <TipCard id={tipId} box={box} content={content} />}
     </>
   )
 }
@@ -174,18 +210,7 @@ export function ClippedText(props: { text: string; className?: string; always?: 
       >
         {children ?? text}
       </span>
-      {box === null
-        ? null
-        : createPortal(
-            <span
-              className="tpt-tip"
-              role="tooltip"
-              style={{ left: `${box.left}px`, top: `${box.top}px`, transform: box.above ? 'translateY(-100%)' : undefined }}
-            >
-              {text}
-            </span>,
-            document.body,
-          )}
+      {box === null ? null : <TipCard box={box} content={text} />}
     </>
   )
 }

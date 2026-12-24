@@ -96,6 +96,23 @@ describe('applying an action', () => {
     expect((host.override('tool-plus-ptc')!.plugins as PresetRow[]).map(item => item.id)).toEqual(['persona', 'tool-plus', 'tool-pwsh', 'new-in-ptc'])
   })
 
+  it.each([
+    ['ours in place of the official compaction', ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-compaction-tool-result-pruner'],
+      ['@xiaoso/dsh-tool-plus/compaction', '@xiaoso/dsh-tool-plus/tool-result-pruner'], true],
+    // Half of a pair would work on the same history by two sets of rules.
+    ['the official compaction when a part of it goes by a new name', ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-pruner-renamed'],
+      ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-pruner-renamed'], false],
+  ])('mounts %s', async (_case, [engine, pruner], modules, connected) => {
+    const group = (names: readonly (string | undefined)[]) => ({
+      id: 'compaction', name: 'cordis:group', group: true,
+      config: [{ id: 'compaction-basic', name: names[0], config: { headroomTokens: 1 } }, row('command-compact'), { id: 'tool-result-pruner', name: names[1] }],
+    })
+    const host = deployment({ official: { standard: [...STANDARD, group([engine, pruner])], ptc: PTC } })
+    await applyPresetAction(host.ctx, OURS, 'rebase')
+    expect((host.override(OURS)!.plugins as PresetRow[]).at(-1)).toEqual(group(modules))
+    expect((await listPresetStatuses(host.ctx)).presets.find(({ id }) => id === OURS)).toMatchObject({ ourCompaction: connected })
+  })
+
   it('switches conflicting rows off in someone else\'s preset, and nothing more', async () => {
     const host = deployment({ roster: async () => [{ id: 'standard' }] })
     expect(await applyPresetAction(host.ctx, 'standard', 'upgrade')).toMatchObject({ changed: true, changes: ['tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search'] })

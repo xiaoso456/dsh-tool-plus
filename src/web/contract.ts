@@ -204,6 +204,8 @@ export type ReadCardMeta = {
   lines: CardReadLine[]
   /** Total line count in the file (the window's last line when unknown). */
   totalLines: number
+  /** The model was shown the whole file; the card may still hold fewer lines. */
+  complete?: true
   /** Grammar hint for the file; omitted when the path names no language. */
   lang?: string
 }
@@ -380,7 +382,7 @@ export function narrowReadCardMeta(meta: unknown): ReadCardMeta | null {
     previous = number
     lines.push({ number, text: line.text })
   }
-  return { kind: 'read', path, offset, lines, totalLines, ...lang(meta.lang) }
+  return { kind: 'read', path, offset, lines, totalLines, ...meta.complete === true ? { complete: true } : {}, ...lang(meta.lang) }
 }
 
 /** Narrow one grouped-matches file entry, or `null` when malformed. */

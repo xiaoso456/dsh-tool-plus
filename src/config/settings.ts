@@ -9,7 +9,7 @@ import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 // Type-only: pulls the `ctx.settings` Context merge (SettingsProvider surface).
 import type {} from '@deepseek-ai/dsh-settings'
-import { TOOL_PLUS_SETTING_FIELDS, type ToolPlusField, type ToolPlusSettings } from './fields.ts'
+import { TOOL_PLUS_SETTING_FIELDS, type CompactionMethodId, type ToolPlusField, type ToolPlusSettings } from './fields.ts'
 
 /**
  * The Loader commits a settings write into this plugin's live config
@@ -64,9 +64,35 @@ export interface OutputTruncateConfig {
   lines: { mode: RetentionMode; headLines: number; tailLines: number }
 }
 
-/** Every setting with its default filled in, plus the grouped view output truncation takes. */
+/** How our presets compact a conversation. */
+export interface CompactionConfig {
+  readonly enabled: boolean
+  /** The methods that are switched on, first choice first. */
+  readonly methods: readonly CompactionMethodId[]
+  /** When to compact: at a share of the window or at a context size. Undefined follows the preset. */
+  readonly trigger?: { readonly unit: 'percent' | 'tokens'; readonly value: number }
+  readonly keepTokens: number
+  readonly writeAhead: boolean
+  /** How far below the trigger to start writing; 0 uses upstream's rule. */
+  readonly writeAheadTokens: number
+  /** Drop a read once a newer read of the same file replaced it. */
+  readonly dropSupersededReads: boolean
+  /** How long one handoff may take; 0 sets no limit. */
+  readonly handoffTimeoutSeconds: number
+  /** Length of a separate summary; 0 takes upstream's. */
+  readonly summaryMaxTokens: number
+  readonly soft: {
+    readonly outputMaxChars: number
+    readonly includeThinking: boolean
+    /** Undefined uses the session's own model. */
+    readonly model?: { readonly provider: string; readonly model: string }
+  }
+}
+
+/** Every setting with its default filled in, plus the grouped views some features take. */
 export interface RuntimeConfig extends ToolPlusSettings {
   outputTruncate: OutputTruncateConfig
+  compaction: CompactionConfig
 }
 
 /** The settings document: what a user or a composition entry may set. */
@@ -76,6 +102,8 @@ function schemaOf(field: ToolPlusField) {
   switch (field.kind) {
     case 'boolean': return z.boolean().default(field.default as boolean).volatile()
     case 'number': return z.number().default(field.default as number).volatile()
+    case 'model': return z.string().default(field.default as string).volatile()
+    case 'order': return z.array(z.union((field.options ?? []).map(option => option.value))).default([...field.default as readonly string[]]).volatile()
     default: {
       const values = [...(field.options ?? []).map(option => option.value), ...Object.keys(field.retired ?? {})]
       return z.union(values).default(field.default as string).volatile()
@@ -90,6 +118,19 @@ function schemaOf(field: ToolPlusField) {
 export const Config = z.object(
   Object.fromEntries(TOOL_PLUS_SETTING_FIELDS.map(field => [field.name, schemaOf(field)])),
 ) as unknown as z<Config, LiveConfig>
+
+/** A number that makes no sense as a trigger leaves the preset in charge. */
+function compactionTrigger({ compactionTrigger: unit, compactionTriggerPercent, compactionTriggerTokens }: ToolPlusSettings): CompactionConfig['trigger'] {
+  if (unit === 'preset') return undefined
+  const value = unit === 'percent' ? compactionTriggerPercent : compactionTriggerTokens
+  return value > 0 ? { unit, value } : undefined
+}
+
+/** `provider/model`, where the model's own name may contain more slashes. */
+function modelRoute(value: string): { provider: string; model: string } | undefined {
+  const slash = value.indexOf('/')
+  return slash <= 0 || slash === value.length - 1 ? undefined : { provider: value.slice(0, slash), model: value.slice(slash + 1) }
+}
 
 /** What the Loader hands `apply`: one stable reference per field, read through `.get()`. */
 export type LiveConfig = { [K in keyof ToolPlusSettings]: Volatile<ToolPlusSettings[K]> }
@@ -119,6 +160,22 @@ export function resolveConfig(input: Config | LiveConfig): RuntimeConfig {
         mode: settings.outputTruncateLineMode,
         headLines: settings.outputTruncateLineHeadLines,
         tailLines: settings.outputTruncateLineTailLines,
+      },
+    },
+    compaction: {
+      enabled: settings.compactionEnabled,
+      methods: [...new Set(settings.compactionMethods)],
+      trigger: compactionTrigger(settings),
+      keepTokens: Math.max(0, settings.compactionKeepTokens),
+      writeAhead: settings.compactionWriteAhead,
+      writeAheadTokens: settings.compactionWriteAheadTokens,
+      dropSupersededReads: settings.compactionDropSupersededReads,
+      handoffTimeoutSeconds: settings.compactionHandoffTimeoutSeconds,
+      summaryMaxTokens: settings.compactionSummaryMaxTokens,
+      soft: {
+        outputMaxChars: settings.compactionSoftOutputMaxChars > 0 ? settings.compactionSoftOutputMaxChars : Infinity,
+        includeThinking: settings.compactionSoftThinking,
+        model: modelRoute(settings.compactionSoftModel),
       },
     },
   }

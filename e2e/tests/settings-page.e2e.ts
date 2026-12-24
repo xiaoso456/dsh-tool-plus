@@ -16,16 +16,23 @@ import { closeSettings, currentTheme, expectNoPageErrors, openReady, openSetting
 const fieldsOf = (tab: string): ToolPlusField[] => TOOL_PLUS_FIELDS.filter(field => field.tool === tab)
 
 /** 默认状态下就该看得见的字段；其余要先拨动别的开关。 */
-const shownByDefault = ({ visibility }: ToolPlusField): boolean => (
-  visibility === undefined
-  || (visibility.requiresSelect === undefined && visibility.hideWhenSelect === undefined
-    && TOOL_PLUS_FIELDS.find(field => field.name === visibility.requiresEnabled)?.default === true)
-)
+const shownByDefault = ({ visibility }: ToolPlusField): boolean => {
+  if (visibility === undefined) return true
+  const gate = TOOL_PLUS_FIELDS.find(field => field.name === visibility.requiresEnabled)
+  return visibility.requiresSelect === undefined && visibility.hideWhenSelect === undefined
+    && gate?.default === true && shownByDefault(gate)
+}
 
 test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({ app, screen, browser }) => {
   await openReady(app, screen, browser)
   await openSettings(screen)
   await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+
+  // 页签条能横向滚动，放不下时后面的页签会藏起来，所以常规窗口里必须一次放得下。
+  expect(await browser.evaluate(() => {
+    const strip = document.querySelector('[data-tps-tab]')?.parentElement
+    return strip ? strip.scrollWidth - strip.clientWidth : null
+  })).toBe(0)
 
   const expectShown = async (fields: ToolPlusField[]): Promise<void> => {
     for (const field of fields.filter(shownByDefault)) {

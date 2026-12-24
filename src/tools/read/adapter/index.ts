@@ -20,6 +20,7 @@ import { renderOmpPrompt } from '../../shared/omp-prompt.ts'
 import type { OutputMeta } from '../../omp/tools/output-meta.ts'
 import { ReadTool } from '../../omp/tools/read.ts'
 import { foldRangeArguments } from '../../omp/tools/read-arguments.ts'
+import { isCompleteReadResult } from '../../omp/tools/read-supersede.ts'
 import { repeatReadHint } from '../../omp/tools/read-repeat.ts'
 import type { AttachmentsService, ImageBridge, LlmRouteService, SavedImageRef } from '../../shared/image-bridge.ts'
 import { readCardMeta } from '../../../web/host/read.ts'
@@ -63,6 +64,8 @@ export interface ReadToolOutput {
   notice?: string
   totalLines?: number
   truncated?: boolean
+  /** 是否看到了整个文件（没有截断、折叠摘要、超长行）。清理重复读取时据此判断能否替掉之前的分段读取。 */
+  complete?: boolean
   /** 拍板#22：图片读取的附件提交结果（信封文本已并入 text，此字段供 UI/审计）。 */
   image?: SavedImageRef
   /**
@@ -97,6 +100,7 @@ export function toReadToolResult(result: AgentToolResult<any>, args: any): ReadT
     ...(notice ? { notice } : {}),
     ...(typeof details.totalLines === 'number' ? { totalLines: details.totalLines } : {}),
     ...(typeof details.truncation !== 'undefined' ? { truncated: true } : {}),
+    ...(isCompleteReadResult(details) ? { complete: true } : {}),
     ...(details.image !== undefined && typeof details.image === 'object' ? { image: details.image as SavedImageRef } : {}),
     ...(display === undefined ? {} : { display }),
     ...(source === undefined ? {} : { source: { type: String(source.type), value: String(source.value) } }),
@@ -155,6 +159,7 @@ export function registerRead(ctx: Context, getConfig: () => RuntimeConfig): () =
           text: { type: 'string', required: true },
           notice: { type: 'string' },
           truncated: { type: 'boolean' },
+          complete: { type: 'boolean' },
           totalLines: { type: 'number' },
           offset: { type: 'number' },
           // 卡片取数载体（§4.4）：引擎的 displayContent + source meta。

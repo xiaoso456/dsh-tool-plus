@@ -10,212 +10,116 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsFormShell } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ToolPlusField } from '../config/fields.ts'
-import { hasOwn, type NumberControl, type SelectControl, type ToggleControl } from './rows.tsx'
+import type { ToolPlusField, ToolPlusFieldValue } from '../config/fields.ts'
+import type { FieldControl } from './rows.tsx'
 
 /** The flat settings document shape this form edits. */
-export type ToolSettingsValue = Record<string, number | boolean | string | undefined>
+export type ToolSettingsValue = Record<string, ToolPlusFieldValue | undefined>
 
-/** One group of controls (a Bash subgroup or a whole tool's section). */
-export interface ToolFormGroup {
-  group: string
-  numbers: NumberControl[]
-  selects: SelectControl[]
-  toggles: ToggleControl[]
-}
+type Snapshot = ConfigFormSnapshot<ToolSettingsValue>
 
 /** The form state a settings surface renders. */
 export interface ToolForm {
   shell: SettingsFormShell
   /** Namespace sync state, so the page can show a skeleton or an explanation. */
-  status: ConfigFormSnapshot<ToolSettingsValue>['status']
+  status: Snapshot['status']
   /** A stored draft was dropped because the document moved on underneath it. */
   draftDropped: boolean
-  /** Controls grouped by `ToolPlusField.group`, in first-appearance order. */
-  groups: ToolFormGroup[]
-  actions: {
-    edit: (field: string, text: string) => void
-    resetField: (field: string) => void
-    /** @returns true when the Host accepted every submitted field. */
-    save: () => Promise<boolean>
-    discard: () => void
+  /** The control of every field, by field name. `action` fields have none. */
+  controls: ReadonlyMap<string, FieldControl>
+  /** Stage a value; a number is staged as the text in its box. */
+  edit: (field: string, value: ToolPlusFieldValue) => void
+  /** Stage "back to the default". */
+  resetField: (field: string) => void
+  /** @returns true when the Host accepted every submitted field. */
+  save: () => Promise<boolean>
+  discard: () => void
+}
+
+/** A staged edit: the value, the text of a number box, or null for "back to the default". */
+type Staged = Readonly<Record<string, ToolPlusFieldValue | null>>
+
+/** What a staged edit does to the user document. */
+type Outcome =
+  | { readonly kind: 'invalid' }
+  | { readonly kind: 'revert' }
+  | { readonly kind: 'set'; readonly value: ToolPlusFieldValue }
+
+function sameValue(a: unknown, b: unknown): boolean {
+  return a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]))
+}
+
+/** Value a cleared field goes back to: the composition base when present, else the field's default. */
+function baseOf(snap: Snapshot, field: ToolPlusField): ToolPlusFieldValue {
+  return snap.base !== undefined && Object.hasOwn(snap.base as object, field.name)
+    ? (snap.base as ToolSettingsValue)[field.name] ?? field.default
+    : field.default
+}
+
+/** What the user's own document says about a field, or undefined when it says nothing. */
+function storedOf(snap: Snapshot, field: ToolPlusField): ToolPlusFieldValue | undefined {
+  return (snap.user as ToolSettingsValue | undefined)?.[field.name]
+}
+
+function outcomeOf(field: ToolPlusField, staged: ToolPlusFieldValue | null, base: ToolPlusFieldValue): Outcome {
+  if (staged === null) return { kind: 'revert' }
+  let value = staged
+  if (field.kind === 'number') {
+    const text = String(staged).trim()
+    if (text === '') return { kind: 'revert' }
+    value = Number(text)
+    if (!Number.isFinite(value)) return { kind: 'invalid' }
   }
-  editSelect: (field: string, value: string) => void
-  onToggle: (field: string, checked: boolean) => void
+  return sameValue(value, base) ? { kind: 'revert' } : { kind: 'set', value }
 }
 
-/** Schema defaults from the field table: what a cleared field reverts to. */
-function defaultsOf(fields: readonly ToolPlusField[]): Record<string, number | boolean | string> {
-  const out: Record<string, number | boolean | string> = {}
-  for (const field of fields) out[field.name] = field.default
-  return out
-}
-
-/** Value a cleared field will revert to: the composition base when present, else the schema default. */
-function revertValue(snap: ConfigFormSnapshot<ToolSettingsValue>, defaults: Record<string, number | boolean | string>, field: string): number | boolean | string | undefined {
-  if (hasOwn(snap.base, field)) return (snap.base as Record<string, unknown>)[field] as number | boolean | string
-  return defaults[field]
-}
-
-/**
- * Text of a staged (or resolved) value for the number controls.
- *
- * A staged value is shown exactly as typed — an emptied box stays empty (the
- * default moves to the placeholder), so the next keystroke appends to nothing
- * instead of to the reverted default. Save already treats blank as "revert".
- */
-function numberText(staged: string | undefined, hasStaged: boolean, resolved: number | boolean | string | undefined): string {
-  if (hasStaged) return staged ?? ''
-  return resolved === undefined || typeof resolved === 'boolean' ? '' : String(resolved)
-}
-
-function renderNumber(field: ToolPlusField, numbers: Record<string, string>, value: ToolSettingsValue, snap: ConfigFormSnapshot<ToolSettingsValue>, defaults: Record<string, number | boolean | string>): NumberControl {
-  const hasStaged = Object.prototype.hasOwnProperty.call(numbers, field.name)
-  const staged = numbers[field.name]
-  const resolved = value[field.name]
-  const text = numberText(staged, hasStaged, typeof resolved === 'boolean' ? undefined : resolved)
-  const baseVal = revertValue(snap, defaults, field.name)
-  const userStored = hasOwn(snap.user, field.name)
-
-  let overridden = false
-  let invalid = false
-  if (hasStaged) {
-    const trimmed = (staged ?? '').trim()
-    if (trimmed === '') {
-      overridden = false
-    } else {
-      const num = Number(trimmed)
-      if (Number.isFinite(num)) {
-        overridden = num !== baseVal
-      } else {
-        invalid = true
-      }
-    }
-  } else {
-    overridden = userStored
+/** Whether carrying out `outcome` would change the user document. Invalid text counts: it is still the user's draft. */
+function changesDocument(outcome: Outcome, stored: ToolPlusFieldValue | undefined): boolean {
+  switch (outcome.kind) {
+    case 'invalid': return true
+    case 'revert': return stored !== undefined
+    case 'set': return !sameValue(outcome.value, stored)
   }
-
-  // The reverted value lives in the placeholder: an emptied box shows what it
-  // will fall back to without ever pretending it holds that value.
-  const placeholder = baseVal === undefined ? '' : String(baseVal)
-  return { field: field.name, labelKey: field.labelKey, hintKey: field.hintKey, tipKey: field.tipKey, text, placeholder, overridden, invalid }
 }
 
-function renderSelect(field: ToolPlusField, selects: Record<string, string | null>, value: ToolSettingsValue, snap: ConfigFormSnapshot<ToolSettingsValue>, defaults: Record<string, number | boolean | string>): SelectControl {
-  const hasStaged = Object.prototype.hasOwnProperty.call(selects, field.name)
-  const staged = selects[field.name]
-  const resolved = value[field.name]
-  const baseVal = String(revertValue(snap, defaults, field.name) ?? '')
-  const v = hasStaged ? (staged ?? baseVal) : (typeof resolved === 'string' ? resolved : baseVal)
-  const userStored = hasOwn(snap.user, field.name)
-
-  let overridden = false
-  if (hasStaged) {
-    if (staged === null || staged === baseVal) overridden = false
-    else overridden = true
-  } else {
-    overridden = userStored
-  }
-
-  return {
+function controlOf(field: ToolPlusField, snap: Snapshot, staged: Staged): FieldControl | undefined {
+  const base = baseOf(snap, field)
+  const edited = Object.hasOwn(staged, field.name)
+  const outcome = edited ? outcomeOf(field, staged[field.name]!, base) : undefined
+  const common = {
     field: field.name,
     labelKey: field.labelKey,
     hintKey: field.hintKey,
     tipKey: field.tipKey,
-    options: field.options ?? [],
-    value: v,
-    overridden,
+    overridden: outcome === undefined ? storedOf(snap, field) !== undefined : outcome.kind === 'set',
   }
-}
-
-
-function renderToggle(field: ToolPlusField, toggles: Record<string, boolean | null>, value: ToolSettingsValue, snap: ConfigFormSnapshot<ToolSettingsValue>, defaults: Record<string, number | boolean | string>): ToggleControl {
-  const hasStaged = Object.prototype.hasOwnProperty.call(toggles, field.name)
-  const staged = toggles[field.name]
-  const baseVal = Boolean(revertValue(snap, defaults, field.name))
-  const userStored = hasOwn(snap.user, field.name)
-  const effectiveVal = hasStaged ? (staged ?? baseVal) : Boolean(value[field.name])
-
-  let overridden = false
-  if (hasStaged) {
-    if (staged === null || staged === baseVal) overridden = false
-    else overridden = true
-  } else {
-    overridden = userStored
-  }
-
-  return { field: field.name, labelKey: field.labelKey, hintKey: field.hintKey, tipKey: field.tipKey, checked: effectiveVal, overridden }
-}
-
-/** Whether any staged edit would change the user document. */
-function isDirty(
-  snap: ConfigFormSnapshot<ToolSettingsValue>,
-  defaults: Record<string, number | boolean | string>,
-  selects: Record<string, string | null>,
-  numbers: Record<string, string>,
-  toggles: Record<string, boolean | null>,
-): boolean {
-  for (const [field, staged] of Object.entries(selects)) {
-    const baseVal = String(revertValue(snap, defaults, field) ?? '')
-    const userStored = hasOwn(snap.user, field)
-    const userVal = (snap.user as Record<string, unknown> | undefined)?.[field]
-    if (staged === null) {
-      if (userStored) return true
-    } else if (staged === baseVal) {
-      if (userStored) return true
-    } else {
-      if (!userStored || userVal !== staged) return true
+  const value = edited ? staged[field.name] ?? base : snap.value?.[field.name] ?? base
+  switch (field.kind) {
+    // A staged number is shown exactly as typed. An emptied box stays empty and
+    // shows the default as its placeholder, so the next key does not append to it.
+    case 'number': return {
+      ...common, kind: 'number',
+      text: edited ? String(staged[field.name] ?? '') : String(value),
+      placeholder: String(base),
+      invalid: outcome?.kind === 'invalid',
     }
+    case 'boolean': return { ...common, kind: 'boolean', checked: value === true }
+    case 'select':
+    case 'model': return { ...common, kind: field.kind, value: String(value), options: field.options ?? [] }
+    case 'order': return { ...common, kind: 'order', value: value as readonly string[], options: field.options ?? [], comparison: field.comparison }
+    // Not part of the staged form: the section renders its own button row.
+    case 'action': return undefined
   }
-  for (const [field, staged] of Object.entries(numbers)) {
-    const baseVal = revertValue(snap, defaults, field)
-    const userStored = hasOwn(snap.user, field)
-    const userVal = (snap.user as Record<string, unknown> | undefined)?.[field]
-    const trimmed = staged.trim()
-    if (trimmed === '') {
-      if (userStored) return true
-    } else {
-      const num = Number(trimmed)
-      if (Number.isFinite(num)) {
-        if (num === baseVal) {
-          if (userStored) return true
-        } else {
-          if (!userStored || userVal !== num) return true
-        }
-      } else {
-        return true // invalid draft keeps dirty
-      }
-    }
-  }
-  for (const [field, staged] of Object.entries(toggles)) {
-    const baseVal = Boolean(revertValue(snap, defaults, field))
-    const userStored = hasOwn(snap.user, field)
-    const userVal = (snap.user as Record<string, unknown> | undefined)?.[field]
-    if (staged === null) {
-      if (userStored) return true
-    } else if (staged === baseVal) {
-      if (userStored) return true
-    } else {
-      if (!userStored || userVal !== staged) return true
-    }
-  }
-  return false
-}
-
-/** Staged edits, as stored between mounts. */
-interface StagedDraft {
-  numbers: Record<string, string>
-  selects: Record<string, string | null>
-  toggles: Record<string, boolean | null>
 }
 
 /** One persisted draft: the staged values plus the baseline they were typed against. */
-interface StoredDraft extends StagedDraft {
+interface StoredDraft {
   version: number
   /** Namespace revision at staging time (the document's "version"). */
   revision: number | undefined
   /** Serialized composition layer — the values a cleared field reverts to. */
   base: string
+  staged: Staged
 }
 
 /**
@@ -226,10 +130,10 @@ type DraftInspection =
   | { kind: 'none' }
   | { kind: 'pending' }
   | { kind: 'dropped' }
-  | ({ kind: 'ready' } & StagedDraft)
+  | { kind: 'ready'; staged: Staged }
 
 /** Draft format version, bumped whenever the stored shape changes. */
-const DRAFT_VERSION = 1
+const DRAFT_VERSION = 2
 
 function draftStorage(): Storage | null {
   try {
@@ -239,7 +143,7 @@ function draftStorage(): Storage | null {
   }
 }
 
-function baseStamp(snap: ConfigFormSnapshot<ToolSettingsValue>): string {
+function baseStamp(snap: Snapshot): string {
   try {
     return JSON.stringify(snap.base ?? null)
   } catch {
@@ -253,7 +157,7 @@ function baseStamp(snap: ConfigFormSnapshot<ToolSettingsValue>): string {
  * over are unchanged; anything else means the document moved on and the
  * staged text would write stale values over newer ones.
  */
-function inspectDraft(key: string, snap: ConfigFormSnapshot<ToolSettingsValue>): DraftInspection {
+function inspectDraft(key: string, snap: Snapshot): DraftInspection {
   if (snap.status !== 'ready') return { kind: 'pending' }
   const store = draftStorage()
   if (store === null) return { kind: 'none' }
@@ -273,7 +177,7 @@ function inspectDraft(key: string, snap: ConfigFormSnapshot<ToolSettingsValue>):
   if (parsed.version !== DRAFT_VERSION || parsed.revision !== snap.revision || parsed.base !== baseStamp(snap)) {
     return { kind: 'dropped' }
   }
-  return { kind: 'ready', numbers: parsed.numbers ?? {}, selects: parsed.selects ?? {}, toggles: parsed.toggles ?? {} }
+  return { kind: 'ready', staged: parsed.staged }
 }
 
 function clearDraft(key: string): void {
@@ -301,12 +205,8 @@ function writeDraft(key: string, draft: StoredDraft): void {
  * changed while the write was in flight — same field, different value means it
  * was edited after the snapshot and has not been written yet.
  */
-function unstaged<T>(staged: Record<string, T>, submitted: Record<string, T>): Record<string, T> {
-  const next: Record<string, T> = {}
-  for (const [field, value] of Object.entries(staged)) {
-    if (!Object.prototype.hasOwnProperty.call(submitted, field) || submitted[field] !== value) next[field] = value
-  }
-  return next
+function unsaved(staged: Staged, submitted: Staged): Staged {
+  return Object.fromEntries(Object.entries(staged).filter(([field, value]) => !Object.hasOwn(submitted, field) || submitted[field] !== value))
 }
 
 /**
@@ -319,16 +219,13 @@ function unstaged<T>(staged: Record<string, T>, submitted: Record<string, T>): R
  * @returns the form state and its write actions.
  */
 export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readonly ToolPlusField[], draftKey: string): ToolForm {
-  const defaults = useMemo(() => defaultsOf(fields), [fields])
-  const [snap, setSnap] = useState<ConfigFormSnapshot<ToolSettingsValue>>(() => scope.getSnapshot())
+  const [snap, setSnap] = useState<Snapshot>(() => scope.getSnapshot())
   // Read the parked draft once, synchronously, so a restore never flashes the
   // defaults first. A pending read is settled by the effect below.
   const inspected = useRef<DraftInspection | null>(null)
   if (inspected.current === null) inspected.current = inspectDraft(draftKey, scope.getSnapshot())
   const first = inspected.current
-  const [numbers, setNumbers] = useState<Record<string, string>>(() => first.kind === 'ready' ? first.numbers : {})
-  const [selects, setSelects] = useState<Record<string, string | null>>(() => first.kind === 'ready' ? first.selects : {})
-  const [toggles, setToggles] = useState<Record<string, boolean | null>>(() => first.kind === 'ready' ? first.toggles : {})
+  const [staged, setStaged] = useState<Staged>(() => first.kind === 'ready' ? first.staged : {})
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const [draftDropped, setDraftDropped] = useState(() => first.kind === 'dropped')
@@ -342,30 +239,19 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
     setFailed(false)
   }), [scope])
 
-  const value = snap.value ?? {}
   const writable = snap.writable
-
-  const groups = useMemo<ToolFormGroup[]>(() => {
-    const order: string[] = []
-    const map = new Map<string, ToolFormGroup>()
-    for (const field of fields) {
-      let group = map.get(field.group)
-      if (group === undefined) {
-        order.push(field.group)
-        group = { group: field.group, numbers: [], selects: [], toggles: [] }
-        map.set(field.group, group)
-      }
-      if (field.kind === 'number') group.numbers.push(renderNumber(field, numbers, value, snap, defaults))
-      else if (field.kind === 'select') group.selects.push(renderSelect(field, selects, value, snap, defaults))
-      else if (field.kind === 'boolean') group.toggles.push(renderToggle(field, toggles, value, snap, defaults))
-      // kind === 'action': not part of the staged form — the section renders
-      // its own button row and never contributes to dirty/validation.
-    }
-    return order.map(key => map.get(key)!)
-  }, [fields, numbers, selects, toggles, value, snap, defaults])
-
-  const invalid = groups.some(group => group.numbers.some(c => c.invalid))
-  const dirty = useMemo(() => isDirty(snap, defaults, selects, numbers, toggles), [snap, defaults, selects, numbers, toggles])
+  const controls = useMemo(() => new Map(fields.flatMap((field) => {
+    const control = controlOf(field, snap, staged)
+    return control === undefined ? [] : [[field.name, control] as const]
+  })), [fields, snap, staged])
+  /** The staged edits that would change the document. */
+  const pending = useMemo(() => fields.flatMap((field) => {
+    if (!Object.hasOwn(staged, field.name)) return []
+    const outcome = outcomeOf(field, staged[field.name]!, baseOf(snap, field))
+    return changesDocument(outcome, storedOf(snap, field)) ? [{ field: field.name, outcome }] : []
+  }), [fields, snap, staged])
+  const dirty = pending.length > 0
+  const invalid = pending.some(({ outcome }) => outcome.kind === 'invalid')
 
   // The namespace can still be loading on the first mount (page reloaded on
   // this section): settle the parked draft as soon as a baseline exists.
@@ -374,13 +260,8 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
     const found = inspectDraft(draftKey, snap)
     if (found.kind === 'pending') return
     inspected.current = found
-    if (found.kind === 'ready') {
-      setNumbers(found.numbers)
-      setSelects(found.selects)
-      setToggles(found.toggles)
-    } else if (found.kind === 'dropped') {
-      setDraftDropped(true)
-    }
+    if (found.kind === 'ready') setStaged(found.staged)
+    else if (found.kind === 'dropped') setDraftDropped(true)
     setDraftSettled(true)
   }, [snap, draftKey])
 
@@ -400,96 +281,44 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
       clearDraft(draftKey)
       return
     }
-    writeDraft(draftKey, {
-      version: DRAFT_VERSION,
-      revision: snap.revision,
-      base: baseStamp(snap),
-      numbers,
-      selects,
-      toggles,
-    })
-  }, [draftSettled, snap, dirty, numbers, selects, toggles, draftKey])
+    writeDraft(draftKey, { version: DRAFT_VERSION, revision: snap.revision, base: baseStamp(snap), staged })
+  }, [draftSettled, snap, dirty, staged, draftKey])
 
-  const edit = useCallback((field: string, text: string) => {
+  const stage = useCallback((field: string, value: ToolPlusFieldValue | null) => {
     setFailed(false)
-    setNumbers(prev => ({ ...prev, [field]: text }))
+    setStaged(prev => ({ ...prev, [field]: value }))
   }, [])
-
-  const editSelect = useCallback((field: string, value: string) => {
-    setFailed(false)
-    setSelects(prev => ({ ...prev, [field]: value }))
-  }, [])
-
-  const onToggle = useCallback((field: string, checked: boolean) => {
-    setFailed(false)
-    setToggles(prev => ({ ...prev, [field]: checked }))
-  }, [])
-
-  const resetField = useCallback((field: string) => {
-    setFailed(false)
-    setNumbers(prev => ({ ...prev, [field]: '' }))
-    setSelects(prev => ({ ...prev, [field]: null }))
-    setToggles(prev => ({ ...prev, [field]: null }))
-  }, [])
+  const resetField = useCallback((field: string) => { stage(field, null) }, [stage])
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!writable || invalid) return false
     // Snapshot what this save submits: anything typed while the writes are in
     // flight must stay staged (and dirty), not be wiped by the cleanup below.
-    const submitted: StagedDraft = { numbers, selects, toggles }
+    const submitted = staged
     setSaving(true)
     setFailed(false)
     let accepted = true
     try {
-      for (const [field, staged] of Object.entries(submitted.numbers)) {
-        const baseVal = revertValue(snap, defaults, field)
-        const trimmed = staged.trim()
-        if (trimmed === '' || Number(trimmed) === baseVal) {
-          if (hasOwn(snap.user, field)) accepted = (await scope.unset(field)) && accepted
-        } else {
-          accepted = (await scope.set(field, Number(trimmed))) && accepted
-        }
-      }
-      for (const [field, staged] of Object.entries(submitted.selects)) {
-        const baseVal = String(revertValue(snap, defaults, field) ?? '')
-        if (staged === null || staged === baseVal) {
-          if (hasOwn(snap.user, field)) accepted = (await scope.unset(field)) && accepted
-        } else {
-          accepted = (await scope.set(field, staged)) && accepted
-        }
-      }
-      for (const [field, staged] of Object.entries(submitted.toggles)) {
-        const baseVal = Boolean(revertValue(snap, defaults, field))
-        if (staged === null || staged === baseVal) {
-          if (hasOwn(snap.user, field)) accepted = (await scope.unset(field)) && accepted
-        } else {
-          accepted = (await scope.set(field, staged)) && accepted
-        }
+      for (const { field, outcome } of pending) {
+        accepted = (outcome.kind === 'set' ? await scope.set(field, outcome.value) : await scope.unset(field)) && accepted
       }
     } catch {
       accepted = false
     } finally {
       setSaving(false)
     }
-    if (accepted) {
-      setNumbers(prev => unstaged(prev, submitted.numbers))
-      setSelects(prev => unstaged(prev, submitted.selects))
-      setToggles(prev => unstaged(prev, submitted.toggles))
-    } else {
-      // The document did not take these values: keep every one staged, so the
-      // failure message ("kept for you to correct") stays true.
-      setFailed(true)
-    }
+    // When the document did not take the values, keep every one staged, so the
+    // failure message ("kept for you to correct") stays true.
+    if (accepted) setStaged(prev => unsaved(prev, submitted))
+    else setFailed(true)
     return accepted
-  }, [scope, writable, invalid, numbers, selects, toggles, snap, defaults])
+  }, [scope, writable, invalid, staged, pending])
 
   const discard = useCallback(() => {
     setFailed(false)
-    setNumbers({})
-    setSelects({})
-    setToggles({})
+    setStaged({})
   }, [])
 
   const shell: SettingsFormShell = { available: snap.status === 'ready', writable, dirty, invalid, saving, failed }
-  return { shell, status: snap.status, draftDropped, groups, actions: { edit, resetField, save, discard }, editSelect, onToggle }
+  return { shell, status: snap.status, draftDropped, controls, edit: stage, resetField, save, discard }
 }

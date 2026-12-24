@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { comparePlugins } from '../presets/compare.ts'
 import { mountedConflicts } from '../presets/conflicts.ts'
 import { planPresetAction } from '../presets/plan.ts'
-import { OFFICIAL_BASE_OF, rebasePlugins, type RebaseResult } from '../presets/rebase.ts'
+import { mountsOurCompaction, OFFICIAL_BASE_OF, rebasePlugins, type RebaseResult } from '../presets/rebase.ts'
 import { isRowList, sameValue } from '../presets/rows.ts'
 import {
   BUNDLED_PRESET_IDS,
@@ -263,6 +263,7 @@ export async function listPresetStatuses(ctx: PresetHostCtx): Promise<PresetStat
         ...(broken === undefined ? {} : { broken }),
         customized,
         followOfficial: official.ok && !sameValue(official.plugins, plugins),
+        ourCompaction: isRowList(plugins) && mountsOurCompaction(plugins),
       }
     }),
     templates: presets.filter(preset => preset.ours).map(({ id, name }) => (name === undefined ? { id } : { id, name })),

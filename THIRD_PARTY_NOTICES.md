@@ -6,7 +6,10 @@ This project contains code adapted from the upstream project
 Scope of ported upstream code:
 
 - from **oh-my-pi** (MIT, notice below): the engine sources and tool prompts
-  under `src/tools/omp/`, and the bash runtime under `src/tools/bash/`. The edit
+  under `src/tools/omp/`, the bash runtime under `src/tools/bash/`, and the
+  compaction rules and prompts under `src/compaction/`. Two modules of
+  `@oh-my-pi/pi-agent-core` (`compaction/shake`, `compaction/pruning`) are not
+  copied into the sources but are bundled into the published files. The edit
   and web-reading engines are not vendored: they live in upstream's Rust crates
   and reach this plugin through the `@oh-my-pi/pi-natives` dependency, which
   ships upstream's compiled binary.

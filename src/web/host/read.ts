@@ -180,6 +180,7 @@ export function readCardMeta(args: unknown, value: unknown): ReadCardMeta | null
     offset: kept[0]?.number ?? lines[0]!.number,
     lines: [...kept],
     totalLines,
+    ...value.complete === true ? { complete: true } : {},
     ...language === undefined || language === '' ? {} : { lang: language },
   })
 

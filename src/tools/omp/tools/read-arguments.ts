@@ -75,6 +75,10 @@ function rangeText(range: RangeSelector): string {
 	return parts.join(",");
 }
 
+function rawFlag(args: Record<string, unknown>): string {
+	return String(args.raw ?? false).trim().toLowerCase();
+}
+
 /** The path without its selector, and the selector; undefined when it is one a range cannot join. */
 async function splitTarget(target: string, cwd: string): Promise<{ base: string; selector: ParsedSelector } | undefined> {
 	const url = parseReadUrlTarget(target);
@@ -84,6 +88,25 @@ async function splitTarget(target: string, cwd: string): Promise<{ base: string;
 	const selector = parseSel(sel);
 	const joinable = selector.kind === "none" ? sel === undefined : selector.kind !== "conflicts" && selector.kind !== "image";
 	return joinable ? { base: path, selector } : undefined;
+}
+
+/** The selector the arguments and the path's own range agree on, "" without any; undefined when one is malformed or they disagree. */
+function agreedRange(args: Record<string, unknown>, own?: ParsedSelector): string | undefined {
+	const candidates = describedRanges(args).map(parseRange);
+	if (own?.kind === "lines" || own?.kind === "tail") candidates.push(own);
+	const ranges = new Set(candidates.map(range => range && rangeText(range)));
+	return ranges.size > 1 ? undefined : ranges.size === 0 ? "" : [...ranges][0];
+}
+
+/**
+ * What a finished call read, for comparing it with another: like
+ * {@link foldRangeArguments}, but without looking at the disk again.
+ * Undefined without a path or a sensible range.
+ */
+export function readTargetOf(args: Record<string, unknown>): string | undefined {
+	const range = agreedRange(args);
+	if (typeof args.path !== "string" || args.path === "" || range === undefined) return undefined;
+	return [args.path, rawFlag(args) === "true" ? "raw" : "", range].filter(Boolean).join(":");
 }
 
 /**
@@ -96,15 +119,13 @@ export async function foldRangeArguments(args: Record<string, unknown>, cwd: str
 	const sent = FOREIGN_KEYS.filter(key => args[key] != null);
 	if (sent.length === 0) return target;
 	const split = await splitTarget(target, cwd);
-	const raw = String(args.raw ?? false).trim().toLowerCase();
-	const candidates = describedRanges(args).map(parseRange);
-	if (split?.selector.kind === "lines" || split?.selector.kind === "tail") candidates.push(split.selector);
-	const ranges = new Set(candidates.map(range => range && rangeText(range)));
-	if (!split || ranges.size > 1 || ranges.has(undefined) || (raw !== "true" && raw !== "false")) {
+	const raw = rawFlag(args);
+	const range = agreedRange(args, split?.selector);
+	if (!split || range === undefined || (raw !== "true" && raw !== "false")) {
 		throw new ToolError(
 			`read takes no ${sent.map(key => `\`${key}\``).join(", ")} argument. Put the lines in \`path\` instead: <file>:A-B, or <file>:raw:A-B.`,
 		);
 	}
 	const { base, selector } = split;
-	return [base, raw === "true" || isRawSelector(selector) ? "raw" : undefined, ...ranges].filter(Boolean).join(":");
+	return [base, raw === "true" || isRawSelector(selector) ? "raw" : "", range].filter(Boolean).join(":");
 }

@@ -1,8 +1,8 @@
 /**
  * Tool Plus settings section — the plugin's own page in the Settings panel,
  * registered into the `settings.section` slot (nav id `tool-plus`). The page
- * renders one tab per tool (Bash / Read / Write & Edit / Grep / Glob /
- * Ast Grep / Ast Edit) plus a leading 全局 / Global tab — the plugin-level
+ * renders one tab per tool or family of tools (Bash / Read / Write & Edit /
+ * Search / …) plus a leading 全局 / Global tab — the plugin-level
  * container, holding two groups: 对话卡片 (the plugin-wide browser-card
  * switch) and 预设 (the agent-preset roster: status, difference summary and
  * the manual upgrade/reset actions); switching a tab shows that tool's configurable
@@ -36,8 +36,10 @@ import { IconChevronDownOutlineRegular, IconWarningOutlineRegular, Toast } from 
 import {
   BASH_SUBTABS,
   bashSubtabOf,
+  toolPlusField,
   TOOL_PLUS_FIELDS,
   TOOL_PLUS_GROUP_LABELS,
+  FOLDED_GROUPS,
   TOOL_PLUS_TABS,
   type BashSubtab,
   type ToolPlusField,
@@ -51,8 +53,9 @@ import {
   type RmSafeStatusValue,
 } from '../rpc/runtime-status.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
-import { useToolForm, type ToolSettingsValue } from './forms.ts'
-import { useInert, injectSettingsRowsCss, NumberRow, SelectRow, ToggleRow, ActionRow, type ActionControl, type NumberControl, type SelectControl, type ToggleControl } from './rows.tsx'
+import { CompactionPresetNote, ModelRow } from './CompactionPanel.tsx'
+import { useToolForm, type ToolForm, type ToolSettingsValue } from './forms.ts'
+import { useInert, injectSettingsRowsCss, NumberRow, OrderRow, SelectRow, ToggleRow, ActionRow, type FieldControl } from './rows.tsx'
 import { rmSafeStatusText } from './rm-safe-status-text.ts'
 import { nativeStatusShort, nativeStatusText } from './native-status-text.ts'
 import { PresetPanel } from './PresetPanel.tsx'
@@ -90,13 +93,16 @@ const CSS = `
 .tps-section{box-sizing:border-box;display:flex;flex-direction:column;gap:16px;padding-top:2px;--tps-gutter:10px}
 .tps-heading{margin:0;font-size:18px;font-weight:600;line-height:26px;color:var(--dsw-alias-label-primary);animation:tps-rise .38s cubic-bezier(.22,1,.36,1) both}
 .tps-intro{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);max-width:64ch;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .05s both}
-.tps-tabs{position:relative;display:flex;align-items:flex-end;gap:22px;border-bottom:1px solid var(--dsw-alias-border-l2);margin:2px var(--tps-gutter) 0 0;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .1s both}
+/* The strip scrolls when the window is too narrow for it. Its line is an inset
+   shadow because a scroller clips the underline that sits on a real border. */
+.tps-tabs{position:relative;display:flex;flex:none;align-items:flex-end;gap:22px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;box-shadow:inset 0 -1px var(--dsw-alias-border-l2);margin:2px var(--tps-gutter) 0 0;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .1s both}
+.tps-tabs::-webkit-scrollbar{display:none}
 .tps-tab{position:relative;appearance:none;border:none;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);padding:7px 1px 9px;cursor:pointer;white-space:nowrap;transition:color .16s ease,transform .1s ease}
 .tps-tab:hover:not([data-active="true"]){color:var(--dsw-alias-label-primary)}
 .tps-tab[data-active="true"]{color:var(--dsw-alias-label-primary)}
 .tps-tab:active:not(:disabled){transform:scale(.97)}
-.tps-tab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:2px}
-.tps-tabIndicator{position:absolute;bottom:-1px;left:0;height:2px;border-radius:2px 2px 0 0;background:var(--dsw-alias-state-business-primary);pointer-events:none;transform-origin:left center}
+.tps-tab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;border-radius:2px}
+.tps-tabIndicator{position:absolute;bottom:0;left:0;height:2px;border-radius:2px 2px 0 0;background:var(--dsw-alias-state-business-primary);pointer-events:none;transform-origin:left center}
 .tps-panels{position:relative;display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0}
 .tps-panel{display:flex;flex:1 1 auto;flex-direction:column;gap:14px;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin}
 .tps-panel[data-exit="false"]{position:relative;z-index:1;animation:tps-panel-in .14s cubic-bezier(.22,1,.36,1) both}
@@ -105,19 +111,24 @@ const CSS = `
 .tps-panel::-webkit-scrollbar-track{background:transparent}
 .tps-panel::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:999px;background-color:color-mix(in srgb, var(--dsw-alias-label-tertiary) 45%, transparent);background-clip:content-box}
 .tps-panel::-webkit-scrollbar-thumb:hover{background-color:color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, transparent)}
-.tps-rowSlot{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows .2s cubic-bezier(.22,1,.36,1),opacity .16s ease}
+.tps-rowSlot{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows .2s cubic-bezier(.22,1,.36,1),opacity .16s ease,visibility .2s}
 /* Collapsed rows keep their 1px separator transparent: a zero-height box still
    paints its border, and three stacked collapsed slots showed up as a 3px line. */
-.tps-rowSlot[data-open="false"]{grid-template-rows:0fr;opacity:0}
-.tps-rowSlot[data-open="false"] .tps-rowSlotInner{border-bottom-color:transparent}
+.tps-rowSlot[data-open="false"]{grid-template-rows:0fr;opacity:0;visibility:hidden}
+.tps-rowSlot[data-open="false"]>.tps-rowSlotInner{border-bottom-color:transparent}
 /* The 4px horizontal padding keeps the focused control's outline inside the
    clipping box; the matching negative margin keeps every column exactly where
    it was, so only the hairline runs 4px wider on each side. */
 .tps-rowSlotInner{min-width:0;min-height:0;overflow:hidden;padding:0 4px;margin:0 -4px;border-bottom:1px solid transparent;border-bottom-color:var(--dsw-alias-border-l1);transition:border-bottom-color .2s ease}
-.tps-rowSlot[data-last="true"] .tps-rowSlotInner{border-bottom:none}
+.tps-rowSlot[data-last="true"]>.tps-rowSlotInner{border-bottom:none}
 .tps-subpanel{display:flex;flex-direction:column;gap:14px;min-width:0}
 .tps-group{display:flex;flex-direction:column}
 .tps-groupTitle{font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary);margin:0 0 6px;padding:0 2px}
+.tps-groupToggle{appearance:none;display:inline-flex;align-items:center;gap:6px;margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer;border-radius:4px}
+.tps-groupToggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.tps-groupChevron{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .2s cubic-bezier(.22,1,.36,1)}
+.tps-groupToggle[aria-expanded="false"] .tps-groupChevron{transform:rotate(-90deg)}
+.tps-groupChanged{margin-left:8px;font-size:12px;font-weight:400;color:var(--dsw-alias-label-secondary)}
 .tps-card{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-3);padding:0 16px}
 .tps-empty{border:1px dashed var(--dsw-alias-border-l3);border-radius:12px;padding:24px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}
 .tps-emptyTitle{margin:0;font-size:14px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary)}
@@ -234,6 +245,8 @@ function useSlidingUnderline(activeKey: string | undefined, durationMs: number):
     if (target === null) return
     const left = target.offsetLeft
     const width = target.offsetWidth
+    // In a strip that scrolls, bring the selected tab just into view.
+    container.scrollLeft = Math.min(left, Math.max(container.scrollLeft, left + width - container.clientWidth))
     const previous = committed.current
     committed.current = { left, width }
     if (previous !== null && previous.left === left && previous.width === width) return
@@ -291,23 +304,54 @@ function scrollPaneOf(element: HTMLElement): HTMLElement | null {
   return null
 }
 
-/** Current effective value of a boolean/select control (staged or resolved). */
-function controlValue(form: ReturnType<typeof useToolForm>, field: string): number | boolean | string | undefined {
-  for (const group of form.groups) {
-    for (const c of group.toggles) if (c.field === field) return c.checked
-    for (const c of group.selects) if (c.field === field) return c.value
-  }
-  return undefined
+/** Current effective value of a control, staged or resolved. */
+function controlValue(form: ToolForm, field: string): boolean | string | readonly string[] | undefined {
+  const control = form.controls.get(field)
+  return control === undefined || control.kind === 'number' ? undefined : control.kind === 'boolean' ? control.checked : control.value
 }
 
 /** Whether a field should render, given the form's current control values. */
-function isFieldVisible(field: ToolPlusField, form: ReturnType<typeof useToolForm>): boolean {
+function isFieldVisible(field: ToolPlusField, form: ToolForm): boolean {
   const visibility = field.visibility
   if (!visibility) return true
-  if (visibility.requiresEnabled !== undefined && controlValue(form, visibility.requiresEnabled) !== true) return false
+  if (visibility.requiresEnabled !== undefined) {
+    // A switch that is itself hidden opens nothing, whatever it is set to.
+    const gate = toolPlusField(visibility.requiresEnabled)
+    if (gate === undefined || !isFieldVisible(gate, form) || controlValue(form, gate.name) !== true) return false
+  }
+  if (visibility.requiresOption !== undefined
+    && !(controlValue(form, visibility.requiresOption.field) as readonly string[]).includes(visibility.requiresOption.value)) return false
   if (visibility.requiresSelect !== undefined && controlValue(form, visibility.requiresSelect.field) !== visibility.requiresSelect.value) return false
   if (visibility.hideWhenSelect !== undefined && controlValue(form, visibility.hideWhenSelect.field) === visibility.hideWhenSelect.value) return false
   return true
+}
+
+/** The row for one control. */
+function FieldRow(props: {
+  t: (key: BashPlusLocaleKey) => string
+  control: FieldControl
+  form: ToolForm
+  disabled: boolean
+  openSelect: string | null
+  onOpenChange: (field: string | null) => void
+}): ReactNode {
+  const { t, control, form, disabled, openSelect, onOpenChange } = props
+  const shared = { t, disabled, onEdit: form.edit, onReset: form.resetField }
+  switch (control.kind) {
+    case 'number': return <NumberRow {...shared} control={control} />
+    case 'boolean': return <ToggleRow {...shared} control={control} onToggle={form.edit} />
+    case 'order': return <OrderRow {...shared} control={control} />
+    case 'model': return <ModelRow {...shared} control={control} open={openSelect === control.field} onOpenChange={onOpenChange} />
+    case 'select': return (
+      <SelectRow
+        {...shared}
+        control={control}
+        items={control.options.map(option => ({ value: option.value, label: t(option.labelKey) }))}
+        open={openSelect === control.field}
+        onOpenChange={onOpenChange}
+      />
+    )
+  }
 }
 
 /**
@@ -335,6 +379,45 @@ function RowSlot(props: { open: boolean; last: boolean; children: ReactNode }): 
 }
 
 /**
+ * A heading and its card. A folded group shows only the heading and how many of
+ * its settings were changed; a value that keeps the page from being saved opens it.
+ */
+function FieldGroup(props: {
+  t: (key: BashPlusLocaleKey) => string
+  title: string
+  folds: boolean
+  controls: readonly FieldControl[]
+  children: ReactNode
+}): ReactNode {
+  const { t, title, folds, controls, children } = props
+  const [unfolded, setUnfolded] = useState(false)
+  if (!folds) {
+    return (
+      <section className="tps-group">
+        <h4 className="tps-groupTitle">{title}</h4>
+        <div className="tps-card">{children}</div>
+      </section>
+    )
+  }
+  const open = unfolded || controls.some(control => control.kind === 'number' && control.invalid)
+  const changed = controls.filter(control => control.overridden).length
+  return (
+    <section className="tps-group">
+      <h4 className="tps-groupTitle">
+        <button type="button" className="tps-groupToggle" aria-expanded={open} onClick={() => setUnfolded(!open)}>
+          {title}
+          <IconChevronDownOutlineRegular className="tps-groupChevron" />
+        </button>
+        {!open && changed > 0 ? <span className="tps-groupChanged">{t('groupChanged').replace('{count}', String(changed))}</span> : null}
+      </h4>
+      <RowSlot open={open} last>
+        <div className="tps-card">{children}</div>
+      </RowSlot>
+    </section>
+  )
+}
+
+/**
  * Render one tool tab's panel content: fields in table order (master
  * switches first, per their declaration order), grouped under their group
  * heading, or the no-config placeholder for tools without global settings.
@@ -348,7 +431,7 @@ function ToolTabPanel(props: {
   /** Page-chrome id prefix, so tab and panel ids stay paired across remounts. */
   tabsId: string
   t: (key: BashPlusLocaleKey) => string
-  form: ReturnType<typeof useToolForm>
+  form: ToolForm
   writable: boolean
   openSelect: string | null
   onOpenChange: (field: string | null) => void
@@ -379,8 +462,7 @@ function ToolTabPanel(props: {
       && !(tab.id === 'bash' && BASH_INIT_FIELDS.has(field.name))
       && (tab.id !== 'bash' || bashSubtabOf(field) === bashSubtab),
   )
-  const toggleControl = (name: string): ToggleControl | undefined =>
-    form.groups.flatMap(group => group.toggles).find(control => control.field === name)
+  const bashInit = form.controls.get('bashInitEnabled')
 
   // Group fields by their group id, preserving table order inside each group —
   // master toggles (e.g. readSummarizeEnabled) render above the options they
@@ -390,22 +472,6 @@ function ToolTabPanel(props: {
     const group = groups.find(g => g.group === field.group)
     if (group !== undefined) group.fields.push(field)
     else groups.push({ group: field.group, fields: [field] })
-  }
-
-  const controlOf = (field: ToolPlusField): { kind: 'number' | 'select' | 'toggle'; control: NumberControl | SelectControl | ToggleControl } | undefined => {
-    for (const group of form.groups) {
-      if (field.kind === 'number') {
-        const control = group.numbers.find(c => c.field === field.name)
-        if (control !== undefined) return { kind: 'number', control }
-      } else if (field.kind === 'select') {
-        const control = group.selects.find(c => c.field === field.name)
-        if (control !== undefined) return { kind: 'select', control }
-      } else {
-        const control = group.toggles.find(c => c.field === field.name)
-        if (control !== undefined) return { kind: 'toggle', control }
-      }
-    }
-    return undefined
   }
 
   // The last row that is actually showing in each group owns the absence of a
@@ -420,6 +486,7 @@ function ToolTabPanel(props: {
 
   const content = (
     <>
+      {tab.id === 'compaction' && controlValue(form, 'compactionEnabled') === true ? <CompactionPresetNote t={t} /> : null}
       {commandsView ? (
         <>
           {/* 命令页不写这套设置表单：先说明保存条为什么在这里无事可做，
@@ -443,77 +510,40 @@ function ToolTabPanel(props: {
         </>
       ) : groups.map((group) => {
         const lastOpen = lastOpenOf(group.fields)
+        if (lastOpen === undefined) return null
         return (
-          <section key={group.group} className="tps-group">
-            <h4 className="tps-groupTitle">{t(TOOL_PLUS_GROUP_LABELS[group.group] ?? 'title')}</h4>
-            <div className="tps-card">
-              {group.fields.map(field => {
-                // Action fields are not part of the staged form: render the
-                // button row directly (host RPC via the section-level runAction).
-                if (field.kind === 'action') {
-                  const actionControl: ActionControl = {
-                    field: field.name,
-                    labelKey: field.labelKey,
-                    hintKey: field.hintKey,
-                    actionKey: field.actionKey ?? '',
-                  }
-                  return (
-                    <ActionRow
-                      key={field.name}
-                      t={t}
-                      control={actionControl}
-                      disabled={disabled}
-                      running={actionState[field.name] === 'running'}
-                      result={actionResults[field.name] ?? null}
-                      onRun={(_actionKey) => runAction(field)}
-                    />
-                  )
-                }
-                const entry = controlOf(field)
-                if (entry === undefined) return null
-                const open = isFieldVisible(field, form)
-                let row: ReactNode
-                if (entry.kind === 'number') {
-                  row = (
-                    <NumberRow
-                      t={t}
-                      control={entry.control as NumberControl}
-                      disabled={disabled}
-                      onEdit={form.actions.edit}
-                      onReset={form.actions.resetField}
-                    />
-                  )
-                } else if (entry.kind === 'select') {
-                  row = (
-                    <SelectRow
-                      t={t}
-                      control={entry.control as SelectControl}
-                      disabled={disabled}
-                      open={openSelect === field.name}
-                      onOpenChange={onOpenChange}
-                      onEdit={form.editSelect}
-                      onReset={form.actions.resetField}
-                    />
-                  )
-                } else {
-                  row = (
-                    <ToggleRow
-                      t={t}
-                      control={entry.control as ToggleControl}
-                      disabled={disabled}
-                      onToggle={form.onToggle}
-                      onReset={form.actions.resetField}
-                    />
-                  )
-                }
+          <FieldGroup
+            key={group.group}
+            t={t}
+            title={t(TOOL_PLUS_GROUP_LABELS[group.group] ?? 'title')}
+            folds={FOLDED_GROUPS.has(group.group)}
+            controls={group.fields.flatMap(field => isFieldVisible(field, form) ? form.controls.get(field.name) ?? [] : [])}
+          >
+            {group.fields.map(field => {
+              // Action fields are not part of the staged form: render the
+              // button row directly (host RPC via the section-level runAction).
+              if (field.kind === 'action') {
                 return (
-                  <RowSlot key={field.name} open={open} last={lastOpen === field.name}>
-                    {row}
-                  </RowSlot>
+                  <ActionRow
+                    key={field.name}
+                    t={t}
+                    control={{ field: field.name, labelKey: field.labelKey, hintKey: field.hintKey, actionKey: field.actionKey ?? '' }}
+                    disabled={disabled}
+                    running={actionState[field.name] === 'running'}
+                    result={actionResults[field.name] ?? null}
+                    onRun={(_actionKey) => runAction(field)}
+                  />
                 )
-              })}
-            </div>
-          </section>
+              }
+              const control = form.controls.get(field.name)
+              if (control === undefined) return null
+              return (
+                <RowSlot key={field.name} open={isFieldVisible(field, form)} last={lastOpen === field.name}>
+                  <FieldRow t={t} control={control} form={form} disabled={disabled} openSelect={openSelect} onOpenChange={onOpenChange} />
+                </RowSlot>
+              )
+            })}
+          </FieldGroup>
         )
       })}
       {/* 「全局」tab 的第二个分组：预设清单。它不进表单（没有设置键），自带
@@ -523,9 +553,9 @@ function ToolTabPanel(props: {
           <BashInitPanel
             t={t}
             disabled={!writable || form.shell.saving}
-            enable={toggleControl('bashInitEnabled')}
-            onToggle={form.onToggle}
-            onResetField={form.actions.resetField}
+            enable={bashInit?.kind === 'boolean' ? bashInit : undefined}
+            onToggle={form.edit}
+            onResetField={form.resetField}
           />
         )
         : null}
@@ -721,7 +751,7 @@ function ToolPanel(props: {
   tabsId: string
   exiting: boolean
   t: (key: BashPlusLocaleKey) => string
-  form: ReturnType<typeof useToolForm>
+  form: ToolForm
   writable: boolean
   openSelect: string | null
   onOpenChange: (field: string | null) => void
@@ -794,7 +824,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   // verify); turning it off, a failed save, or an unchanged save stays quiet.
   const handleSave = useCallback(async () => {
     const before = Boolean(configForm.getSnapshot().value?.rmSafe ?? true)
-    const saved = await form.actions.save()
+    const saved = await form.save()
     if (!saved) return
     const after = Boolean(configForm.getSnapshot().value?.rmSafe ?? true)
     if (before !== after && after) {
@@ -1068,7 +1098,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
           type="button"
           className="tps-discard"
           disabled={!form.shell.dirty || form.shell.saving}
-          onClick={form.actions.discard}
+          onClick={form.discard}
         >
           {t('discard')}
         </button>

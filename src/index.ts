@@ -15,9 +15,11 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import { provideCompactionSettings } from './compaction/dsh/settings-service.ts'
 import { installBashPlusSettings, resolveConfig, type Config, type RuntimeConfig } from './config/settings.ts'
 import { bashInitEndpoints } from './host/rpc/bash-init.ts'
 import { commandEndpoints } from './host/rpc/commands.ts'
+import { compactionEndpoints } from './host/rpc/compaction.ts'
 import { presetEndpoints } from './host/rpc/presets.ts'
 import { installRpcRoute } from './host/rpc/route.ts'
 import { runtimeStatusEndpoints } from './host/rpc/runtime-status.ts'
@@ -85,6 +87,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     registerConfigSensitive()
   })
 
+  // The two compaction rows of our presets read these on every use.
+  provideCompactionSettings(ctx, () => cfg.compaction)
+
   // One startup log line identifying the active native addon (or fallback reason).
   {
     const nativeStatus = readNativeStatus()
@@ -99,6 +104,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     ...runtimeStatusEndpoints(() => cfg),
     ...bashInitEndpoints(() => cfg.bashInitEnabled),
     ...commandEndpoints(() => cfg),
+    ...compactionEndpoints(ctx),
     ...presetEndpoints({
       list: () => listPresetStatuses(ctx),
       apply: (id, action, templateId) => applyPresetAction(ctx, id, action, templateId),

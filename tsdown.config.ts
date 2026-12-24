@@ -30,7 +30,12 @@ export default defineConfig([
     // external — the Loader resolves `@deepseek-ai/dsh-*` and
     // `@oh-my-pi/pi-natives` through node_modules (workspace links / profile
     // install), so only this package's own sources are bundled.
-    entry: { index: 'src/index.ts' },
+    entry: {
+      index: 'src/index.ts',
+      // Mounted by our presets in the agent plane, one module per row.
+      compaction: 'src/compaction/dsh/engine.ts',
+      'tool-result-pruner': 'src/compaction/dsh/pruner.ts',
+    },
     outDir: 'lib',
     format: ['esm'],
     platform: 'node',
@@ -71,10 +76,13 @@ export default defineConfig([
       // `import.meta.dir` → `import.meta.dirname` for Node, while the `.node`
       // binary itself is still loaded at runtime from `@oh-my-pi/pi-natives-*`.
       neverBundle: [/^@deepseek-ai\//, /^sharp$/, /^puppeteer-core$/, /^trash$/],
-      alwaysBundle: [
-        /^@oh-my-pi\/pi-utils/,
-        /^@oh-my-pi\/pi-natives/,
-      ],
+      alwaysBundle: [/^@oh-my-pi\//],
+    },
+    // Compaction takes two modules of pi-agent-core. Loading them for their side
+    // effects would pull in every model provider OMP knows (6 MB); only the shared
+    // utilities and the native loader rely on being run.
+    treeshake: {
+      moduleSideEffects: id => !/@oh-my-pi/.test(id) || /pi-utils|pi-natives/.test(id),
     },
   },
   {
