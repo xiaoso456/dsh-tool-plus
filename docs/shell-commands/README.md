@@ -2,7 +2,7 @@
 
 记录**既没有上游 OMP、也没有 brush**、由我们自己在 `vendor/oh-my-pi/overlay/` 里实现、并经 patch 台账接入的 shell 命令。
 
-这个目录随仓库发布（`.gitignore` 里是 `docs/*` 的例外），因为 `AGENTS.md` 直接引用它。
+这个目录随仓库发布（`.gitignore` 里是 `docs/*` 的例外）。
 
 ## 判定标准
 

@@ -17,6 +17,15 @@
  *     --binaries-dir build/win32-hidden-console-bins \
  *     --out-dir build/win32-hidden-console-npm \
  *     --version 0.1.0
+ *
+ * Trying it locally on x64:
+ *   1. cargo build --release --target x86_64-pc-windows-msvc
+ *      --manifest-path crates/win32-hidden-console/Cargo.toml
+ *   2. Copy the built win32_hidden_console.dll to
+ *      build/win32-hidden-console-bins/win32-x64/hidden-console.node
+ *   3. Run this script with --allow-partial
+ *   4. Junction build/win32-hidden-console-npm/win32-hidden-console to
+ *      node_modules/@xiaoso/win32-hidden-console
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
