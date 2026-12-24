@@ -5,9 +5,9 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.4.0-beta.4] - 2026-12-24
 
-> 新增可选的对话压缩；重构与上游 Oh My Pi 的对接层，网页读取换成原生引擎，并修复一批 `bash`、`read`、`grep` 与预设的问题。已有设置无需改动。
+> 测试版：新增可选的对话压缩，统一设置页和命令面板的样式；重构与上游 Oh My Pi 的对接层，网页读取换成原生引擎，并修复一批 `bash`、`read`、`grep` 与预设的问题。已有设置无需改动。
 
 ### Added
 
@@ -76,7 +76,7 @@
 
 - **`edit` 对中文弯引号的容错变弱**：从 0.4.0-beta.0 起，所有模式都用上游的原生引擎。文件里是 `“”` 而模型写成 `""` 时，很短的行可能匹配不上，需要按原文的引号重试；较长的行不受影响。
 
-[对比 0.4.0-beta.3](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.4.0-beta.3...HEAD)
+[对比 0.4.0-beta.3](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.4.0-beta.3...tool-plus-v0.4.0-beta.4)
 
 ## [0.4.0-beta.3] - 2026-12-21
 
