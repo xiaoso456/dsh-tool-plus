@@ -7,7 +7,7 @@ import { resolveConfig } from '../../src/config/settings.ts'
 import { browseDirectory } from '../../src/host/command-browse.ts'
 import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
 import { buildCatalog, debugCommand, inspectShellEnv, probeCommand, scanCommands, splitPathEntries } from '../../src/tools/bash/command-catalog.ts'
-import { buildCommandScript, parseCommandSettings, writeCommandSettings } from '../../src/tools/bash/command-config.ts'
+import { buildCommandScript, parseCommandSettings, writeCommandSettings, type CommandOverride } from '../../src/tools/bash/command-config.ts'
 import { renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
 
@@ -55,15 +55,15 @@ describe('the saved choices', () => {
 })
 
 describe('the catalog', () => {
-  const raw = { builtins: ['cd', 'cat'], commands: ['cd', 'cat', 'git'], functions: ['zip', 'conda'] }
-  const system = (name: string) => ['zip', 'cd', 'git'].includes(name) ? `C:/bin/${name}.exe` : undefined
-  const listed = ['zip', 'cat', 'cd', 'conda', 'git', 'ghost']
+  const raw = { builtins: ['cd', 'cat'], disabled: [], commands: ['cd', 'cat', 'git'], functions: ['zip', 'conda'] }
+  const system = (name: string) => name === 'tree' ? 'C:/Windows/System32/tree.com' : ['cd', 'git'].includes(name) ? `C:/bin/${name}.exe` : undefined
+  const listed = ['zip', 'cat', 'cd', 'conda', 'git', 'ghost', 'tree']
   const rows = (overrides: Parameters<typeof buildCatalog>[1]) => Object.fromEntries(
     buildCatalog(raw, overrides, system).entries.filter(({ name }) => listed.includes(name)).map(({ name, ...row }) => [name, row]))
 
-  it('names each command once, by what answers to it', () => {
+  it('names each command once, by where it comes from', () => {
     expect(rows({})).toEqual({
-      zip: { origin: 'new', active: 'builtin', systemPath: 'C:/bin/zip.exe' },
+      zip: { origin: 'new', active: 'builtin' },
       cat: { origin: 'omp', active: 'builtin' },
       cd: { origin: 'bash', active: 'builtin', systemPath: 'C:/bin/cd.exe' },
       conda: { origin: 'fn', active: 'function' },
@@ -71,10 +71,16 @@ describe('the catalog', () => {
     })
   })
 
-  it('shows a choice even when the shell does not know the name, and what it hides', () => {
-    expect(rows({ zip: { mode: 'custom', path: 'D:/zip.exe' }, cd: { mode: 'system' }, ghost: { mode: 'custom', path: 'D:/ghost.exe' } })).toMatchObject({
-      zip: { origin: 'custom', active: 'custom', customPath: 'D:/zip.exe', systemPath: 'C:/bin/zip.exe' },
-      cd: { origin: 'sys', active: 'system' },
+  // The panel lists by origin: a row that changed it would vanish from the list it was picked in.
+  it('a choice changes what answers, not where the command comes from', () => {
+    const own = (name: string) => ({ mode: 'custom', path: `D:/${name}.exe` } as const)
+    expect(rows({ zip: own('zip'), cat: own('cat'), cd: { mode: 'system' }, git: own('git'), ghost: own('ghost'), tree: { mode: 'system' } })).toMatchObject({
+      zip: { origin: 'new', active: 'custom', customPath: 'D:/zip.exe' },
+      cat: { origin: 'omp', active: 'custom' },
+      cd: { origin: 'bash', active: 'system', systemPath: 'C:/bin/cd.exe' },
+      git: { origin: 'sys', active: 'custom', systemPath: 'C:/bin/git.exe' },
+      tree: { origin: 'new', active: 'system' },
+      // Not known to the shell without the choice, and listed all the same.
       ghost: { origin: 'custom', active: 'custom' },
     })
   })
@@ -130,6 +136,19 @@ describe('in a real shell', () => {
     expect({ piped, cat, printf }).toEqual({ piped: 'through', cat: 'function', printf: 'file' })
     expect(shown.at(-1)).toBe('["--fixed","a b"]')
   })
+
+  it('a chosen command stays where it was in the list', async () => {
+    const names = ['cat', 'printf', 'test', 'zip', 'node']
+    const origins = async () => {
+      const { entries } = await scanCommands(config, true)
+      return names.map(name => entries.find(entry => entry.name === name)?.origin)
+    }
+    const before = await origins()
+    const own: CommandOverride = { mode: 'custom', path: process.execPath }
+    writeCommandSettings({ commands: { cat: { mode: 'system' }, printf: { mode: 'system' }, test: own, zip: own, node: own } })
+    expect(before.slice(0, 3)).toEqual(['omp', 'bash', 'bash'])
+    expect(await origins()).toEqual(before)
+  }, 30_000)
 
   it('choosing the system program changes nothing when there is none', async () => {
     const script = buildCommandScript({ commands: { cat: { mode: 'system' } } }).join('\n')

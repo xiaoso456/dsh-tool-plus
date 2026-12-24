@@ -47,6 +47,11 @@ export const DSH_CMDS_COMMANDS: readonly string[] = [
   'zstdcat',
 ]
 
+/** Whether the fallback answers for `name`, given the program of that name on PATH: the rule of the snippet below. */
+export function fallbackAnswers(name: string, systemPath: string | undefined): boolean {
+  return DSH_CMDS_COMMANDS.includes(name) && (systemPath === undefined || /[\\/]system32[\\/]tree\.com$/i.test(systemPath))
+}
+
 interface ResolveDshCmdsOptions {
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform

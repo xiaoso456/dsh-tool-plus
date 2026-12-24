@@ -173,7 +173,7 @@ export function CommandDebugger(props: {
     }
   }, [probe])
 
-  const canCompare = entry.systemPath !== undefined && !(entry.origin === 'sys' && entry.active === 'path')
+  const canCompare = entry.systemPath !== undefined && entry.active !== 'system' && entry.active !== 'path'
 
   const execute = useCallback(async (
     compareWithSystem: boolean,
@@ -217,7 +217,7 @@ export function CommandDebugger(props: {
     ? probe.resolutions.filter(step => !step.active).length
     : (canCompare ? 1 : 0)
   /** Which file answers, once that is known; the detail above already names the source. */
-  const target = activeStep?.detail ?? entry.customPath ?? (entry.origin === 'sys' ? entry.systemPath : undefined)
+  const target = activeStep?.detail ?? entry.customPath ?? (entry.origin === 'sys' || entry.active === 'system' ? entry.systemPath : undefined)
 
   const outputsMatch = debugResult?.systemCompare !== undefined
     && debugResult.primary.output.replace(/\r\n/g, '\n').trim() === debugResult.systemCompare.output.replace(/\r\n/g, '\n').trim()

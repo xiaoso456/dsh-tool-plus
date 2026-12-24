@@ -20,7 +20,7 @@ import type { RuntimeConfig } from '../../../config/settings.ts'
 import { detailsOf, noticeOf, textOf } from '../../bridge/result.ts'
 import { createOmpSession } from '../../bridge/session.ts'
 import { renderOmpPrompt } from '../../shared/omp-prompt.ts'
-import { GlobTool } from '../../omp/tools/glob.ts'
+import { GlobTool, globSearchPath } from '../../omp/tools/glob.ts'
 import { searchPathsCardMeta } from '../../../web/host/search.ts'
 import globMd from './prompts/tools/glob.md' with { type: 'text' }
 import type { AgentToolResult } from '../../omp/tools/tool-types.ts'
@@ -47,7 +47,7 @@ export function toGlobToolResult(result: AgentToolResult<any>, args: any): GlobT
   const text = textOf(result, 'glob')
   const details = detailsOf(result)
   return {
-    path: String(details.scopePath ?? args.path ?? ''),
+    path: String(details.scopePath ?? globSearchPath(args) ?? ''),
     text: text + noticeOf(result),
     ...(typeof details.fileCount === 'number' ? { fileCount: details.fileCount } : {}),
     ...(typeof details.truncated === 'boolean' ? { truncated: details.truncated } : {}),
@@ -60,12 +60,12 @@ export async function executeGlobTool(exec: any, cfg: RuntimeConfig, args: any):
   const session = createOmpSession(exec, cfg)
   const tool = new GlobTool(session)
   const result = await tool.execute({
-    path: args.path !== undefined ? String(args.path) : undefined,
+    // Everything the model sent: the engine refuses what it does not know.
+    ...args,
     // 未显式传参时使用配置默认值（globHiddenDefault/globGitignoreDefault，
     // 默认 true = 现状硬编码行为）
     hidden: typeof args.hidden === 'boolean' ? args.hidden : cfg.globHiddenDefault,
     gitignore: typeof args.gitignore === 'boolean' ? args.gitignore : cfg.globGitignoreDefault,
-    limit: args.limit,
   }, exec.signal)
   return toGlobToolResult(result, args)
 }
@@ -111,11 +111,9 @@ export function registerGlob(ctx: Context, getConfig: () => RuntimeConfig): void
     async execute(args: any, exec: any) {
       return executeGlobTool(exec, getConfig(), args)
     },
-    presentCall: (args: any) => ({
-      card: 'generic',
-      title: `Glob ${String(args.path ?? '*').slice(0, 80)}`,
-      kind: 'execute',
-      rawInput: String(args.path ?? '*'),
-    }),
+    presentCall: (args: any) => {
+      const target = globSearchPath(args) ?? '*'
+      return { card: 'generic', title: `Glob ${target.slice(0, 80)}`, kind: 'execute', rawInput: target }
+    },
   }))
 }

@@ -20,7 +20,7 @@ import { shellBuiltins } from '@oh-my-pi/pi-natives'
 import type { RuntimeConfig } from '../../config/settings.ts'
 import { createWarmShell } from './bash-executor.ts'
 import { readCommandSettings, type CommandOverride } from './command-config.ts'
-import { DSH_CMDS_COMMANDS } from './dsh-cmds.ts'
+import { DSH_CMDS_COMMANDS, fallbackAnswers } from './dsh-cmds.ts'
 import { quoteShellArg } from './shell-quote.ts'
 import { defaultInitScriptPath } from './init-script.ts'
 import { shellOptions } from './run.ts'
@@ -33,7 +33,7 @@ import type {
   CommandResolutionStep,
 } from '../../rpc/commands.ts'
 
-/** Where one row's code lives, as the panel labels it. */
+/** Where a command comes from without the user's choice; `custom` exists only because of one. */
 export type CommandOrigin = 'new' | 'omp' | 'bash' | 'sys' | 'fn' | 'custom'
 
 /** What actually wins for this name right now. */
@@ -61,6 +61,7 @@ export interface CommandCatalog {
 
 const SECTION = {
   builtins: '__TP_B__',
+  disabled: '__TP_D__',
   commands: '__TP_C__',
   path: '__TP_P__',
   functions: '__TP_F__',
@@ -71,6 +72,8 @@ const SECTION = {
 const SCAN_SCRIPT = [
   `printf '%s\\n' '${SECTION.builtins}'`,
   'compgen -b',
+  `printf '%s\\n' '${SECTION.disabled}'`,
+  "enable -n | cut -d' ' -f3",
   `printf '%s\\n' '${SECTION.commands}'`,
   'compgen -c 2>/dev/null | sort -u',
   `printf '%s\\n' '${SECTION.path}'`,
@@ -85,12 +88,14 @@ const SCAN_SCRIPT = [
 /** Split the marker-delimited output into its lists plus the shell's live `$PATH`. */
 function parseScanOutput(output: string): {
   builtins: string[]
+  disabled: string[]
   commands: string[]
   functions: string[]
   pathValue?: string
 } {
   const sections: Record<string, string[]> = {
     [SECTION.builtins]: [],
+    [SECTION.disabled]: [],
     [SECTION.commands]: [],
     [SECTION.path]: [],
     [SECTION.functions]: [],
@@ -112,6 +117,7 @@ function parseScanOutput(output: string): {
   const pathLine = sections[SECTION.path][0]
   return {
     builtins: sections[SECTION.builtins] ?? [],
+    disabled: sections[SECTION.disabled] ?? [],
     commands: sections[SECTION.commands] ?? [],
     functions: [...new Set([...(sections[SECTION.functions] ?? []), ...aliases])],
     ...(pathLine === undefined ? {} : { pathValue: pathLine }),
@@ -189,28 +195,32 @@ function systemPathOf(name: string, pathValue?: string): string | undefined {
 
 /** Turn one raw scan plus the user's overrides into panel rows. */
 export function buildCatalog(
-  raw: { builtins: readonly string[]; commands: readonly string[]; functions: readonly string[] },
+  raw: { builtins: readonly string[]; disabled: readonly string[]; commands: readonly string[]; functions: readonly string[] },
   overrides: Readonly<Record<string, CommandOverride>>,
   system: (name: string) => string | undefined = systemPathOf,
 ): Omit<CommandCatalog, 'scanMs' | 'scannedAt'> {
   const omp = new Set(shellBuiltins())
   const builtins = new Set([...raw.builtins, ...omp])
+  const disabled = new Set(raw.disabled)
   const functions = new Set(raw.functions)
   const bundled = new Set(DSH_CMDS_COMMANDS.filter(name => functions.has(name)))
 
+  /** A choice is itself a shell function or a disabled builtin, so a chosen name is read past what it did to the shell. */
+  const originOf = (name: string, chosen: boolean, systemPath: string | undefined): CommandOrigin => {
+    if (builtins.has(name) || (chosen && disabled.has(name))) return omp.has(name) ? 'omp' : 'bash'
+    if (chosen) return fallbackAnswers(name, systemPath) ? 'new' : systemPath === undefined ? 'custom' : 'sys'
+    return bundled.has(name) ? 'new' : functions.has(name) ? 'fn' : 'sys'
+  }
+
   const entryOf = (name: string): CommandEntry => {
     const override = overrides[name]
-    // The program of the same name that this row's choice hides, or picks.
-    const found = override !== undefined || builtins.has(name) || bundled.has(name) ? system(name) : undefined
-    const systemPath = found === undefined ? {} : { systemPath: found }
-    if (override?.mode === 'custom' && override.path !== undefined) {
-      return { name, origin: 'custom', active: 'custom', customPath: override.path, ...systemPath }
-    }
-    if (override?.mode === 'system') return { name, origin: 'sys', active: 'system', ...systemPath }
-    if (bundled.has(name)) return { name, origin: 'new', active: 'builtin', ...systemPath }
-    if (builtins.has(name)) return { name, origin: omp.has(name) ? 'omp' : 'bash', active: 'builtin', ...systemPath }
-    if (functions.has(name)) return { name, origin: 'fn', active: 'function' }
-    return { name, origin: 'sys', active: 'path' }
+    // The program of the same name that this row hides, or picks.
+    const systemPath = override !== undefined || builtins.has(name) || bundled.has(name) ? system(name) : undefined
+    const origin = originOf(name, override !== undefined, systemPath)
+    const twin = systemPath === undefined ? {} : { systemPath }
+    if (override?.mode === 'custom' && override.path !== undefined) return { name, origin, active: 'custom', customPath: override.path, ...twin }
+    if (override?.mode === 'system') return { name, origin, active: 'system', ...twin }
+    return { name, origin, active: origin === 'fn' ? 'function' : origin === 'sys' ? 'path' : 'builtin', ...twin }
   }
 
   // Overrides are listed even for names the shell does not report: a choice

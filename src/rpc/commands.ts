@@ -54,7 +54,7 @@ export interface CommandBrowseValue {
   truncated: boolean
 }
 
-/** Where one row comes from, as the panel labels it. */
+/** Where one row comes from without the user's choice; `custom` exists only because of one. */
 export type CommandOriginValue = 'new' | 'omp' | 'bash' | 'sys' | 'fn' | 'custom'
 
 /** What wins for one name right now. */

@@ -54,7 +54,6 @@ function defaultActiveOf(entry: CommandEntryValue): CommandEntryValue['active'] 
 /** Whether this command has a plugin builtin implementation to select or restore. */
 function hasBuiltin(entry: CommandEntryValue): boolean {
   return entry.origin === 'new' || entry.origin === 'omp' || entry.origin === 'bash'
-    || (entry.origin === 'sys' && entry.active === 'system')
 }
 
 /** Whether this command resolves to a system binary on PATH. */
@@ -62,9 +61,14 @@ function hasSystem(entry: CommandEntryValue): boolean {
   return entry.origin === 'sys' || entry.systemPath !== undefined
 }
 
-/** Whether this command runs the way its origin implies, or was pointed elsewhere. */
+/** Whether something else of the same name is on PATH. */
+function hasTwin(entry: CommandEntryValue): boolean {
+  return entry.origin !== 'sys' && entry.systemPath !== undefined
+}
+
+/** Whether the user pointed this command somewhere other than its origin. */
 function overridden(entry: CommandEntryValue): boolean {
-  return entry.active !== defaultActiveOf(entry) || entry.customPath !== undefined
+  return entry.active !== defaultActiveOf(entry)
 }
 
 /** Origin → group heading and note suffix. */
@@ -241,13 +245,13 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
     return out
   }, [entries])
 
-  const conflictCount = useMemo(() => entries.filter(entry => (entry.origin !== 'sys' || entry.active === 'system') && entry.systemPath !== undefined).length, [entries])
+  const conflictCount = useMemo(() => entries.filter(hasTwin).length, [entries])
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return entries.filter(entry => {
-      if (filter === 'builtin' && entry.origin !== 'new' && entry.origin !== 'omp' && entry.origin !== 'bash') return false
-      if (filter === 'conflict' && ((entry.origin === 'sys' && entry.active !== 'system') || entry.systemPath === undefined)) return false
+      if (filter === 'builtin' && !hasBuiltin(entry)) return false
+      if (filter === 'conflict' && !hasTwin(entry)) return false
       if (filter !== 'all' && filter !== 'builtin' && filter !== 'conflict' && entry.origin !== filter) return false
       if (needle.length === 0) return true
       return entry.name.toLowerCase().includes(needle)
@@ -720,7 +724,7 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
             <dt>{t('cmdActive')}</dt>
             <dd>{activeLabel(t, entry)}</dd>
             {dirty ? <><dt>{t('cmdImpactAfter')}</dt><dd>{nextLabel}</dd></> : null}
-            {entry.origin !== 'sys' || entry.active === 'system'
+            {entry.origin !== 'sys' || overridden(entry)
               ? <><dt>{t('cmdShadow')}</dt><dd>{entry.systemPath ?? t('cmdNoShadow')}</dd></>
               : null}
           </dl>

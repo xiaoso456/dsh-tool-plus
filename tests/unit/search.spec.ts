@@ -60,6 +60,19 @@ describe('targets', () => {
     expect((await grep(dir, { path: 'src;!src/gen' })).files).toEqual(['src/deep/gen/c.ts', 'src/deep/src/gen/b.ts'])
   })
 
+  // Models know the glob as `pattern`; dropped unread, the whole tree came back.
+  it.each([
+    ['alone', { pattern: '*.md' }, ['lib/e.md']],
+    ['beside a folder', { path: 'src', pattern: '*.test.ts' }, ['src/a.test.ts']],
+    ['several of each', { path: 'src/;lib', pattern: 'a.ts;*.md' }, ['lib/e.md', 'src/a.ts']],
+  ])('glob: `pattern` %s', async (_name, args, files) => {
+    expect((await glob(tempDir(TREE), args)).files).toEqual(files)
+  })
+
+  it('glob refuses an argument it does not have', async () => {
+    await expect(glob(tempDir(TREE), { glob: '*.md' })).rejects.toThrow('`glob`')
+  })
+
   it('grep searches a file whose name really starts with `!`', async () => {
     const dir = tempDir({ '!notes.txt': 'needle', 'other.txt': 'needle' })
     expect((await grep(dir, { path: '!notes.txt' })).files).toEqual(['!notes.txt'])

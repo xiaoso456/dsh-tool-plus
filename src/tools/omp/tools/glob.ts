@@ -18,6 +18,37 @@ export interface GlobToolInput {
 	hidden?: boolean;
 	gitignore?: boolean;
 	limit?: number;
+	/** Not in the schema: models pass the glob here, beside `path` or instead of it. */
+	pattern?: string;
+}
+
+/** Every `glob` argument, plus `pattern`; any other key is refused, not dropped unread. */
+const GLOB_ARGUMENTS: ReadonlySet<string> = new Set(["path", "hidden", "gitignore", "limit", "pattern"]);
+
+/** The `;` entries of a path list. */
+const entriesOf = (list: string): string[] => list.split(";").map(entry => entry.trim()).filter(entry => entry.length > 0);
+
+/**
+ * The `path` a call searches. Models often pass the glob as `pattern` beside a
+ * directory `path` (`{path: "src", pattern: "**\/*.ts"}`) or instead of it; each
+ * `;` entry of `pattern` is scoped under each `path` entry unless it is absolute
+ * or a URL. Execution and the call's header both read this.
+ */
+export function globSearchPath(args: { readonly path?: unknown; readonly pattern?: unknown }): string | undefined {
+	const base = typeof args.path === "string" ? args.path : undefined;
+	if (typeof args.pattern !== "string") return base;
+	const patterns = entriesOf(args.pattern);
+	if (patterns.length === 0) return base ?? "";
+	const bases = entriesOf(base ?? "");
+	if (bases.length === 0) return patterns.join(";");
+	const scoped = new Set<string>();
+	for (const dir of bases) {
+		for (const pattern of patterns) {
+			const standalone = path.isAbsolute(pattern) || pattern.startsWith("~") || /^[a-z][a-z0-9+.-]*:\/\//i.test(pattern);
+			scoped.add(standalone ? pattern : `${dir.replace(/[\\/]+$/, "")}/${pattern}`);
+		}
+	}
+	return [...scoped].join(";");
 }
 
 // 上游常量：配置键缺失（或宿主没提供设置）时的兜底，值与上游逐字相同。
@@ -68,7 +99,13 @@ export class GlobTool {
 		params: GlobToolInput,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<GlobToolDetails>> {
-		const { path: pathInput, limit, hidden, gitignore } = params;
+		const undeclared = Object.keys(params).filter(key => !GLOB_ARGUMENTS.has(key));
+		if (undeclared.length > 0) {
+			throw new ToolError(`glob has no ${undeclared.map(key => `\`${key}\``).join(", ")} argument; put the glob in \`path\``);
+		}
+		if (params.pattern !== undefined && typeof params.pattern !== "string") throw new ToolError("`pattern` must be a string glob");
+		const { limit, hidden, gitignore } = params;
+		const pathInput = globSearchPath(params);
 
 		return untilAborted(signal, async () => {
 			const formatScopePath = (targetPath: string): string => formatPathRelativeToCwd(targetPath, this.session.cwd);
