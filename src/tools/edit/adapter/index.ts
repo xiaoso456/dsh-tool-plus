@@ -10,7 +10,6 @@
  *  - project the engine's diff onto DSH's edit card metadata.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-fs'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { editDescription } from '@oh-my-pi/pi-natives'
 import type { RuntimeConfig } from '../../../config/settings.ts'
@@ -147,7 +146,6 @@ export async function executeEditTool(
   exec: any,
   cfg: RuntimeConfig,
   args: any,
-  ctx: Context | null,
 ): Promise<EditToolOutput> {
   const session = createOmpSession(exec, cfg)
   const configuredMode = cfg.editMode
@@ -158,7 +156,7 @@ export async function executeEditTool(
     mode,
     args: payload,
     signal: exec?.signal,
-    mutations: createFileMutations(ctx, exec, cfg),
+    mutations: createFileMutations(cfg),
   })
   const diffs = projectEditCardMeta(files)?.diffs
   return diffs === undefined ? { text } : { text, diffs }
@@ -203,7 +201,7 @@ export function registerEdit(ctx: Context, getConfig: () => RuntimeConfig): () =
           : null) as any,
     },
     async execute(args: any, exec: any) {
-      return executeEditTool(exec, getConfig(), args, ctx)
+      return executeEditTool(exec, getConfig(), args)
     },
   }))
 }

@@ -33,9 +33,9 @@ export interface WriteToolOutput {
 }
 
 /** 完整执行链路（defineTool.execute 与单测共用）。 */
-export async function executeWriteTool(exec: any, cfg: RuntimeConfig, args: any, ctx?: Context | null): Promise<WriteToolOutput> {
+export async function executeWriteTool(exec: any, cfg: RuntimeConfig, args: any): Promise<WriteToolOutput> {
   const session = createOmpSession(exec, cfg)
-  const tool = new WriteTool(session, createFileMutations(ctx, exec, cfg))
+  const tool = new WriteTool(session, createFileMutations(cfg))
   const result = await tool.execute(
     { path: String(args.path ?? ''), content: String(args.content ?? '') },
     exec.signal,
@@ -80,7 +80,7 @@ export function registerWrite(ctx: Context, getConfig: () => RuntimeConfig): voi
       presentationMeta: (_args: any, value: any) => (projectWriteCardMeta(value) ?? null) as any,
     },
     async execute(args: any, exec: any) {
-      return executeWriteTool(exec, getConfig(), args, ctx)
+      return executeWriteTool(exec, getConfig(), args)
     },
     presentCall: (args: any) => ({
       card: 'generic',

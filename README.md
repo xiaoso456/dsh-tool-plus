@@ -18,7 +18,10 @@
 
 </div>
 
-DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell 场景，并提供结构化 read、多模式 edit、原子 write、全文搜索与图像直读。内核移植自 [Oh My Pi](https://github.com/can1357/oh-my-pi)，安装后自动接管官方的 bash / pwsh / 文件 / 搜索工具。
+DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell 场景，并提供结构化 read、多模式 edit、write、全文搜索与图像直读。内核移植自 [Oh My Pi](https://github.com/can1357/oh-my-pi)，安装后自动接管官方的 bash / pwsh / 文件 / 搜索工具。
+
+> ⚠️ **DSH 的「仅可查看」和「工作区内修改」对本插件不生效。**
+> 本插件的 `bash`、`write`、`edit`、`ast_edit` 都能修改工作区以外的文件，也不会先弹出确认。
 
 ![dsh tool plus：Windows 上的 dsh 也能使用 bash 与常用 Linux 命令](./assets/hero.zh.png)
 
@@ -31,7 +34,6 @@ DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell �
 - **dsh**：`>=0.3.0-0 <0.4.0-0`（限 0.3.x，含 pre-release；接口可能变动）
 - **Node.js** `^24.22.3 || >=26.13.1`
 - **Git Bash**（Windows 推荐）：bash 本身由插件内置，Git Bash 用于补充内置命令之外的常见程序（如 `git`、`ssh`、`less` 等）
-- **权限**：建议在 `danger-full-access` 下使用，避免沙箱模式误拦文件写入
 
 ### Web 端
 
@@ -61,7 +63,7 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
   - zip/tar、SQLite、notebook、PDF 直接读
   - PNG / JPEG / WebP / GIF 图片直读，超大图自动缩放
   - 可抓网页（含页内图片），SPA 站点改用本机浏览器渲染后再抓
-- **write**：原子写入并返回 diff
+- **write**：新建或覆盖文件
 - **edit**：replace 默认，另支持 patch / apply_patch / hashline / sloppy 共 5 种模式；唯一性校验、空白模糊匹配
 
 ### 搜索

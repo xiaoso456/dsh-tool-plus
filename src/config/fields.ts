@@ -290,13 +290,9 @@ const FIELDS = [
   { name: 'compactionSoftThinking', kind: 'boolean', default: true, labelKey: 'compactionSoftThinking', hintKey: 'compactionSoftThinkingHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresOption: { field: 'compactionMethods', value: 'soft' } } },
 
   // 实验性 tab：默认关闭为主，打开后才启用对应实验实现（文档见 docs/experimental/）。
-  // 例外：writeBackend 默认 DSH 原子写；writeRetryEnabled 只重试可恢复的写盘竞争，失败模式不变，默认开启。
-  { name: 'writeBackend', kind: 'select', default: 'dsh', labelKey: 'writeBackend', hintKey: 'writeBackendHint', tipKey: 'writeBackendTip', group: 'experimental', tool: 'experimental', options: [
-    { value: 'dsh', labelKey: 'optWriteDsh' },
-    { value: 'native', labelKey: 'optWriteNative' },
-  ] },
+  // 例外：writeRetryEnabled 只在文件被占用时重试，默认开启。
   { name: 'writeRetryEnabled', kind: 'boolean', default: true, labelKey: 'writeRetryEnabled', hintKey: 'writeRetryEnabledHint', tipKey: 'writeRetryTip', group: 'experimental', tool: 'experimental' },
-  { name: 'writeRetryCount', kind: 'number', default: 3, labelKey: 'writeRetryCount', hintKey: 'writeRetryCountHint', tipKey: 'writeRetryCountTip', group: 'experimental', tool: 'experimental', visibility: { requiresEnabled: 'writeRetryEnabled' } },
+  { name: 'writeRetryCount', kind: 'number', default: 3, wholeBetween: [0, 10], labelKey: 'writeRetryCount', hintKey: 'writeRetryCountHint', tipKey: 'writeRetryCountTip', group: 'experimental', tool: 'experimental', visibility: { requiresEnabled: 'writeRetryEnabled' } },
 ] as const satisfies readonly ToolPlusField[]
 
 export const TOOL_PLUS_FIELDS: readonly ToolPlusField[] = FIELDS

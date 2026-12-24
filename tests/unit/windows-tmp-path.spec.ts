@@ -43,7 +43,7 @@ describe.skipIf(process.platform !== 'win32')('on Windows', () => {
     const real = fs.mkdtempSync(path.join(resolveWindowsTempDir(), 'tool-plus-tmp-'))
     const alias = `/tmp/${path.basename(real)}`
     const exec = execFor(tempDir())
-    const cfg = resolveConfig({ writeBackend: 'native' })
+    const cfg = resolveConfig({})
     const shell = { sessionKey: alias }
     try {
       expect((await executeBash(`printf from-shell > ${alias}/a.txt`, shell)).exitCode).toBe(0)
@@ -51,8 +51,8 @@ describe.skipIf(process.platform !== 'win32')('on Windows', () => {
       expect((await executeGrepTool(exec, cfg, { pattern: 'from-shell', path: alias })).matchCount).toBe(1)
       expect((await executeGlobTool(exec, cfg, { path: `${alias}/*.txt` })).text).toContain('a.txt')
 
-      await executeEditTool(exec, cfg, { file_path: `${alias}/a.txt`, old_string: 'shell', new_string: 'edit' }, null)
-      await executeWriteTool(exec, cfg, { path: `${alias}/b.txt`, content: ' from-write' }, null)
+      await executeEditTool(exec, cfg, { file_path: `${alias}/a.txt`, old_string: 'shell', new_string: 'edit' })
+      await executeWriteTool(exec, cfg, { path: `${alias}/b.txt`, content: ' from-write' })
       expect((await executeBash(`cat ${alias}/a.txt ${alias}/b.txt`, shell)).output).toContain('from-edit from-write')
       expect(formatPathRelativeToCwd(alias, tempDir())).toBe(real.replaceAll('\\', '/'))
     } finally {

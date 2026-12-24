@@ -41,7 +41,7 @@ import { readNativeStatus } from './tools/shared/native-status.ts'
 import { registerWrite } from './tools/write/adapter/index.ts'
 
 export const name = 'tool-plus'
-export const inject = ['tools', 'systemPrompt', 'shellEnv', 'fs']
+export const inject = ['tools', 'systemPrompt', 'shellEnv']
 
 export { Config } from './config/settings.ts'
 

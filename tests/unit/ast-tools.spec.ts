@@ -10,7 +10,7 @@ import { execFor, tempDir } from '../support/tool-fixtures.ts'
 
 describe('ast_edit', () => {
   const FILES = { 'src/a.ts': 'foo(1);\nkeep();\n', 'src/sub/b.ts': 'foo(2);\nfoo(3);\n' }
-  const run = (dir: string, ops: object[]) => executeAstEditTool(execFor(dir), resolveConfig({}), { ops, paths: ['src'] }, null)
+  const run = (dir: string, ops: object[]) => executeAstEditTool(execFor(dir), resolveConfig({}), { ops, paths: ['src'] })
   const read = (dir: string) => Object.keys(FILES).map(name => fs.readFileSync(path.join(dir, name), 'utf8'))
 
   it('rewrites every match in one call', async () => {

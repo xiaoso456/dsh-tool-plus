@@ -14,7 +14,7 @@ import { executeReadTool } from '../../src/tools/read/adapter/index.ts'
 import { executeWriteTool } from '../../src/tools/write/adapter/index.ts'
 import { execFor, tempDir } from '../support/tool-fixtures.ts'
 
-const cfg = resolveConfig({ editMode: 'hashline', writeBackend: 'native' })
+const cfg = resolveConfig({ editMode: 'hashline' })
 const CONFLICTED = 'a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\nb\n'
 
 it('one state per conversation, and a private one where there is no conversation', () => {
@@ -29,7 +29,7 @@ it('one state per conversation, and a private one where there is no conversation
 it('conflicts found by parallel reads get their own numbers, and conflict://N resolves the right file', async () => {
   const dir = tempDir({ 'a.py': CONFLICTED, 'b.py': CONFLICTED })
   const exec = execFor(dir)
-  const cfg = resolveConfig({ writeBackend: 'native' })
+  const cfg = resolveConfig({})
   const reads = await Promise.all(['a.py', 'b.py'].map(name => executeReadTool(exec, cfg, { path: name }, undefined as never)))
   const ids = reads.map(out => /#(\d+)/.exec(out.text)?.[1])
   expect(new Set(ids).size).toBe(2)
@@ -47,7 +47,7 @@ it('tags from parallel reads both survive, even after the files drift', async ()
   for (const [i, name] of ['a.txt', 'b.txt'].entries()) {
     const header = /\[[^\]]+#[0-9A-Fa-f]{4}\]/.exec(reads[i]!.text)![0]
     fs.writeFileSync(path.join(dir, name), `inserted\n${body}`)
-    await executeEditTool(exec, cfg, { input: `${header}\nPUT 6.=6:\n+edited` }, null)
+    await executeEditTool(exec, cfg, { input: `${header}\nPUT 6.=6:\n+edited` })
     expect(fs.readFileSync(path.join(dir, name), 'utf8').split('\n')[6]).toBe('edited')
   }
 })
@@ -57,6 +57,6 @@ it('edit accepts a tag that grep handed out', async () => {
   const exec = execFor(dir)
   const found = await executeGrepTool(exec, cfg, { pattern: 'target', path: dir })
   const tag = /sample\.ts#([0-9A-Fa-f]{4})/.exec(found.text)?.[1]
-  await executeEditTool(exec, cfg, { input: `[sample.ts#${tag}]\nPUT 2.=2:\n+const target = 42` }, null)
+  await executeEditTool(exec, cfg, { input: `[sample.ts#${tag}]\nPUT 2.=2:\n+const target = 42` })
   expect(fs.readFileSync(path.join(dir, 'sample.ts'), 'utf8')).toBe('const alpha = 1\nconst target = 42\n')
 })

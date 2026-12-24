@@ -18,7 +18,7 @@ function definition(editMode: Config['editMode']): any {
 /** Run one call in a fresh directory and return the files it leaves behind. */
 async function edit(files: Record<string, string>, args: object, config: Config = {}) {
   const dir = tempDir(files)
-  const outcome = await executeEditTool(execFor(dir), resolveConfig(config), args, null)
+  const outcome = await executeEditTool(execFor(dir), resolveConfig(config), args)
     .then(result => ({ ...result, error: undefined }), (error: Error) => ({ text: '', diffs: undefined, error: error.message }))
   const after: Record<string, string> = {}
   for (const name of fs.readdirSync(dir, { recursive: true }) as string[]) {

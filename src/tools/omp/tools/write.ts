@@ -3,11 +3,11 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { isEnoent, isRecord, untilAborted } from "@oh-my-pi/pi-utils";
+import { isEnoent, isRecord, untilAborted, withFileLock } from "@oh-my-pi/pi-utils";
 
 import { formatHashlineHeader, HL_FILE_HASH_LENGTH, HL_FILE_HASH_SEP, normalizeToLF, stripHashlinePrefixes } from "../edit/hashline-format.ts";
 import { canonicalSnapshotKey, getEditStore } from "../../omp/edit/file-snapshot-store.ts";
-import type { FileMutations } from "../../omp/tools/file-mutations.ts";
+import type { FileMutations, HeldFiles } from "../../omp/tools/file-mutations.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
 import { resolveFileDisplayMode } from "../../omp/utils/file-display-mode.ts";
 import { packArchive, readArchiveEntries } from "../../shared/archive/index.ts";
@@ -454,18 +454,42 @@ export class WriteTool {
 		resolvedArchivePath: ResolvedArchiveWritePath,
 		signal: AbortSignal | undefined,
 	): Promise<AgentToolResult<WriteToolDetails>> {
-		// Resolve symlinks before the tmp+rename swap: renaming over a symlink
-		// replaces the link itself with a regular file instead of writing
-		// through to its target.
-		const finalPath = resolvedArchivePath.exists
-			? await fs.realpath(resolvedArchivePath.absolutePath).catch(() => resolvedArchivePath.absolutePath)
-			: resolvedArchivePath.absolutePath;
+		const { absolutePath } = resolvedArchivePath;
+		const parentDir = path.dirname(absolutePath);
+		await fs.mkdir(parentDir, { recursive: true });
+		// Resolve symlinks, for an archive yet to be created too: every spelling
+		// must lock the same file, and renaming over a symlink would replace the
+		// link instead of writing through to its target.
+		const finalPath = await fs.realpath(absolutePath).catch(async error => {
+			if (!isEnoent(error)) throw error;
+			return path.join(await fs.realpath(parentDir), path.basename(absolutePath));
+		});
+		// The file lock, as upstream takes it, also keeps other processes out.
+		return this.#mutations.hold(
+			[finalPath],
+			files =>
+				withFileLock(finalPath, () => this.#rewriteArchive(content, resolvedArchivePath, finalPath, files), {
+					signal,
+				}),
+			signal,
+		);
+	}
+
+	/** Read every member, add or replace one, and publish the whole archive. Needs `finalPath` held. */
+	async #rewriteArchive(
+		content: string,
+		resolvedArchivePath: ResolvedArchiveWritePath,
+		finalPath: string,
+		files: HeldFiles,
+	): Promise<AgentToolResult<WriteToolDetails>> {
+		// Another writer may have created the archive while this one waited.
+		const exists = resolvedArchivePath.exists || (await Bun.file(finalPath).exists());
 		// A realpath swap can land on a name without an archive extension; a
 		// whole-archive rewrite then defaults to an uncompressed tar, matching the
 		// previous `isZip`/`isGzip`/else fallthrough.
 		const format = archiveFormatFromPath(finalPath) ?? "tar";
 		const entries = new Map<string, ArchiveMemberContent>();
-		if (resolvedArchivePath.exists) {
+		if (exists) {
 			try {
 				const existing = await readArchiveEntries(finalPath, format);
 				for (const [entryPath, data] of existing) {
@@ -483,7 +507,7 @@ export class WriteTool {
 		entries.set(resolvedArchivePath.archiveSubPath, content);
 
 		try {
-			await this.#mutations.writeBytes(finalPath, await packArchive(format, entries), signal);
+			await files.writeBytes(finalPath, await packArchive(format, entries));
 		} catch (error) {
 			throw new ToolError(error instanceof Error ? error.message : String(error));
 		}
@@ -552,6 +576,7 @@ export class WriteTool {
 		displayPath: string,
 		content: string,
 		resolvedSqlitePath: ResolvedSqliteWritePath,
+		files: HeldFiles,
 	): Promise<AgentToolResult<WriteToolDetails>> {
 		let db: Database | null = null;
 		try {
@@ -559,7 +584,7 @@ export class WriteTool {
 				throw new ToolError(`SQLite database '${displayPath}' not found`);
 			}
 
-			await this.#mutations.admitInPlace(resolvedSqlitePath.absolutePath);
+			await files.admitInPlace(resolvedSqlitePath.absolutePath);
 			db = new Database(resolvedSqlitePath.absolutePath, { create: false, strict: true });
 			db.run("PRAGMA busy_timeout = 3000");
 
@@ -638,7 +663,7 @@ export class WriteTool {
 		entry: ConflictEntry,
 		replacementContent: string,
 		stripped: boolean,
-		signal: AbortSignal | undefined,
+		files: HeldFiles,
 	): Promise<AgentToolResult<WriteToolDetails>> {
 		const absolutePath = entry.absolutePath;
 		if (!(await Bun.file(absolutePath).exists())) {
@@ -650,7 +675,7 @@ export class WriteTool {
 		const splice = spliceConflict(originalText, entry, expanded);
 		const newContent = splice.text;
 
-		await this.#mutations.writeText(absolutePath, newContent, signal);
+		await files.writeText(absolutePath, newContent);
 		this.session.state?.editStore?.invalidate(absolutePath);
 		const history = this.session.state?.conflictHistory;
 		history?.invalidate(entry.id);
@@ -708,7 +733,11 @@ export class WriteTool {
 				`Conflict #${id} not found. Conflict ids are registered when \`read\` surfaces a marker block; re-read the file to get a current id.`,
 			);
 		}
-		return this.#resolveConflict(entry, replacementContent, stripped, signal);
+		return this.#mutations.hold(
+			[entry.absolutePath],
+			files => this.#resolveConflict(entry, replacementContent, stripped, files),
+			signal,
+		);
 	}
 
 	/**
@@ -729,7 +758,7 @@ export class WriteTool {
 	async #resolveAllConflicts(
 		replacementContent: string,
 		stripped: boolean,
-		signal: AbortSignal | undefined,
+		files: HeldFiles,
 		rawContent: string = replacementContent,
 	): Promise<AgentToolResult<WriteToolDetails>> {
 		const history = getConflictHistory(this.session);
@@ -827,7 +856,7 @@ export class WriteTool {
 				continue;
 			}
 
-			await this.#mutations.writeText(absolutePath, text, signal);
+			await files.writeText(absolutePath, text);
 			this.session.state?.editStore?.invalidate(absolutePath);
 			for (const entry of resolvedEntries) history.invalidate(entry.id);
 			for (const entry of staleEntries) history.invalidate(entry.id);
@@ -907,7 +936,11 @@ export class WriteTool {
 				}
 				const result =
 					conflictUri.id === "*"
-						? await this.#resolveAllConflicts(cleanContent, stripped, signal, content)
+						? await this.#mutations.hold(
+								getConflictHistory(this.session).entries().map(entry => entry.absolutePath),
+								files => this.#resolveAllConflicts(cleanContent, stripped, files, content),
+								signal,
+							)
 						: await this.#resolveSingleConflictById(conflictUri.id, cleanContent, stripped, signal);
 				if (conflictUri.recoveredPrefix !== undefined) {
 					appendNoteToResult(
@@ -926,36 +959,53 @@ export class WriteTool {
 
 			const resolvedSqlitePath = await this.#resolveSqliteWritePath(path);
 			if (resolvedSqlitePath) {
-				const sqliteResult = await this.#writeSqliteRow(path, cleanContent, resolvedSqlitePath);
+				const sqliteResult = await this.#mutations.hold(
+					[resolvedSqlitePath.absolutePath],
+					files => this.#writeSqliteRow(path, cleanContent, resolvedSqlitePath, files),
+					signal,
+				);
 				if (stripped) appendNoteToResult(sqliteResult, STRIPPED_PREFIX_NOTE);
 				return sqliteResult;
 			}
 
 			await assertNotReadSelectorMisfire(path, cleanContent, this.session.cwd);
 			const absolutePath = resolveToCwd(path, this.session.cwd);
-
-			// Check if file exists and is auto-generated before overwriting
-			if (await Bun.file(absolutePath).exists()) {
-				await assertEditableFile(absolutePath, path, this.session.settings);
-			}
-
-			const displayPath = formatPathRelativeToCwd(absolutePath, this.session.cwd);
-			await this.#mutations.writeText(absolutePath, cleanContent, signal);
-			const madeExecutable = await maybeMarkExecutableForShebang(absolutePath, cleanContent);
-
-			const header = maybeWriteSnapshotHeader(this.session, absolutePath, cleanContent);
-			const writeLine = `Successfully wrote ${cleanContent.length} bytes to ${displayPath}`;
-			let resultText = header ? `${header}\n${writeLine}` : writeLine;
-			if (stripped) {
-				resultText += `\n${STRIPPED_PREFIX_NOTE}`;
-			}
-			if (madeExecutable) {
-				resultText += `\n${EXECUTABLE_NOTICE}`;
-			}
-			return {
-				content: [{ type: "text", text: resultText }],
-				details: { resolvedPath: absolutePath, madeExecutable: madeExecutable || undefined },
-			};
+			return this.#mutations.hold(
+				[absolutePath],
+				files => this.#writeTextFile(path, absolutePath, cleanContent, stripped, files),
+				signal,
+			);
 		});
+	}
+
+	async #writeTextFile(
+		requestedPath: string,
+		absolutePath: string,
+		content: string,
+		stripped: boolean,
+		files: HeldFiles,
+	): Promise<AgentToolResult<WriteToolDetails>> {
+		// Check if file exists and is auto-generated before overwriting
+		if (await Bun.file(absolutePath).exists()) {
+			await assertEditableFile(absolutePath, requestedPath, this.session.settings);
+		}
+
+		const displayPath = formatPathRelativeToCwd(absolutePath, this.session.cwd);
+		await files.writeText(absolutePath, content);
+		const madeExecutable = await maybeMarkExecutableForShebang(absolutePath, content);
+
+		const header = maybeWriteSnapshotHeader(this.session, absolutePath, content);
+		const writeLine = `Successfully wrote ${content.length} bytes to ${displayPath}`;
+		let resultText = header ? `${header}\n${writeLine}` : writeLine;
+		if (stripped) {
+			resultText += `\n${STRIPPED_PREFIX_NOTE}`;
+		}
+		if (madeExecutable) {
+			resultText += `\n${EXECUTABLE_NOTICE}`;
+		}
+		return {
+			content: [{ type: "text", text: resultText }],
+			details: { resolvedPath: absolutePath, madeExecutable: madeExecutable || undefined },
+		};
 	}
 }

@@ -18,7 +18,10 @@
 
 </div>
 
-Essential tools enhancement for DeepSeek Harness: bash takes over the shell work PowerShell used to do, alongside structured read, multi-mode edit, atomic write, full-text search and direct image reading. The core is ported from [Oh My Pi](https://github.com/can1357/oh-my-pi); once installed it takes over the official bash / pwsh / file / search tools.
+Essential tools enhancement for DeepSeek Harness: bash takes over the shell work PowerShell used to do, alongside structured read, multi-mode edit, write, full-text search and direct image reading. The core is ported from [Oh My Pi](https://github.com/can1357/oh-my-pi); once installed it takes over the official bash / pwsh / file / search tools.
+
+> ⚠️ **DSH's "Read Only" and "Workspace Write" permission modes have no effect on this plugin.**
+> Its `bash`, `write`, `edit` and `ast_edit` tools can change files outside the workspace, without asking first.
 
 ![dsh tool plus: dsh on Windows, now with bash and common Linux commands](./assets/hero.en.png)
 
@@ -31,7 +34,6 @@ Essential tools enhancement for DeepSeek Harness: bash takes over the shell work
 - **dsh**: `>=0.3.0-0 <0.4.0-0` (0.3.x only, pre-releases included; interfaces may change)
 - **Node.js** `^24.22.3 || >=26.13.1`
 - **Git Bash** (recommended on Windows): bash itself is built into the plugin; Git Bash adds common programs beyond the built-in commands (such as `git`, `ssh`, `less`)
-- **Permissions**: `danger-full-access` is recommended, so sandboxed modes do not block file writes by mistake
 
 ### Web
 
@@ -62,7 +64,7 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
   - zip/tar archives, SQLite, notebooks and PDFs read directly
   - PNG / JPEG / WebP / GIF images read directly and scaled down when oversized
   - Fetches web content (including images embedded in the page); SPA sites are fetched through local browser rendering
-- **write**: atomic writes that return a diff
+- **write**: creates or overwrites a file
 - **edit**: `replace` by default, with `patch` / `apply_patch` / `hashline` / `sloppy` modes also supported; uniqueness validation, fuzzy matching tolerant of whitespace differences
 
 ### Search

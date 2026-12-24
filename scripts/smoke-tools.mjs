@@ -20,7 +20,6 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -64,7 +63,6 @@ async function main() {
     await ctx.plugin(LocalJobRegistry),
     await ctx.plugin(ToolTasks),
     await ctx.plugin(BashEnvPlugin),
-    await ctx.plugin(LocalFileSystem, { cwd: work }),
     // hashline 模式专用驱动：read 输出 [path#TAG] 头 + edit hashline input 用例
     // 依赖 edit.mode=hashline。DSH 默认是 replace（plan.md 拍板#15，与 OMP 默认
     // hashline 不同）——默认 replace 的验证见真实 dsh 回归。

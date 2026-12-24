@@ -1,5 +1,7 @@
 # 写入通道（实验）
 
+> 已退役（2026-12-24）：DSH 写入通道和 `writeBackend` 设置都已去掉，只保留原始写入。下面是当时的设计和实测，仅供查阅。
+
 ## 要解决的问题
 
 DSH 的 edit 一直走 ctx.fs.writeText，宿主在 Windows 上用临时文件 + fsync + ReplaceFileW 原子替换。

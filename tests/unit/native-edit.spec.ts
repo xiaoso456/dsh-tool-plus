@@ -27,9 +27,7 @@ function workspace(files: Record<string, string>, config: Config = {}, refuse?: 
     at,
     calls,
     text: (name: string): string | null => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : null),
-    edit: (input: string, signal?: AbortSignal) => executeNativeEdit({
-      session: createOmpSession(exec, cfg), mode: 'hashline', args: { input }, mutations, signal,
-    }),
+    edit: (input: string) => executeNativeEdit({ session: createOmpSession(exec, cfg), mode: 'hashline', args: { input }, mutations }),
     /** Record what a read showed and return the section header an edit needs. */
     header(name: string, text = fs.readFileSync(at(name), 'utf8'), seenLines: number[] | null = null): string {
       const tag = getEditStore(createOmpSession(exec, cfg)).recordSnapshot(canonicalSnapshotKey(at(name)), text, seenLines)
@@ -117,13 +115,6 @@ describe('landing the changes', () => {
     await expect(ws.edit(`${ws.header('gen.ts')}\nPUT 2-2:\n+const x = 2;`)).rejects.toThrow('auto-generated')
     await expect(ws.edit(`${ws.header('src.ts')}\nMV gen.ts`)).rejects.toThrow()
     expect([ws.text('gen.ts'), ws.text('src.ts')]).toEqual([generated, 'S\n'])
-  })
-
-  it('hands the caller\'s abort signal to the host', async () => {
-    const ws = workspace({ 'a.ts': 'A\n' })
-    const { signal } = new AbortController()
-    await ws.edit(`${ws.header('a.ts')}\nPUT 1-1:\n+B`, signal)
-    expect(ws.calls[0]!.signal).toBe(signal)
   })
 })
 

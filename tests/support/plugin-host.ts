@@ -5,7 +5,6 @@
  */
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -62,7 +61,6 @@ export async function mountPlugin(config: Config = {}): Promise<PluginHost> {
     AgentRegistry, SessionStore, LocalJobRegistry, ToolJobs,
   ]) await mount(service as never)
   const shellEnv = await mount(ShellEnv as never)
-  await mount(LocalFileSystem as never, { cwd: process.cwd() } as never)
   const plugin = await mount(ToolPlus as never, config as never)
 
   const conversation = (cwd?: string): Conversation => {

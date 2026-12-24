@@ -69,7 +69,7 @@ function toAstEditOutput(result: AgentToolResult<any>, details: Record<string, u
  * 预览后在同一次调用里落盘（plan.md 拍板#14）：DSH 没有让模型二次确认的通道，
  * 所以引擎给出预览后立即应用。
  */
-export async function executeAstEditTool(exec: any, cfg: RuntimeConfig, args: any, ctx: Context | null): Promise<AstEditToolOutput> {
+export async function executeAstEditTool(exec: any, cfg: RuntimeConfig, args: any): Promise<AstEditToolOutput> {
   const session = createOmpSession(exec, cfg)
   const preview = await new AstEditTool(session).preview(
     { ops: Array.isArray(args.ops) ? args.ops : [], paths: Array.isArray(args.paths) ? args.paths : [] },
@@ -78,11 +78,13 @@ export async function executeAstEditTool(exec: any, cfg: RuntimeConfig, args: an
   const previewDetails = detailsOf(preview.result)
   if (preview.apply === undefined) return toAstEditOutput(preview.result, previewDetails)
 
-  // Rust 引擎原地改写文件，字节不经过变更端口：动手前逐个文件过关。
-  const mutations = createFileMutations(ctx, exec, cfg)
-  for (const file of stagedFilesOf(previewDetails)) await mutations.admitInPlace(resolveToCwd(file, session.cwd))
-
-  const applied = await preview.apply()
+  // Rust 引擎重新读取并原地改写文件，字节不经过变更端口：占住全部文件，逐个过关后再动手。
+  const { apply } = preview
+  const staged = stagedFilesOf(previewDetails).map(file => resolveToCwd(file, session.cwd))
+  const applied = await createFileMutations(cfg).hold(staged, async (files) => {
+    for (const file of staged) await files.admitInPlace(file)
+    return apply()
+  }, exec.signal)
   // 只有预览带 displayContent，卡片用它的显示文本。
   return toAstEditOutput(applied, { ...detailsOf(applied), displayContent: previewDetails.displayContent })
 }
@@ -161,7 +163,7 @@ export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): (
           : null) as any,
     },
     async execute(args: any, exec: any) {
-      return executeAstEditTool(exec, getConfig(), args, ctx)
+      return executeAstEditTool(exec, getConfig(), args)
     },
     presentCall: (args: any) => ({
       card: 'generic',

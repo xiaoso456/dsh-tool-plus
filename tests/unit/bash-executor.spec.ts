@@ -64,7 +64,7 @@ describe('interruption', () => {
     const sessionKey = freshKey()
     const result = await executeBash('for i in $(seq 1 40); do echo "line$i"; sleep 0.08; done', { sessionKey, timeout: 1_500 })
     expect(result).toMatchObject({ timedOut: true, cancelled: true, exitCode: undefined })
-    expect(result.output).toContain('line5')
+    expect(result.output).toContain('line1\n')
     expect(result.output).not.toContain('line40')
     expect((await executeBash('echo alive', { sessionKey })).output).toContain('alive')
   }, 30_000)

@@ -3,8 +3,8 @@
  *
  * `EditSession.apply(request, writer)` stages the payload in Rust and hands
  * every landed change back to the host as an {@link EditWriteRequest}; the host
- * owns the bytes. This module maps those requests onto the {@link FileMutations}
- * port and keeps three contracts:
+ * owns the bytes. This module maps those requests onto {@link HeldFiles} and
+ * keeps three contracts:
  *
  * - **verbatim content** — `EditWriteRequest.content` is the final byte
  *   sequence, notebook nbformat JSON included (the engine serializes it itself).
@@ -19,15 +19,14 @@
 import type { EditWriteRequest, EditWriteResponse } from "@oh-my-pi/pi-natives";
 import type { ToolSession } from "../sdk.ts";
 import { assertEditableFile } from "../tools/auto-generated-guard.ts";
-import type { FileMutations } from "../tools/file-mutations.ts";
+import type { HeldFiles } from "../tools/file-mutations.ts";
 import { ToolError } from "../tools/tool-errors.ts";
 
 /** Wiring for {@link createEditWriter}. */
 export interface EditWriterOptions {
 	session: ToolSession;
-	/** The host's file-mutation port. */
-	mutations: FileMutations;
-	signal?: AbortSignal;
+	/** The files this edit holds. */
+	files: HeldFiles;
 }
 
 /** The `writer` argument for `EditSession.apply`, carrying the landed-file record alongside the callback. */
@@ -44,12 +43,12 @@ export interface EditWriter {
 }
 
 /** Build the `writer` argument for `EditSession.apply`. Only successful writes are recorded as landed. */
-export function createEditWriter({ session, mutations, signal }: EditWriterOptions): EditWriter {
+export function createEditWriter({ session, files }: EditWriterOptions): EditWriter {
 	const landedPaths: string[] = [];
 
 	const land = async (request: EditWriteRequest): Promise<string> => {
 		if (request.op === "delete") {
-			await mutations.remove(request.path, signal);
+			await files.remove(request.path);
 			return "";
 		}
 		if (request.content === undefined) {
@@ -63,12 +62,12 @@ export function createEditWriter({ session, mutations, signal }: EditWriterOptio
 			// carries no display path for it, so its own path is the display form.
 			await assertEditableFile(request.moveTo, request.moveTo, session.settings);
 			// Destination first: a failed write must not destroy the original.
-			await mutations.writeText(request.moveTo, request.content, signal);
-			await mutations.remove(request.path, signal);
+			await files.writeText(request.moveTo, request.content);
+			await files.remove(request.path);
 			return request.content;
 		}
 		await assertEditableFile(request.path, request.displayPath, session.settings);
-		await mutations.writeText(request.path, request.content, signal);
+		await files.writeText(request.path, request.content);
 		return request.content;
 	};
 

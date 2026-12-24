@@ -1,44 +1,17 @@
 /**
- * Retry wrapper for the two file-write backends.
+ * Retry a file write while another process briefly holds the target.
  *
- * Both backends can fail because another process briefly holds the target
- * file, but the errors are different:
- *  - DSH write (ctx.fs.writeText -> dsh-fs-local) throws an FsError whose
- *    message contains 'ReplaceFileW EIO (Win32 1175)' or '... (Win32 32)'.
- *    1175 means "the replaced file could not be removed"; 32 means "sharing
- *    violation". Both leave the original file intact, so retrying is safe.
- *    1176/1177 are failures while moving the replacement into place; retrying
- *    them blindly can lose the file, so they are never retried.
- *  - Native write (node:fs) never calls
- *    ReplaceFileW. The same contention surfaces as EBUSY (Windows
- *    ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION). EPERM/EACCES are
- *    usually real permission problems, so they are not retried either.
- *
- * The matcher runs only in the catch path: a successful write pays nothing.
+ * Node reports that as EBUSY (Windows ERROR_SHARING_VIOLATION and
+ * ERROR_LOCK_VIOLATION). Every attempt writes the whole content, so trying
+ * again is safe. EPERM and EACCES are usually real permission problems and are
+ * not retried, except from a rename on Windows: moving a file over one that is
+ * open fails with EPERM there, and leaves both as they were.
+ * A successful write pays nothing: the error is only looked at after a failure.
  * @module @xiaoso/dsh-tool-plus/bridge
  */
 
-const REPLACE_FILE_CONTENTION = /ReplaceFileW EIO \(Win32 (?:1175|32)\)/
-
 /** Backoff between retries, in milliseconds; later attempts double and cap at 1s. */
 const DEFAULT_BACKOFF_MS = [50, 150, 400] as const
-
-const MAX_RETRIES = 10
-
-function messageOf(value: unknown): string {
-  if (value instanceof Error) return value.message
-  if (value !== null && typeof value === 'object') {
-    const message = (value as { message?: unknown }).message
-    if (typeof message === 'string') return message
-  }
-  return ''
-}
-
-function codeOf(value: unknown): string | undefined {
-  if (value === null || typeof value !== 'object') return undefined
-  const code = (value as { code?: unknown }).code
-  return typeof code === 'string' ? code : undefined
-}
 
 /** Walk error and its cause chain without looping on cycles. */
 function* causeChain(error: unknown): Generator<unknown> {
@@ -51,26 +24,14 @@ function* causeChain(error: unknown): Generator<unknown> {
   }
 }
 
-/** True only for the two ReplaceFileW failures that leave both files intact. */
-export function isReplaceFileContention(error: unknown): boolean {
+/** Whether the write failed because the file is in use. */
+function isFileInUse(error: unknown): boolean {
   for (const link of causeChain(error)) {
-    if (REPLACE_FILE_CONTENTION.test(messageOf(link))) return true
+    const { code, syscall } = link as NodeJS.ErrnoException
+    if (code === 'EBUSY') return true
+    if (process.platform === 'win32' && syscall === 'rename' && (code === 'EPERM' || code === 'EACCES')) return true
   }
   return false
-}
-
-/** True only for EBUSY, the native-write analogue of a sharing violation. */
-export function isNativeWriteContention(error: unknown): boolean {
-  for (const link of causeChain(error)) {
-    if (codeOf(link) === 'EBUSY') return true
-  }
-  return false
-}
-
-/** Clamp a user-supplied retry count into the supported range. */
-function normalizeRetries(value: number): number {
-  if (!Number.isFinite(value)) return 0
-  return Math.max(0, Math.min(MAX_RETRIES, Math.trunc(value)))
 }
 
 /** Delay before retry number attempt (0-based). */
@@ -86,18 +47,16 @@ interface WriteRetryOptions {
   /** Number of retries after the first attempt (0 disables retry). */
   retries: number
   signal?: AbortSignal
-  /** Backend-specific predicate; only transient file contention should return true. */
-  isRetryable: (error: unknown) => boolean
   /** Test seam; defaults to an abortable timer. */
   sleep?: SleepFn
 }
 
 /**
- * Run write and retry it only when isRetryable accepts the error.
+ * Run write, and again while the file is in use.
  * The original error is always rethrown after the last attempt or an abort.
  */
 export async function writeWithRetry(write: () => Promise<void>, options: WriteRetryOptions): Promise<void> {
-  const retries = normalizeRetries(options.retries)
+  const { retries } = options
   const sleep = options.sleep ?? abortableSleep
   for (let attempt = 0; ; attempt++) {
     try {
@@ -106,7 +65,7 @@ export async function writeWithRetry(write: () => Promise<void>, options: WriteR
     } catch (error) {
       if (attempt >= retries) throw error
       if (options.signal?.aborted) throw error
-      if (!options.isRetryable(error)) throw error
+      if (!isFileInUse(error)) throw error
       await sleep(backoffFor(attempt), options.signal)
       if (options.signal?.aborted) throw error
     }

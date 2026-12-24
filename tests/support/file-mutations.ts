@@ -2,14 +2,12 @@
  * `FileMutations` 端口的测试替身：真写磁盘，同时记录每一次变更；可按目标拒绝。
  * @module tests/support
  */
-import { nativeBackend } from '../../src/tools/bridge/file-mutations.ts'
-import type { FileMutations } from '../../src/tools/omp/tools/file-mutations.ts'
+import { rawWrites } from '../../src/tools/bridge/file-mutations.ts'
+import type { FileMutations, HeldFiles } from '../../src/tools/omp/tools/file-mutations.ts'
 
 export interface MutationCall {
   op: 'write' | 'remove'
   path: string
-  content?: string | Uint8Array
-  signal?: AbortSignal
 }
 
 export interface RecordedMutations {
@@ -27,13 +25,11 @@ export function recordMutations(refuse?: (path: string) => string | undefined): 
     await run()
     calls.push(call)
   }
-  return {
-    calls,
-    mutations: {
-      writeText: (path, content, signal) => land({ op: 'write', path, content, signal }, () => nativeBackend.writeText(path, content, signal)),
-      writeBytes: (path, content, signal) => land({ op: 'write', path, content, signal }, () => nativeBackend.writeBytes(path, content, signal)),
-      remove: (path, signal) => land({ op: 'remove', path, signal }, () => nativeBackend.remove(path, signal)),
-      admitInPlace: async () => {},
-    },
+  const files: HeldFiles = {
+    writeText: (path, content) => land({ op: 'write', path }, () => rawWrites.writeText(path, content)),
+    writeBytes: (path, data) => land({ op: 'write', path }, () => rawWrites.writeBytes(path, data)),
+    remove: path => land({ op: 'remove', path }, () => rawWrites.remove(path)),
+    admitInPlace: async () => {},
   }
+  return { calls, mutations: { hold: (_paths, run) => run(files) } }
 }

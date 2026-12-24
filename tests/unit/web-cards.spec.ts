@@ -46,7 +46,7 @@ const REGISTER = { read: registerRead, write: registerWrite, edit: registerEdit,
 async function run(tool: keyof typeof REGISTER, args: Record<string, unknown>, files: Record<string, string | Uint8Array> = FILES, ctx: object = {}) {
   const cwd = tempDir(files)
   let definition: any
-  REGISTER[tool]({ ...ctx, tools: { register: (value: unknown) => { definition = value; return () => {} } } } as never, () => resolveConfig({ writeBackend: 'native' }))
+  REGISTER[tool]({ ...ctx, tools: { register: (value: unknown) => { definition = value; return () => {} } } } as never, () => resolveConfig({}))
   const value = await definition.execute(args, execFor(cwd))
   const meta = definition.output.presentationMeta(args, value)
   // The host rejects anything that is not lossless JSON and fails the call.

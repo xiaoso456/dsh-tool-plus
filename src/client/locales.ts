@@ -65,8 +65,6 @@ export type BashPlusLocaleKey =
   | 'compactionSummaryMaxTokens' | 'compactionSummaryMaxTokensHint'
   | 'selectSearch' | 'selectNoMatch'
   | 'compactionPresetsMissed' | 'compactionPresetsUnmatched'
-  | 'writeBackend' | 'writeBackendHint' | 'writeBackendTip'
-  | 'optWriteDsh' | 'optWriteNative'
   | 'writeRetryEnabled' | 'writeRetryEnabledHint' | 'writeRetryTip'
   | 'writeRetryCount' | 'writeRetryCountHint' | 'writeRetryCountTip'
   | 'tipLabel'
@@ -340,17 +338,12 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   selectNoMatch: '没有匹配的选项',
   compactionPresetsMissed: '「{presets}」还在用官方压缩，这一页的设置不起作用。到「全局」页的「预设」里点「修复」就能换过来，你在预设里的其他改动会保留。',
   compactionPresetsUnmatched: '「{presets}」没有可以替换的压缩模块，这一页的设置不起作用。',
-  writeBackend: '写入通道',
-  writeBackendHint: 'DSH 写入走宿主 ctx.fs，原子替换并遵守沙箱；原生写入走 OMP 直写，更快但不原子、绕过沙箱。默认 DSH 写入。',
-  writeBackendTip: 'DSH 写入：临时文件 + fsync + 原子替换，失败时原文件完好；遵守 read-only / workspace-write；小文件单次约 6 到 12ms，可能遇到 1175/32，由写入重试兜住。原生写入：OMP 的 node:fs 直写，单次约 0.5 到 2ms；不原子（崩溃可能留半截文件）、不检查沙箱；不会出现 1175/32，但同样的占用会以 EBUSY/EPERM 出现，或在对方允许共享写时直接覆盖。',
-  optWriteDsh: 'DSH 写入',
-  optWriteNative: '原生写入',
   writeRetryEnabled: '写入重试',
-  writeRetryEnabledHint: 'DSH 写入遇到 1175/32、原生写入遇到 EBUSY 时自动重试。1176/1177、EPERM、EACCES 不重试。',
-  writeRetryTip: '只重试可恢复的文件占用：DSH 写入识别 ReplaceFileW 的 1175（被替换文件删不掉）和 32（文件被占用）；原生写入识别 EBUSY。1176/1177 可能丢文件，EPERM/EACCES 多是权限问题，都不重试。每次重试重新执行完整写入，等待 50/150/400ms；3 次全失败时最多多等约 0.6 秒。',
+  writeRetryEnabledHint: '文件被其他程序占用时，隔一会儿再写。',
+  writeRetryTip: '只在文件被占用（EBUSY）时重试，等待 50、150、400 毫秒，之后每次翻倍，最长 1 秒。权限不足（EPERM、EACCES）不重试。',
   writeRetryCount: '重试次数',
-  writeRetryCountHint: '0 表示不重试；默认 3 次，退避 50/150/400ms，最多 10 次。',
-  writeRetryCountTip: '每次重试都会重新写一遍（DSH 写入约 6 到 12ms，原生写入约 0.5 到 2ms），两次之间等待 50/150/400ms。次数越多，极端情况下的失败延迟越长。',
+  writeRetryCountHint: '0 为不重试，最多 10。',
+  writeRetryCountTip: '每次重试都会把内容完整重写一遍。次数越多，文件一直被占用时等得越久。',
   tipLabel: '说明',
   grepContextBefore: '匹配前上下文行数',
   grepContextBeforeHint: '每个匹配结果上方连带显示几行，方便对照命中处的前后文。',
@@ -865,17 +858,12 @@ export const en: Record<BashPlusLocaleKey, string> = {
   selectNoMatch: 'No matching option',
   compactionPresetsMissed: '{presets} still use the official compaction, so the settings on this page do not reach them. Choose Repair under Presets on the Global tab to switch them over; your other changes to the preset are kept.',
   compactionPresetsUnmatched: '{presets} have no compaction modules to replace, so the settings on this page do not reach them.',
-  writeBackend: 'Write channel',
-  writeBackendHint: 'DSH writes go through the host ctx.fs: atomic replace and sandbox-aware. Native writes use OMP direct writes: faster, but non-atomic and sandbox-bypassing. DSH is the default.',
-  writeBackendTip: 'DSH write: temp file + fsync + atomic replace, the original stays intact on failure; honours read-only / workspace-write; about 6 to 12ms per small write, may hit 1175/32 and is covered by write retry. Native write: OMP node:fs direct write, about 0.5 to 2ms; non-atomic (a crash can leave a half-written file), bypasses the sandbox; never produces 1175/32, but the same contention surfaces as EBUSY/EPERM, or overwrites silently when the other side allows shared writes.',
-  optWriteDsh: 'DSH write',
-  optWriteNative: 'Native write',
   writeRetryEnabled: 'Write retry',
-  writeRetryEnabledHint: 'Retry DSH writes on 1175/32 and native writes on EBUSY. 1176/1177, EPERM and EACCES are never retried.',
-  writeRetryTip: 'Only retryable file contention: DSH write recognises ReplaceFileW 1175 (unable to remove the replaced file) and 32 (file in use); native write recognises EBUSY. 1176/1177 can lose files and EPERM/EACCES are usually permission problems, so neither is retried. Each retry reruns the whole write after 50/150/400ms; three failed retries add about 0.6s.',
+  writeRetryEnabledHint: 'Writes again after a moment when another program is using the file.',
+  writeRetryTip: 'Only a file in use (EBUSY) is retried, after 50, 150 and 400 ms, then twice as long each time, up to 1 second. Missing permissions (EPERM, EACCES) are not retried.',
   writeRetryCount: 'Retry count',
-  writeRetryCountHint: '0 disables retry; default 3, backoff 50/150/400ms, at most 10.',
-  writeRetryCountTip: 'Each retry runs the whole write again (about 6 to 12ms for DSH, 0.5 to 2ms for native) and waits 50/150/400ms between attempts. A higher count only extends the worst-case failure delay.',
+  writeRetryCountHint: '0 turns it off, at most 10.',
+  writeRetryCountTip: 'Every retry writes the whole content again. More retries mean a longer wait when the file stays in use.',
   tipLabel: 'Details',
   grepContextBefore: 'Context lines before match',
   grepContextBeforeHint: 'Lines shown above each match so you can see the context around a hit.',

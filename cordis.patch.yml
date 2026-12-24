@@ -2,8 +2,8 @@
 # tool rows with the Oh My Pi tool suite (bash + read + write + edit + grep +
 # glob + read_image). `bash-sandbox`/`pwsh-sandbox` stay mounted — they serve
 # the ctx.shell capability seam for other consumers (hooks, tmux-context); only
-# the model-facing tool rows are swapped. The OMP executor does not confine
-# commands, so no sandbox-permission parameters are advertised.
+# the model-facing tool rows are swapped. Neither commands nor file writes of
+# this plugin are confined, so no sandbox-permission parameters are advertised.
 #
 # Applied after the dsh-base insert; the profile's own cordis.patch.yml and any
 # --patch overlays can still override the `tool-plus` row config.

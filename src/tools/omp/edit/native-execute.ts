@@ -1,15 +1,18 @@
 /**
  * Runs one edit call through the native engine, for all five edit modes.
  *
- * The engine stages the whole payload, then hands every landed change to the
- * writer (`native-writer.ts`). A refusal comes back as an outcome whose text is
- * written for the model; it is raised unchanged.
+ * The engine reads the files, stages the whole payload, then hands every landed
+ * change to the writer (`native-writer.ts`). The files are held from before that
+ * read until the last write, so edits running at once build on each other. A
+ * refusal comes back as an outcome whose text is written for the model; it is
+ * raised unchanged.
  */
 import { EditSession } from "@oh-my-pi/pi-natives";
 import type { ToolSession } from "../sdk.ts";
-import type { FileMutations } from "../tools/file-mutations.ts";
+import type { FileMutations, HeldFiles } from "../tools/file-mutations.ts";
 import { ToolError } from "../tools/tool-errors.ts";
 import type { EditMode } from "../utils/edit-mode.ts";
+import { editTargets } from "./edit-targets.ts";
 import { getEditStore } from "./file-snapshot-store.ts";
 import { buildNativeEditPolicy } from "./native-policy.ts";
 import { createEditWriter } from "./native-writer.ts";
@@ -44,12 +47,18 @@ function withLandedSections(message: string, landedPaths: readonly string[]): st
 
 export async function executeNativeEdit(options: ExecuteNativeEditOptions): Promise<EditResult> {
 	const { session, mode, args, signal, mutations } = options;
+	const argsJson = JSON.stringify(args);
+	const targets = await editTargets(session, mode, argsJson, signal);
+	return mutations.hold(targets, files => applyEdit(session, mode, argsJson, files), signal);
+}
+
+async function applyEdit(session: ToolSession, mode: EditMode, argsJson: string, files: HeldFiles): Promise<EditResult> {
 	const editSession = new EditSession(getEditStore(session), buildNativeEditPolicy(session, mode));
 	try {
-		editSession.setArgsJson(JSON.stringify(args));
+		editSession.setArgsJson(argsJson);
 		editSession.finish();
 
-		const writer = createEditWriter({ session, mutations, signal });
+		const writer = createEditWriter({ session, files });
 		const outcome = await editSession.apply({ lspFlush: false }, writer);
 		if (outcome.isError) throw new ToolError(withLandedSections(outcome.text, writer.landedPaths));
 		return {
