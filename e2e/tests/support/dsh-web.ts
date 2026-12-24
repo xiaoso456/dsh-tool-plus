@@ -13,7 +13,7 @@ import type { Browser } from '@e2e-dev/web'
 import { waitForAppEndpoint } from '../../support/app-endpoint.mjs'
 
 /** 本插件承诺挂进会话的工具名（`ast_*` 默认关闭，由测试 profile 的补丁层显式打开）。 */
-export const PLUGIN_TOOLS = ['bash', 'read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'ast_edit']
+export const PLUGIN_TOOLS = ['bash', 'read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'ast_edit', 'ast_edit_apply', 'ast_edit_discard']
 
 /** 假供应商服务端记录的一条请求。 */
 export interface MockRequestRow {
@@ -333,9 +333,10 @@ export const TOOL_SCRIPT: ReadonlyArray<{ turn: string; tool: string; expect?: R
   { turn: '06-grep', tool: 'grep', expect: /GREETING/u },
   { turn: '07-glob', tool: 'glob', expect: /fixture\.ts/u },
   { turn: '08-ast-grep', tool: 'ast_grep', expect: /greet/u },
-  { turn: '09-ast-edit', tool: 'ast_edit' },
-  { turn: '10-read-after-ast-edit', tool: 'read', expect: /name \+ GREETING/u },
-  { turn: '11-final', tool: '(final)' },
+  { turn: '09-ast-edit', tool: 'ast_edit', expect: /NOT modified yet/u },
+  { turn: '10-ast-edit-apply', tool: 'ast_edit_apply', expect: /Applied 1 replacement/u },
+  { turn: '11-read-after-apply', tool: 'read', expect: /name \+ GREETING/u },
+  { turn: '12-final', tool: '(final)' },
 ]
 
 /**

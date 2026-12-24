@@ -5,25 +5,64 @@ import { describe, expect, it, vi } from 'vitest'
 import { resolveConfig } from '../../src/config/settings.ts'
 import { executeAstEditTool } from '../../src/tools/ast-edit/adapter/index.ts'
 import { executeAstGrepTool } from '../../src/tools/ast-grep/adapter/index.ts'
+import { settleAstEdit } from '../../src/tools/ast-edit/adapter/settle.ts'
 import { ensureGrammars, rerunWithGrammars } from '../../src/tools/omp/utils/grammars.ts'
 import { execFor, tempDir } from '../support/tool-fixtures.ts'
 
-describe('ast_edit', () => {
+describe('ast_edit, then applying or discarding it', () => {
   const FILES = { 'src/a.ts': 'foo(1);\nkeep();\n', 'src/sub/b.ts': 'foo(2);\nfoo(3);\n' }
-  const run = (dir: string, ops: object[]) => executeAstEditTool(execFor(dir), resolveConfig({}), { ops, paths: ['src'] })
+  const preview = (exec: object, ops: object[], paths = ['src']) => executeAstEditTool(exec, resolveConfig({}), { ops, paths })
   const read = (dir: string) => Object.keys(FILES).map(name => fs.readFileSync(path.join(dir, name), 'utf8'))
 
-  it('rewrites every match in one call', async () => {
+  const FOO_TO_BAR = [{ pat: 'foo($A)', out: 'bar($A)' }]
+
+  it('shows every match first, and rewrites them once told to', async () => {
     const dir = tempDir(FILES)
-    expect(await run(dir, [{ pat: 'foo($A)', out: 'bar($A)' }])).toMatchObject({ applied: true, replacements: 3 })
+    const exec = execFor(dir)
+    const { text, applied, replacements } = await preview(exec, FOO_TO_BAR)
+    expect(text).toMatch(/NOT modified yet[^]*foo\(1\)[^]*bar\(1\)/)
+    expect([applied, replacements, read(dir)]).toEqual([false, 3, Object.values(FILES)])
+
+    expect((await settleAstEdit(exec, 'apply', 'looks right')).text).toContain('Applied 3 replacements in 2 files.')
     expect(read(dir)).toEqual(['bar(1);\nkeep();\n', 'bar(2);\nbar(3);\n'])
+    await expect(settleAstEdit(exec, 'apply', 'again')).rejects.toThrow(/No pending action/)
   })
 
-  it('changes nothing without a match, or without an op', async () => {
+  it('a rejected preview changes nothing, and neither does another conversation resolving it', async () => {
     const dir = tempDir(FILES)
-    expect((await run(dir, [{ pat: 'nope($A)', out: 'x' }])).applied).not.toBe(true)
-    await expect(run(dir, [])).rejects.toThrow()
+    const exec = execFor(dir)
+    await preview(exec, FOO_TO_BAR)
+    await expect(settleAstEdit(execFor(dir), 'apply', 'not mine')).rejects.toThrow(/No pending action/)
+    expect((await settleAstEdit(exec, 'discard', 'too broad')).text).toBe('Discarded: AST Edit: 3 replacements in 2 files. Reason: too broad')
+    await expect(settleAstEdit(exec, 'apply', 'after all')).rejects.toThrow(/No pending action/)
     expect(read(dir)).toEqual(Object.values(FILES))
+  })
+
+  it('several previews are settled one by one, the latest first', async () => {
+    const dir = tempDir(FILES)
+    const exec = execFor(dir)
+    await preview(exec, FOO_TO_BAR, ['src/a.ts'])
+    await preview(exec, [{ pat: 'keep()', out: 'kept()' }], ['src/a.ts'])
+    await settleAstEdit(exec, 'apply', 'the second')
+    expect(read(dir)[0]).toBe('foo(1);\nkept();\n')
+    await settleAstEdit(exec, 'apply', 'the first')
+    expect(read(dir)[0]).toBe('bar(1);\nkept();\n')
+  })
+
+  it('says so when the files no longer are what the preview showed', async () => {
+    const dir = tempDir(FILES)
+    const exec = execFor(dir)
+    await preview(exec, FOO_TO_BAR)
+    fs.writeFileSync(path.join(dir, 'src/a.ts'), 'changed();\n')
+    await expect(settleAstEdit(exec, 'apply', 'go')).rejects.toThrow(/Preview is stale[^]*only 2 of 3/)
+  })
+
+  it('stages nothing without a match, or without an op', async () => {
+    const dir = tempDir(FILES)
+    const exec = execFor(dir)
+    expect((await preview(exec, [{ pat: 'nope($A)', out: 'x' }])).text).toBe('No replacements made')
+    await expect(preview(exec, [])).rejects.toThrow()
+    await expect(settleAstEdit(exec, 'apply', 'go')).rejects.toThrow(/No pending action/)
   })
 })
 

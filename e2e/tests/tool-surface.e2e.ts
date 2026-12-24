@@ -57,7 +57,7 @@ test('会话工具面是本插件的，整轮剧本能在真宿主里跑完', { 
   expect(PLUGIN_TOOLS.filter((name) => !tools.includes(name))).toEqual([])
   expect(tools.filter((name) => HOST_TOOLS_MUST_BE_ABSENT.includes(name))).toEqual([])
 
-  // 脚本最后一轮的收尾文本落到界面上：证明 8 个工具真的在宿主里执行过、结果也回了模型。
+  // 脚本最后一轮的收尾文本落到界面上：证明这些工具真的在宿主里执行过、结果也回了模型。
   await expect(screen.getByText('MOCK_E2E_FINAL')).toBeVisible({ timeout: 120_000 })
 
   /**

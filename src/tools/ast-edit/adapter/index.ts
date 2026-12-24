@@ -4,7 +4,7 @@
  *
  * This file is pure glue. All edit logic lives in `omp/`; this adapter only:
  *  - builds an OMP `ToolSession` from the DSH exec context + tool-plus config,
- *  - previews with `AstEditTool`, then applies in the same call,
+ *  - runs `AstEditTool`, which stages the rewrite (`settle.ts` finishes it),
  *  - converts the `AgentToolResult` back to a DSH tool result.
  *
  * Parameter shape is OMP-native (`ops[{pat,out}]` + `paths[]`), mirroring
@@ -18,13 +18,12 @@ import { createFileMutations } from '../../bridge/file-mutations.ts'
 import { detailsOf, textOf } from '../../bridge/result.ts'
 import { createOmpSession } from '../../bridge/session.ts'
 import { renderOmpPrompt } from '../../shared/omp-prompt.ts'
-import { resolveToCwd } from '../../omp/tools/path-utils.ts'
 import { AstEditTool } from '../../omp/tools/ast-edit.ts'
+import { APPLY_TOOL_NAME, DISCARD_TOOL_NAME } from '../../omp/tools/resolve.ts'
 // Web 卡片投影（plan web-tool-cards §4.3）：预览取引擎 displayContent，计数取 fileReplacements。
 import { projectAstEditCardMeta } from '../../../web/host/ast-edit.ts'
 import type { AstEditCardMeta } from '../../../web/contract.ts'
 import astEditMd from '../../omp/prompts/tools/ast-edit.md' with { type: 'text' }
-import type { AgentToolResult } from '../../omp/tools/tool-types.ts'
 
 /**
  * ast_edit 卡片 value 字段（output.schema 镜像）。预览已按 AST_EDIT_META_MAX_BYTES
@@ -53,40 +52,15 @@ export interface AstEditToolOutput {
   applied?: boolean
 }
 
-/** 预览将改写的文件（引擎给出的显示路径，相对会话目录）。 */
-function stagedFilesOf(details: Record<string, unknown>): string[] {
-  const replacements = details.fileReplacements as readonly { path: string }[] | undefined
-  return replacements?.map(entry => entry.path) ?? []
-}
-
-function toAstEditOutput(result: AgentToolResult<any>, details: Record<string, unknown>): AstEditToolOutput {
-  const text = textOf(result, 'ast_edit')
-  const card = projectAstEditCardMeta(details)
-  return card === null ? { text } : { text, ...astEditCardFields(card) }
-}
-
-/**
- * 预览后在同一次调用里落盘（plan.md 拍板#14）：DSH 没有让模型二次确认的通道，
- * 所以引擎给出预览后立即应用。
- */
+/** 只给预览；写入由 `ast_edit_apply` 触发（见 `settle.ts`）。 */
 export async function executeAstEditTool(exec: any, cfg: RuntimeConfig, args: any): Promise<AstEditToolOutput> {
-  const session = createOmpSession(exec, cfg)
-  const preview = await new AstEditTool(session).preview(
+  const result = await new AstEditTool(createOmpSession(exec, cfg), createFileMutations(cfg)).execute(
     { ops: Array.isArray(args.ops) ? args.ops : [], paths: Array.isArray(args.paths) ? args.paths : [] },
     exec.signal,
   )
-  const previewDetails = detailsOf(preview.result)
-  if (preview.apply === undefined) return toAstEditOutput(preview.result, previewDetails)
-
-  // Rust 引擎重新读取并原地改写文件，字节不经过变更端口：占住全部文件，逐个过关后再动手。
-  const { apply } = preview
-  const staged = stagedFilesOf(previewDetails).map(file => resolveToCwd(file, session.cwd))
-  const applied = await createFileMutations(cfg).hold(staged, async (files) => {
-    for (const file of staged) await files.admitInPlace(file)
-    return apply()
-  }, exec.signal)
-  // 只有预览带 displayContent，卡片用它的显示文本。
-  return toAstEditOutput(applied, { ...detailsOf(applied), displayContent: previewDetails.displayContent })
+  const text = textOf(result, 'ast_edit')
+  const card = projectAstEditCardMeta(detailsOf(result))
+  return card === null ? { text } : { text, ...astEditCardFields(card) }
 }
 
 /**
@@ -97,12 +71,10 @@ export async function executeAstEditTool(exec: any, cfg: RuntimeConfig, args: an
 export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): () => void {
   return ctx.tools.register(defineTool({
     name: 'ast_edit',
-    // OMP 原版提示词（omp/prompts/tools/ast-edit.md verbatim），xd:// 预演
-    // 确认句替换为 DSH 预览后自动落盘语义（拍板#14）。
     description: renderOmpPrompt(astEditMd, {
       adapt: [[
-        '- Matches are STAGED as a proposal, not applied: finalize by writing a one-sentence reason to `xd://resolve` (apply) or `xd://reject` (discard).',
-        '- Matches are STAGED as a preview, then automatically applied in the same call (DSH auto-apply after preview).',
+        'finalize with `resolve <one-sentence reason>` (apply) or `reject <reason>` (discard).',
+        `finalize by calling the \`${APPLY_TOOL_NAME}\` or the \`${DISCARD_TOOL_NAME}\` tool, each with a one-sentence \`reason\`.`,
       ]],
     }),
     parameters: {

@@ -1,5 +1,6 @@
 import type { EditStore } from "@oh-my-pi/pi-natives";
 import type { ConflictHistory } from "./conflict-detect.ts";
+import type { PendingAction } from "./resolve.ts";
 
 /**
  * State a conversation accumulates through its tools, each field created on first use by its accessor.
@@ -15,6 +16,8 @@ export class ToolConversationState {
 	conflictHistory?: ConflictHistory;
 	/** Last output per read path and how often it came back unchanged. */
 	repeatReads?: Map<string, { hash: number; count: number }>;
+	/** Staged previews waiting to be applied or discarded; the last one is handled first. */
+	pendingActions?: PendingAction[];
 }
 
 /** Anything carrying a conversation state slot (the `ToolSession` facade, or a bare owner in tests). */

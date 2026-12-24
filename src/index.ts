@@ -27,10 +27,12 @@ import { applyPresetAction, listPresetStatuses } from './host/preset-host.ts'
 import { ensureInheritableHiddenConsole } from './host/win32-console.ts'
 import { TOOL_SECTION_ORDERS } from './tool-section-orders.ts'
 import { registerAstEdit } from './tools/ast-edit/adapter/index.ts'
+import { registerAstEditSettling } from './tools/ast-edit/adapter/settle.ts'
 import { registerAstGrep } from './tools/ast-grep/adapter/index.ts'
 import { installBashLifecycle, registerBash } from './tools/bash/adapter/index.ts'
 import { sweepStaleSpillFiles } from './tools/bash/spill.ts'
 import { runtimeLogger, setRuntimeLogger } from './tools/shared/logger.ts'
+import { installPendingGate } from './tools/bridge/pending-gate.ts'
 import { registerEdit } from './tools/edit/adapter/index.ts'
 import { registerGlob } from './tools/glob/adapter/index.ts'
 import { registerGrep } from './tools/grep/adapter/index.ts'
@@ -77,7 +79,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       registerEdit(ctx, () => cfg),
     ]
     if (cfg.astGrepEnabled) registrations.push(registerAstGrep(ctx, () => cfg))
-    if (cfg.astEditEnabled) registrations.push(registerAstEdit(ctx, () => cfg))
+    if (cfg.astEditEnabled) registrations.push(registerAstEdit(ctx, () => cfg), registerAstEditSettling(ctx), installPendingGate(ctx))
     disposeConfigSensitive = registrations
   }
   registerConfigSensitive()

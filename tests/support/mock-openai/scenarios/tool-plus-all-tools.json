@@ -103,17 +103,25 @@
       ]
     },
     {
-      "name": "10-read-after-ast-edit",
-      "match": { "requestIndex": 9, "firstUserMessageContains": "E2E-RUN" },
-      "reasoning": "ast_edit 的回执只说改了几处，读回文件才是「真的改了」的证据。",
+      "name": "10-ast-edit-apply",
+      "match": { "requestIndex": 9, "firstUserMessageContains": "E2E-RUN", "toolResultContains": "NOT modified yet" },
+      "reasoning": "预览里只有我要的那一处，确认写入。",
+      "toolCalls": [
+        { "id": "call_ast_edit_apply", "name": "ast_edit_apply", "arguments": "{\"reason\":\"Only the intended call is rewritten.\"}" }
+      ]
+    },
+    {
+      "name": "11-read-after-apply",
+      "match": { "requestIndex": 10, "firstUserMessageContains": "E2E-RUN" },
+      "reasoning": "确认的回执只说改了几处，读回文件才是「真的改了」的证据。",
       "toolCalls": [
         { "id": "call_read_3", "name": "read", "arguments": "{\"path\":\"<scratch>/fixture.ts\"}" }
       ]
     },
     {
-      "name": "11-final",
-      "match": { "requestIndex": 10, "firstUserMessageContains": "E2E-RUN", "toolResultContains": "name + GREETING" },
-      "reasoning": "八条路都走完了，而且读回的文件里确实是改写后的写法，收尾。",
+      "name": "12-final",
+      "match": { "requestIndex": 11, "firstUserMessageContains": "E2E-RUN", "toolResultContains": "name + GREETING" },
+      "reasoning": "每条路都走完了，而且读回的文件里确实是改写后的写法，收尾。",
       "text": "MOCK_E2E_FINAL"
     },
     {

@@ -13,6 +13,7 @@ import { createFileMutations } from '../../src/tools/bridge/file-mutations.ts'
 import { executeAstEditTool } from '../../src/tools/ast-edit/adapter/index.ts'
 import { executeEditTool } from '../../src/tools/edit/adapter/index.ts'
 import { executeReadTool } from '../../src/tools/read/adapter/index.ts'
+import { settleAstEdit } from '../../src/tools/ast-edit/adapter/settle.ts'
 import { executeWriteTool } from '../../src/tools/write/adapter/index.ts'
 import { execFor, tempDir } from '../support/tool-fixtures.ts'
 
@@ -25,6 +26,13 @@ const lineOf = (index: number) => index * 3 + 1
 /** One replace-mode edit from a conversation of its own. */
 const replace = (dir: string, target: string, from: string, to: string, signal?: AbortSignal) =>
   executeEditTool(execFor(dir, signal), resolveConfig({}), { path: target, old_string: from, new_string: to })
+
+/** An `ast_edit`, applied, from a conversation of its own. */
+async function rewrite(dir: string, target: string, pat: string, out: string) {
+  const exec = execFor(dir)
+  await executeAstEditTool(exec, resolveConfig({}), { ops: [{ pat, out }], paths: [target] })
+  return settleAstEdit(exec, 'apply', 'as intended')
+}
 
 describe('edits from several conversations are all kept', () => {
   type Call = (file: string, from: string, to: string, tag: string, line: number) => object
@@ -63,7 +71,7 @@ describe('edits from several conversations are all kept', () => {
     const editAll = (dir: string) => WRITERS.map(index => replace(dir, 'a.ts', `v${index} = 'old'`, `v${index} = 'new'`))
 
     const code = tempDir({ 'a.ts': `${linesOf('old')}call(1);\n` })
-    await Promise.all([...editAll(code), executeAstEditTool(execFor(code), cfg, { ops: [{ pat: 'call($A)', out: 'done($A)' }], paths: ['a.ts'] })])
+    await Promise.all([...editAll(code), rewrite(code, 'a.ts', 'call($A)', 'done($A)')])
     expect(at(code, 'a.ts')).toBe(`${linesOf('new')}done(1);\n`)
 
     const conflicted = tempDir({ 'a.ts': `${linesOf('old')}<<<<<<< HEAD\nours()\n=======\ntheirs()\n>>>>>>> feature\n` })
@@ -124,6 +132,18 @@ describe('the queue', () => {
     await busy.release()
     await inside
     expect(at(dir, 'src/deep/a.txt')).toBe('new')
+  })
+
+  it('ast_edit looks for matches, and writes them, only once nobody is writing in its scope', async () => {
+    const dir = tempDir({ 'src/a.ts': '', 'other/a.ts': 'call(1);\n' }) // src/a.ts: emptied by a write that is not finished yet
+    const busy = occupy(dir, 'src/a.ts')
+    await busy.holding
+    const waiting = rewrite(dir, 'src', 'call($A)', 'done($A)')
+    await rewrite(dir, 'other', 'call($A)', 'done($A)') // `waiting` would have searched by now, had it not waited
+    fs.writeFileSync(path.join(dir, 'src/a.ts'), 'call(1);\n')
+    await busy.release()
+    expect((await waiting).text).toContain('Applied 1 replacement')
+    expect(at(dir, 'src/a.ts')).toBe('done(1);\n')
   })
 
   it('a cancelled wait changes nothing, and nobody overtakes the change still running', async () => {

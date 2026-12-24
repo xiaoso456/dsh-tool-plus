@@ -61,7 +61,7 @@ const CALLS: Array<[Exclude<CardToolKey, 'bash'>, Record<string, unknown>, strin
   ['read', { path: 'src/a.ts:2:raw' }, 'src/a.ts:2:raw', ['{"number":2,"text":"const needle = 2"}', '"lang":"typescript"']],
   ['write', { path: 'src/new.ts', content: 'a\nb\n' }, 'src/new.ts</button><span class="twc-summarySuffix">· write.lines(2)', ['"code":"a\\nb\\n"', '"lang":"typescript"']],
   ['edit', { path: 'src/b.ts', old_string: 'other', new_string: 'changed' }, 'src/b.ts</button><span class="twc-summarySuffix">· +1 -1', ['"oldText":"let other = 9","newText":"let changed = 9"']],
-  ['ast_edit', { ops: [{ pat: 'let $A = 9', out: 'let $A = 10' }], paths: ['src/b.ts'] }, 'src/b.ts</button><span class="twc-summarySuffix">· astEdit.replacements(1)', ['let $A = 9 → let $A = 10', 'let other = 10']],
+  ['ast_edit', { ops: [{ pat: 'let $A = 9', out: 'let $A = 10' }], paths: ['src/b.ts'] }, 'src/b.ts</button><span class="twc-summarySuffix">· astEdit.staged · astEdit.replacements(1)', ['let $A = 9 → let $A = 10', 'let other = 10', 'astEdit.stagedNote']],
   ['grep', { pattern: 'needle', path: 'src' }, 'needle</span><span class="twc-summarySuffix">· search.scope(src) · search.matches(1,1,1)', ['"matches":[{"lineNumber":2,"line":"const needle = 2"}]']],
   ['glob', { path: 'src/*.ts' }, 'src/*.ts</span><span class="twc-summarySuffix">· search.paths(2,2)', ['src/a.ts', 'src/b.ts']],
   ['ast_grep', { pat: 'const needle = $A', path: 'src' }, 'const needle = $A</span><span class="twc-summarySuffix">· search.scope(src) · search.matches(1,1,1)', ['"matches":[{"lineNumber":2,"line":"const needle = 2"}]']],

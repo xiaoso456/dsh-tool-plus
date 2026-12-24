@@ -6,6 +6,7 @@
  * `displayContent`; that text is what this card shows, because the exact
  * before/after hunks are dropped inside the ported tool and the write happens
  * in the native engine. No diff is computed here, and no `±` totals are shown.
+ * The call only stages the change; sessions from before that recorded `applied`.
  * @module @xiaoso/dsh-tool-plus/web/client/rows/AstEditRow
  */
 
@@ -58,6 +59,9 @@ function AstEditCard(props: RowProps & { title: string }) {
   const single = files === 1 ? meta.files[0]?.path : undefined
   const output = resultText(block)
   const parseErrors = PARSE_ERROR.test(output)
+  // A staged result repeats the whole preview for the model: only its parse issues are news here.
+  const issuesAt = output.indexOf('\nParse issues')
+  const note = meta.applied ? output : issuesAt < 0 ? '' : output.slice(issuesAt).trim()
   // The body previews the *result*; the rule that produced it is only in the
   // call's own arguments, so it is stated above the preview.
   const rule = astEditRuleLine(args, t)
@@ -69,7 +73,7 @@ function AstEditCard(props: RowProps & { title: string }) {
       title={title}
       tool={toolName}
       summary={summary}
-      summarySuffix={`· ${t('astEdit.replacements', { count: meta.replacements })} · ${t('astEdit.files', { count: files })}`}
+      summarySuffix={[...meta.applied ? [] : [t('astEdit.staged')], t('astEdit.replacements', { count: meta.replacements }), t('astEdit.files', { count: files })].map(part => `· ${part}`).join(' ')}
       filePath={single}
       openFile={openFile}
       inspect={inspect}
@@ -77,8 +81,9 @@ function AstEditCard(props: RowProps & { title: string }) {
       <div className="twc-body">
         {rule !== null && <p className="twc-note">{rule}</p>}
         <CodeBlock code={meta.preview} copyLabel={t('copy')} copiedLabel={t('copied')} />
-        {output !== '' && (
-          <p className="twc-note">{parseErrors ? `${t('astEdit.parseErrors')}: ${output}` : output}</p>
+        {!meta.applied && <p className="twc-note">{t('astEdit.stagedNote')}</p>}
+        {note !== '' && (
+          <p className="twc-note">{parseErrors ? `${t('astEdit.parseErrors')}: ${note}` : note}</p>
         )}
       </div>
     </ToolCardShell>

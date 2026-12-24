@@ -35,7 +35,7 @@ export type ToolCardLocaleKey =
   | 'write.lines' | 'write.madeExecutable'
   // ast_edit card header, rule line, and footer.
   | 'astEdit.replacements' | 'astEdit.files' | 'astEdit.parseErrors'
-  | 'astEdit.rules' | 'astEdit.rulesRest'
+  | 'astEdit.rules' | 'astEdit.rulesRest' | 'astEdit.staged' | 'astEdit.stagedNote'
   // read card chrome.
   | 'read.window' | 'read.collapseAria' | 'read.expandAria' | 'read.expandRest'
   // search card chrome (grep / glob / ast_grep).
@@ -95,6 +95,8 @@ export const zh: Record<ToolCardLocaleKey, string> = {
   'astEdit.parseErrors': '解析错误',
   'astEdit.rules': '规则',
   'astEdit.rulesRest': '… 其余 {count} 条',
+  'astEdit.staged': '预览',
+  'astEdit.stagedNote': '只是预览，文件还没有改动。模型调用 ast_edit_apply 后才会写入，调用 ast_edit_discard 则放弃。',
   'read.window': '显示 {shown} / {total} 行',
   'read.collapseAria': '收起内容',
   'read.expandAria': '展开其余 {count} 行',
@@ -166,6 +168,8 @@ export const en: Record<ToolCardLocaleKey, string> = {
   'astEdit.parseErrors': 'Parse errors',
   'astEdit.rules': 'Rules',
   'astEdit.rulesRest': '… {count} more',
+  'astEdit.staged': 'Preview',
+  'astEdit.stagedNote': 'Only a preview: no files have changed. The model writes it with ast_edit_apply, or drops it with ast_edit_discard.',
   'read.window': 'Showing {shown} of {total} lines',
   'read.collapseAria': 'Collapse content',
   'read.expandAria': 'Expand {count} more lines',

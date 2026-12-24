@@ -32,7 +32,7 @@ export const SCENARIO_TOKENS: Record<string, string> = { '<scratch>': SCRATCH.re
 export const TASK_MARKER = 'E2E-RUN'
 
 /** 插件注册的全部工具名（`ast_grep` 默认关闭，靠 profile 补丁层打开）。 */
-export const TOOL_NAMES = ['bash', 'read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'ast_edit']
+export const TOOL_NAMES = ['bash', 'read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'ast_edit', 'ast_edit_apply', 'ast_edit_discard']
 
 /** dsh 可执行文件；`DSH_BIN` 可覆盖。 */
 export const DSH_BIN = process.env.DSH_BIN ?? 'dsh'

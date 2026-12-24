@@ -24,7 +24,8 @@ export type OmpSessionCapabilities = Pick<ToolSession, 'imageBridge' | 'getArtif
 
 const states = new WeakMap<object, ToolConversationState>()
 
-function conversationStateOf(dshSession: object | undefined): ToolConversationState {
+/** 会话的对话级状态，首次使用时建立；没有会话时每次都是新的一份。 */
+export function conversationStateOf(dshSession: object | undefined): ToolConversationState {
   if (dshSession === undefined) return new ToolConversationState()
   let state = states.get(dshSession)
   if (state === undefined) {

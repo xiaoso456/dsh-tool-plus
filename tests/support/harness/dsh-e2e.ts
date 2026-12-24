@@ -1,5 +1,5 @@
 /**
- * 端到端驱动（headless 版）：假供应商按场景驱动真 dsh 把插件 8 个工具跑一遍，跑完硬断言。
+ * 端到端驱动（headless 版）：假供应商按场景驱动真 dsh 把插件的工具跑一遍，跑完硬断言。
  *
  * 断言从**假供应商侧收到的请求记录**里取——那是宿主真实发出的东西，比解析 dsh 的 stdout 可靠：
  * 每一步的工具结果都在下一次请求的 `role: "tool"` 消息里。
@@ -53,9 +53,10 @@ const EXPECTATIONS: ReadonlyArray<{ turn: string; tool: string; expect?: RegExp 
   { turn: '06-grep', tool: 'grep', expect: /GREETING/ },
   { turn: '07-glob', tool: 'glob', expect: /fixture\.ts/ },
   { turn: '08-ast-grep', tool: 'ast_grep', expect: /greet/ },
-  { turn: '09-ast-edit', tool: 'ast_edit' },
-  { turn: '10-read-after-ast-edit', tool: 'read', expect: /name \+ GREETING/ },
-  { turn: '11-final', tool: '(final)' },
+  { turn: '09-ast-edit', tool: 'ast_edit', expect: /NOT modified yet/ },
+  { turn: '10-ast-edit-apply', tool: 'ast_edit_apply', expect: /Applied 1 replacement/ },
+  { turn: '11-read-after-apply', tool: 'read', expect: /name \+ GREETING/ },
+  { turn: '12-final', tool: '(final)' },
 ]
 
 interface ChatBody {
@@ -156,7 +157,7 @@ async function main(): Promise<void> {
     })
     process.stdout.write(`\n[e2e] dsh stderr:\n${run.stderr}\n[e2e] dsh stdout 尾部:\n${run.stdout.slice(-4000)}\n`)
   } else {
-    process.stdout.write(`\n[e2e] ${String(checks.length)} 项全过：假供应商 → dsh → 本插件 8 个工具 → 结果回灌，闭环成立。\n`)
+    process.stdout.write(`\n[e2e] ${String(checks.length)} 项全过：假供应商 → dsh → 本插件的工具 → 结果回灌，闭环成立。\n`)
   }
   process.exit(failed === 0 ? 0 : 1)
 }
