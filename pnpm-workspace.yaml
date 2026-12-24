@@ -132,5 +132,5 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-tool-registry-native@0.3.0-rc.1'
   - '@deepseek-ai/dsh-util-file-operations@0.3.0-rc.1'
   - '@deepseek-ai/dsh-session-data-persisted@0.3.0-rc.1'
-  - '@xiaoso/dsh-tool-plus-cmds@0.1.0'
+  - '@xiaoso/dsh-tool-plus-cmds@0.1.1'
   - '@xiaoso/win32-hidden-console@0.1.0'
