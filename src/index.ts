@@ -23,7 +23,7 @@ import { compactionEndpoints } from './host/rpc/compaction.ts'
 import { presetEndpoints } from './host/rpc/presets.ts'
 import { installRpcRoute } from './host/rpc/route.ts'
 import { runtimeStatusEndpoints } from './host/rpc/runtime-status.ts'
-import { applyPresetAction, comparePresetAgainstTemplate, listPresetStatuses } from './host/preset-host.ts'
+import { applyPresetAction, listPresetStatuses } from './host/preset-host.ts'
 import { ensureInheritableHiddenConsole } from './host/win32-console.ts'
 import { TOOL_SECTION_ORDERS } from './tool-section-orders.ts'
 import { registerAstEdit } from './tools/ast-edit/adapter/index.ts'
@@ -107,8 +107,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     ...compactionEndpoints(ctx),
     ...presetEndpoints({
       list: () => listPresetStatuses(ctx),
-      apply: (id, action, templateId) => applyPresetAction(ctx, id, action, templateId),
-      compare: (presetId, templateId) => comparePresetAgainstTemplate(ctx, presetId, templateId),
+      apply: (id, action) => applyPresetAction(ctx, id, action),
     }),
   })
 

@@ -76,34 +76,24 @@ describe('the route', () => {
 })
 
 describe('preset endpoints', () => {
-  const done = { ok: true, changed: true, changes: [] }
+  const done = { ok: true, changed: true }
   const host = {
-    list: vi.fn(async () => ({ presets: [], templates: [], writable: true })),
+    list: vi.fn(async () => ({ presets: [], writable: true })),
     apply: vi.fn(async () => done),
-    compare: vi.fn(async () => ({}) as never),
   } satisfies PresetHost
 
   beforeEach(() => vi.clearAllMocks())
 
-  it('never lets a half-formed request reach the profile', async () => {
-    const endpoints = presetEndpoints(host)
-    for (const [endpoint, payload] of [
-      ['presets/apply', { id: 'a', action: 'reset' }],
-      ['presets/apply', { action: 'upgrade' }],
-      ['presets/apply', { id: 'a', action: 'align', templateId: '' }],
-      ['presets/compare', { presetId: 'a' }],
-      ['presets/compare', ['a', 'b']],
-    ] as const) {
-      expect(await call(endpoints, endpoint, payload), JSON.stringify(payload)).toMatchObject(BAD_REQUEST)
+  it('never let a half-formed request reach the profile', async () => {
+    for (const payload of [{ id: 'a', action: 'reset' }, { action: 'sync' }, { id: '', action: 'sync' }, ['a', 'sync']]) {
+      expect(await call(presetEndpoints(host), 'presets/apply', payload), JSON.stringify(payload)).toMatchObject(BAD_REQUEST)
     }
     expect(host.apply).not.toHaveBeenCalled()
-    expect(host.compare).not.toHaveBeenCalled()
   })
 
-  it('forwards a valid action with its template', async () => {
-    expect(await call(presetEndpoints(host), 'presets/apply', { id: 'a', action: 'align', templateId: 'b' }))
-      .toEqual({ ok: true, value: done })
-    expect(host.apply).toHaveBeenCalledWith('a', 'align', 'b')
+  it('forward a valid action', async () => {
+    expect(await call(presetEndpoints(host), 'presets/apply', { id: 'a', action: 'release' })).toEqual({ ok: true, value: done })
+    expect(host.apply).toHaveBeenCalledWith('a', 'release')
   })
 })
 

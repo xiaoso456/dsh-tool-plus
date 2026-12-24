@@ -8,8 +8,8 @@
  * 三条纪律：
  * - **形状判定照抄官方**：顶层必须是行列表，且每一行是带非空字符串 `name`
  *   的映射（官方 `entryListProblem` 同款）。不满足就一律不处理。
- * - **只认顶层行**：`tool-bash`/`tool-fs` 这类 id 只按顶层匹配；group 里嵌套的
- *   同名行属于那个 group 的私有组成，绝不被外层动作波及。
+ * - **group 一起看**：行可以嵌在 group 里，要找某个模块得走完整棵树；整组关掉的
+ *   group 不挂载，{@link activeRows} 与 {@link mapActiveRows} 都不进去。
  * - **绝不原地改**：所有改写都返回新对象，输入保持可比较。
  * @module @xiaoso/dsh-tool-plus/presets/rows
  */
@@ -44,16 +44,26 @@ function isGroupRow(row: PresetRow): row is PresetRow & { config: PresetRow[] } 
   return row.group === true && Array.isArray(row.config)
 }
 
+/** 会参与挂载的每一行，group 自己和它的子行都在内。 */
+export function activeRows(rows: readonly PresetRow[]): PresetRow[] {
+  return rows.flatMap(row => (isGroupRow(row) && row.disabled !== true ? [row, ...activeRows(row.config)] : [row]))
+}
+
+/** 逐行改写 {@link activeRows} 里的行，保持原来的结构和顺序。 */
+export function mapActiveRows(rows: readonly PresetRow[], change: (row: PresetRow) => PresetRow): PresetRow[] {
+  return rows.map(row => change(isGroupRow(row) && row.disabled !== true
+    ? { ...row, config: mapActiveRows(row.config, change) }
+    : row))
+}
+
 /**
- * 展平一棵行树（含 group 嵌套），键为 `父/子` 形式的路径。匿名行无法寻址，不在其中。
+ * 展平一棵行树（含 group 嵌套），键为 `父/子` 形式的路径。没写 id 的行用模块名。
  * @returns 路径 → 行。
  */
 export function flattenRows(rows: readonly PresetRow[], prefix = ''): Map<string, PresetRow> {
   const out = new Map<string, PresetRow>()
   for (const row of rows) {
-    const id = rowId(row)
-    if (id === undefined) continue
-    const path = prefix + id
+    const path = prefix + (rowId(row) ?? String(row.name))
     out.set(path, row)
     if (isGroupRow(row)) for (const [nested, child] of flattenRows(row.config, `${path}/`)) out.set(nested, child)
   }
@@ -93,7 +103,16 @@ export function rowLeaves(row: PresetRow): Map<string, string> {
   return out
 }
 
+/** 键排过序的 JSON：内容相同的两份配置得到同一段文字，和键的先后无关。 */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value ?? null, (_key, inner: unknown) => (
+    typeof inner === 'object' && inner !== null && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : inner
+  ))
+}
+
 /** 深比较（两侧都是 YAML/JSON 值，无函数与原型差异）。 */
 export function sameValue(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  return canonicalJson(a) === canonicalJson(b)
 }

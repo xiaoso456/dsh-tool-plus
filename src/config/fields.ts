@@ -105,7 +105,6 @@ export const TOOL_PLUS_GROUP_LABELS: Record<string, BashPlusLocaleKey> = {
   cards: 'groupCards',
   // 「预设」组没有对应字段（内容来自 presets/status RPC，不是设置键），但它同样
   // 是「全局」tab 里的一个分组，标题走同一张表，避免第二处文案来源。
-  preset: 'groupPresets',
   timing: 'groupTiming',
   // 「Shell 预热」自成一卡：它管的是 shell 的生命周期（什么时候建、留几个、
   // 放多久），和超时/后台阈值不是一类东西，塞进 timing 会让人以为它也影响超时。
@@ -255,7 +254,7 @@ const FIELDS = [
   { name: 'astGrepEnabled', kind: 'boolean', default: false, labelKey: 'astGrepEnabled', hintKey: 'astGrepEnabledHint', group: 'ast', tool: 'search' },
   { name: 'astEditEnabled', kind: 'boolean', default: false, labelKey: 'astEditEnabled', hintKey: 'astEditEnabledHint', group: 'ast', tool: 'search' },
 
-  // 压缩 tab：只管本插件的两个预设（src/compaction/）。默认关：关着时走的就是官方代码。
+  // 压缩 tab：本插件的两个预设，以及打开了开关的其他预设（src/compaction/）。默认关：关着时走的就是官方代码。
   // 分组照用户会问的问题排：什么时候压缩（触发条件）、怎么压缩（压缩策略）、保留什么（内容保留）；平时不用动的收进「高级设置」。
   { name: 'compactionEnabled', kind: 'boolean', default: false, labelKey: 'compactionEnabled', hintKey: 'compactionEnabledHint', group: 'compaction', tool: 'compaction' },
   // 上游是两个互相覆盖的数字（thresholdPercent / thresholdTokens）；这里先选一种，再填那一个数。

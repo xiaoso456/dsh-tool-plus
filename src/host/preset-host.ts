@@ -6,8 +6,8 @@
  * profile lock, serializes with HMR, validates the next config through the
  * Loader's own waterfall, writes atomically, rolls back on a failed reconcile,
  * and refuses when a home patch or `--patch` overlay would defeat the edit. It
- * also gives us "revert to the bundled declaration" for free: handing back the
- * inherited config makes it delete the override's `config` key.
+ * also gives us the way back for free: handing it the declared config makes it
+ * delete the override.
  *
  * Services are resolved per call, so a deployment that mounts the editor after
  * this plugin still works instead of caching an early `undefined`.
@@ -17,22 +17,20 @@
  * @module @xiaoso/dsh-tool-plus/host/preset-host
  */
 
-import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isBuiltInPreset } from '@deepseek-ai/dsh-agent-preset-registry/display'
+import { copyFileSync, existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { comparePlugins } from '../presets/compare.ts'
-import { mountedConflicts } from '../presets/conflicts.ts'
-import { planPresetAction } from '../presets/plan.ts'
-import { mountsOurCompaction, OFFICIAL_BASE_OF, rebasePlugins, type RebaseResult } from '../presets/rebase.ts'
-import { isRowList, sameValue } from '../presets/rows.ts'
+import { planPresetAction, readPreset, type PresetFacts } from '../presets/plan.ts'
+import { OFFICIAL_BASE_OF } from '../presets/rebase.ts'
+import { sameValue } from '../presets/rows.ts'
+import type { PresetConfig } from '../presets/stamp.ts'
 import {
   BUNDLED_PRESET_IDS,
-  profileRowId,
   type PresetActionResultValue,
   type PresetActionValue,
-  type PresetCompareValue,
+  type PresetHealthValue,
   type PresetStatusListValue,
+  type PresetStatusValue,
 } from '../rpc/presets.ts'
 
 /** The context slice this module needs: Cordis service lookup only. */
@@ -48,10 +46,10 @@ interface EntryLike {
 /** One `configEditor.configuration()` row. */
 interface ConfigurationRowLike {
   entry: EntryLike
-  /** The bundled layer's config (our shipped declaration). */
+  /** The config the row was declared with, without the profile's override. */
   inherited: Record<string, unknown>
-  /** The profile layer's config; `{}` when the user never overrode the row. */
-  override: Record<string, unknown>
+  /** The profile patch itself declares this row: the user wrote it. */
+  inserted?: boolean
 }
 
 /**
@@ -74,33 +72,25 @@ interface AgentPresetsLike {
   list(): Promise<readonly { readonly id: string; readonly name?: string; readonly broken?: string }[]>
 }
 
+/** A preset declaration is the Loader row `preset-<id>`. */
+const ROW_PREFIX = 'preset-'
+
+/** What the profile says about one preset. */
+interface ProfileRow {
+  entry: EntryLike
+  userMade: boolean
+  current: PresetConfig
+  declared: PresetConfig
+}
+
 /** One preset this deployment declares, whoever declared it. */
 interface DeclaredPreset {
   id: string
-  /** This plugin declared it, so its whole content is ours to rewrite. */
-  ours: boolean
   name?: string
   /** Why the registry cannot mount it, in the registry's words. */
   broken?: string
-  /** The Loader row an action edits; absent when this profile carries none. */
-  entry?: EntryLike
-  /** `config.plugins` in effect, and as the bundle declares it. The shape is the host's, so unknown. */
-  plugins?: unknown
-  bundled?: unknown
-  /** The profile layer overrides this row. The override replaces the whole `config`, so any key counts. */
-  customized: boolean
-}
-
-/** What the profile says about each preset, by preset id. */
-type ProfileRows = ReadonlyMap<string, Omit<DeclaredPreset, 'id' | 'ours'>>
-
-/** What one pass over the deployment found. */
-interface Deployment {
-  /** Absent when this deployment has no editable profile. */
-  editor: ConfigEditorLike | undefined
-  /** The profile's own preset rows, listed in the roster or not. */
-  rows: ProfileRows
-  presets: DeclaredPreset[]
+  /** Absent when this profile carries no row for it. */
+  row?: ProfileRow
 }
 
 /** The registry's roster. A broken registry must not take down the rows the config editor can still show. */
@@ -112,90 +102,55 @@ async function rosterOf(ctx: PresetHostCtx): ReturnType<AgentPresetsLike['list']
   }
 }
 
-/** Every addressable `preset-*` row of the profile by preset id. Rows a bundle patch inserts are among them. */
-function profileRows(editor: ConfigEditorLike | undefined): ProfileRows {
-  const rows = new Map<string, Omit<DeclaredPreset, 'id' | 'ours'>>()
-  const prefix = profileRowId('')
-  for (const { entry, inherited, override } of editor?.configuration() ?? []) {
-    if (!entry.options.id.startsWith(prefix)) continue
-    const effective = (entry.options.config ?? {}) as Record<string, unknown>
-    const declared = { ...effective, ...inherited }
+/** Every preset row of the profile by preset id. Rows a bundle patch inserts are among them. */
+function profileRows(editor: ConfigEditorLike | undefined): ReadonlyMap<string, ProfileRow> {
+  return new Map((editor?.configuration() ?? []).flatMap(({ entry, inherited, inserted }) => {
+    if (!entry.options.id.startsWith(ROW_PREFIX)) return []
     // A row whose config is unusable still gets a stable identity from its row id.
-    const id = typeof declared.id === 'string' ? declared.id : entry.options.id.slice(prefix.length)
-    rows.set(id, {
-      entry,
-      ...(typeof declared.name === 'string' ? { name: declared.name } : {}),
-      plugins: effective.plugins,
-      bundled: inherited.plugins,
-      customized: Object.keys(override).length > 0,
-    })
-  }
-  return rows
+    const id = typeof inherited.id === 'string' ? inherited.id : entry.options.id.slice(ROW_PREFIX.length)
+    return [[id, { entry, userMade: inserted === true, current: (entry.options.config ?? {}) as PresetConfig, declared: inherited }] as const]
+  }))
 }
 
 /**
- * Collect every declared preset this deployment can see: ours first (the panel's
- * subject), then the rest in the registry's own order.
+ * Every preset this deployment declares: ours first, then the rest in the
+ * registry's own order.
  *
- * Ours are ALWAYS listed, even when neither the registry nor the config editor
+ * Ours are ALWAYS in it, even when neither the registry nor the config editor
  * knows them: "this profile carries no declaration row for the plugin" is a state
  * the panel has to be able to explain, not silently omit.
  */
-async function survey(ctx: PresetHostCtx): Promise<Deployment> {
+async function survey(ctx: PresetHostCtx): Promise<{
+  /** Absent when this deployment has no editable profile. */
+  editor: ConfigEditorLike | undefined
+  presets: readonly DeclaredPreset[]
+  factsOf: (id: string, row: ProfileRow) => PresetFacts
+}> {
   const editor = ctx.get('configEditor') as ConfigEditorLike | undefined
   const rows = profileRows(editor)
-  const roster = new Map((await rosterOf(ctx)).map(({ id, name, broken }) => [id, {
-    ...(name === undefined ? {} : { name }),
-    ...(broken === undefined ? {} : { broken }),
-  }]))
-  const ids = new Set([...BUNDLED_PRESET_IDS, ...roster.keys()])
+  const roster = new Map((await rosterOf(ctx)).map(preset => [preset.id, preset]))
   return {
     editor,
-    rows,
-    presets: [...ids].map(id => ({
-      id,
-      ours: BUNDLED_PRESET_IDS.includes(id),
-      customized: false,
-      ...rows.get(id),
-      ...roster.get(id),
-    })),
-  }
-}
-
-/**
- * What one of our presets becomes when it follows the official preset this
- * environment ships today. Read from the official row's bundled layer, so a
- * user's own override of the official preset does not leak into ours.
- */
-function followOfficial(rows: ProfileRows, presetId: string): RebaseResult {
-  const officialId = OFFICIAL_BASE_OF[presetId]
-  if (officialId === undefined) return { ok: false, reason: `${presetId} has no official baseline to follow` }
-  const official = rows.get(officialId)
-  if (official === undefined) return { ok: false, reason: `official preset ${officialId} is not declared in this environment` }
-  return rebasePlugins(official.bundled)
-}
-
-/** The plugin list one of our declarations ships with. */
-function templatePlugins(presets: readonly DeclaredPreset[], templateId: string | undefined): unknown {
-  return presets.find(preset => preset.ours && preset.id === templateId)?.bundled
-}
-
-/**
- * The pre-0.1.7 user preset directory, reported ONLY as a cleanup hint.
- *
- * dsh reads no directory any more ("Definitions are ordinary plugin rows; the
- * registry neither scans directories nor accepts preset paths"), so a leftover
- * `$DSH_HOME/.agent-presets` is dead weight. We surface its path so the panel can
- * tell the user it is safe to delete; we never read or write presets through it.
- * @returns the absolute path when the directory exists and holds entries.
- */
-function legacyPresetRoot(): string | undefined {
-  const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
-  const dir = join(home, '.agent-presets')
-  try {
-    return readdirSync(dir).length > 0 ? dir : undefined
-  } catch {
-    return undefined
+    presets: [...new Set([...BUNDLED_PRESET_IDS, ...roster.keys()])].map((id) => {
+      const row = rows.get(id)
+      const name = roster.get(id)?.name ?? row?.current.name
+      const broken = roster.get(id)?.broken
+      return {
+        id,
+        ...(typeof name === 'string' ? { name } : {}),
+        ...(broken === undefined ? {} : { broken }),
+        ...(row === undefined ? {} : { row }),
+      }
+    }),
+    factsOf: (id, { current, declared }) => ({
+      own: BUNDLED_PRESET_IDS.includes(id),
+      // As declared: a name the user gave it does not make it theirs.
+      builtIn: isBuiltInPreset({ id, name: declared.name as string | undefined }),
+      current,
+      declared,
+      // The official preset as declared: what the user changed in it does not leak into ours.
+      official: rows.get(OFFICIAL_BASE_OF[id] ?? '')?.declared.plugins,
+    }),
   }
 }
 
@@ -221,121 +176,93 @@ function pluginVersion(): string {
 }
 
 /**
- * Copy the profile patch aside before we change it.
- *
- * The config editor already gives us atomicity and rollback, but NOT a durable
- * "what it looked like before" artifact — and `align` overwrites content the
- * user may have written there. This restores the pre-0.1.10 affordance exactly:
- * one `<patch>.bak-<plugin version>` beside the patch, written once and never
- * overwritten, so the earliest pre-change state survives repeated actions.
- * @param documentPath - the profile patch the editor is about to rewrite.
+ * Copy the profile patch aside before an action overwrites something the user
+ * wrote there: `<patch>.bak-<plugin version>`, then `-2`, `-3` … so that no
+ * earlier copy is lost. A copy with the same content is used again.
  * @returns the backup path, or undefined when there was nothing to copy.
  */
 function backupProfilePatch(documentPath: string): string | undefined {
   if (!existsSync(documentPath)) return undefined
-  const target = `${documentPath}.bak-${pluginVersion()}`
-  if (existsSync(target)) return target
-  // A failed copy propagates: the caller turns it into a refusal, because
-  // changing the file without its safety net is worse than not changing it.
-  copyFileSync(documentPath, target)
-  return target
+  const base = `${documentPath}.bak-${pluginVersion()}`
+  for (let copy = 1; ; copy += 1) {
+    const target = copy === 1 ? base : `${base}-${copy}`
+    if (existsSync(target)) {
+      if (readFileSync(target).equals(readFileSync(documentPath))) return target
+      continue
+    }
+    // A failed copy propagates: the caller turns it into a refusal, because
+    // changing the file without its safety net is worse than not changing it.
+    copyFileSync(documentPath, target)
+    return target
+  }
 }
 
-/** One failure in the gateway's shape. */
 function failure(reason: string): PresetActionResultValue {
-  return { ok: false, changed: false, reason, changes: [] }
+  return { ok: false, changed: false, reason }
 }
+
+const NOTHING_READ = { on: false, official: [], ourCompaction: false, edited: false, outdated: false, changes: [] } satisfies Partial<PresetStatusValue>
 
 /** Answer `presets/status`. */
 export async function listPresetStatuses(ctx: PresetHostCtx): Promise<PresetStatusListValue> {
-  const { editor, rows, presets } = await survey(ctx)
-  const legacy = legacyPresetRoot()
+  const { editor, presets, factsOf } = await survey(ctx)
   return {
-    presets: presets.map(({ id, ours, name, broken, entry, plugins, customized }) => {
-      const official = followOfficial(rows, id)
-      return {
+    presets: presets.flatMap(({ id, name, broken, row }): PresetStatusValue[] => {
+      const own = BUNDLED_PRESET_IDS.includes(id)
+      // Someone else's preset without a row, or with nothing to replace, is none of our business.
+      if (row === undefined && !own) return []
+      const facts = row === undefined ? undefined : factsOf(id, row)
+      const { readable, replaceable, ...reading } = facts === undefined
+        ? { readable: false, replaceable: false, ...NOTHING_READ }
+        : readPreset(facts)
+      if (!own && readable && !replaceable) return []
+      const builtIn = facts?.builtIn ?? false
+      if (builtIn && !reading.on) return []
+      const health: PresetHealthValue = broken !== undefined ? 'broken' : row === undefined ? 'missing' : readable ? 'ok' : 'unreadable'
+      return [{
         id,
-        ...(entry === undefined ? {} : { entryId: entry.options.id }),
         ...(name === undefined ? {} : { name }),
-        source: ours ? 'ours' as const : 'other' as const,
-        conflicts: isRowList(plugins) ? mountedConflicts(plugins) : [],
-        unrecognized: !isRowList(plugins),
-        ...(broken === undefined ? {} : { broken }),
-        customized,
-        followOfficial: official.ok && !sameValue(official.plugins, plugins),
-        ourCompaction: isRowList(plugins) && mountsOurCompaction(plugins),
-      }
+        own,
+        builtIn,
+        userMade: row?.userMade ?? false,
+        health,
+        ...(broken === undefined ? {} : { reason: broken }),
+        ...reading,
+      }]
     }),
-    templates: presets.filter(preset => preset.ours).map(({ id, name }) => (name === undefined ? { id } : { id, name })),
     writable: editor !== undefined,
-    ...(legacy === undefined ? {} : { legacyPresetRoot: legacy }),
   }
 }
 
 /**
- * Answer `presets/apply` by planning the action and, when it is worth writing,
- * delegating the write to the harness's own config editor.
- * @param templateId - the align target (`align` only).
+ * Answer `presets/apply`: plan the action and, when it changes something, have
+ * the harness's own config editor write it.
  * @returns the action result, never throwing.
  */
-export async function applyPresetAction(
-  ctx: PresetHostCtx,
-  presetId: string,
-  action: PresetActionValue,
-  templateId?: string,
-): Promise<PresetActionResultValue> {
+export async function applyPresetAction(ctx: PresetHostCtx, id: string, action: PresetActionValue): Promise<PresetActionResultValue> {
   try {
-    const { editor, rows, presets } = await survey(ctx)
-    const preset = presets.find(item => item.id === presetId)
-    if (preset === undefined) return failure(`unknown preset: ${presetId}`)
+    const { editor, presets, factsOf } = await survey(ctx)
+    const preset = presets.find(item => item.id === id)
+    if (preset === undefined) return failure(`unknown preset: ${id}`)
     if (editor === undefined) return failure('this deployment has no editable profile: ctx.configEditor is unavailable')
-    if (preset.entry === undefined) {
-      return failure(
-        `this profile has no addressable row for ${presetId} (expected id ${profileRowId(presetId)}); `
-        + 'install the plugin as a profile bundle so its patch declares the preset',
-      )
+    if (preset.row === undefined) {
+      return failure(`this profile has no row ${ROW_PREFIX}${id}; install the plugin as a profile bundle so its patch declares the preset`)
     }
 
-    const plan = planPresetAction({
-      action,
-      ours: preset.ours,
-      customized: preset.customized,
-      plugins: preset.plugins,
-      bundled: preset.bundled,
-      template: templatePlugins(presets, templateId),
-      official: followOfficial(rows, presetId),
+    const facts = factsOf(id, preset.row)
+    const planned = planPresetAction(facts, action)
+    if (!planned.ok) return failure(planned.reason)
+    // Every edit rewrites the profile and reloads it, even with the same content.
+    if (sameValue(planned.config, facts.current)) return { ok: true, changed: false }
+
+    const backupPath = action === 'update' && readPreset(facts).edited ? backupProfilePatch(editor.documentPath) : undefined
+    await editor.edit(preset.row.entry, (current, declared) => {
+      // Planned again on what the file says under the lock, so a change made meanwhile is not written over.
+      const settled = planPresetAction({ ...facts, current, declared }, action)
+      return settled.ok ? settled.config : current
     })
-    if (plan.kind === 'refused') return failure(plan.reason)
-    if (plan.kind === 'noop') return { ok: true, changed: false, changes: [] }
-
-    // Safety net first: the editor keeps atomicity, this keeps the "before".
-    const backupPath = backupProfilePatch(editor.documentPath)
-    // The override replaces the row's whole `config`, so everything but the plugins is restated.
-    await editor.edit(preset.entry, plan.kind === 'revert'
-      ? (_current, inherited) => inherited
-      : current => ({ ...current, plugins: plan.rewrite(current.plugins) }))
-    return {
-      ok: true,
-      changed: true,
-      ...(backupPath === undefined ? {} : { backupPath }),
-      changes: plan.kind === 'rewrite' ? plan.changes : [],
-    }
+    return { ok: true, changed: true, ...(backupPath === undefined ? {} : { backupPath }) }
   } catch (error) {
     return failure(error instanceof Error ? error.message : String(error))
   }
-}
-
-/**
- * Answer `presets/compare`: one preset's effective plugins against one of our
- * declarations. A side that cannot be resolved reports `unreadable`, which the
- * panel renders as a red dot, not a failed call.
- */
-export async function comparePresetAgainstTemplate(
-  ctx: PresetHostCtx,
-  presetId: string,
-  templateId: string,
-): Promise<PresetCompareValue> {
-  const { presets } = await survey(ctx)
-  const preset = presets.find(item => item.id === presetId)
-  return { presetId, templateId, ...comparePlugins(preset?.plugins, templatePlugins(presets, templateId)) }
 }

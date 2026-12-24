@@ -12,6 +12,7 @@ import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-
 import type { SettingsFormShell } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolPlusField, ToolPlusFieldValue } from '../config/fields.ts'
 import type { FieldControl } from './rows.tsx'
+import { readSession, writeSession } from './session-store.ts'
 
 /** The flat settings document shape this form edits. */
 export type ToolSettingsValue = Record<string, ToolPlusFieldValue | undefined>
@@ -135,14 +136,6 @@ type DraftInspection =
 /** Draft format version, bumped whenever the stored shape changes. */
 const DRAFT_VERSION = 2
 
-function draftStorage(): Storage | null {
-  try {
-    return typeof window === 'undefined' ? null : window.sessionStorage
-  } catch {
-    return null
-  }
-}
-
 function baseStamp(snap: Snapshot): string {
   try {
     return JSON.stringify(snap.base ?? null)
@@ -159,45 +152,12 @@ function baseStamp(snap: Snapshot): string {
  */
 function inspectDraft(key: string, snap: Snapshot): DraftInspection {
   if (snap.status !== 'ready') return { kind: 'pending' }
-  const store = draftStorage()
-  if (store === null) return { kind: 'none' }
-  let raw: string | null
-  try {
-    raw = store.getItem(key)
-  } catch {
-    return { kind: 'none' }
-  }
-  if (raw === null) return { kind: 'none' }
-  let parsed: StoredDraft
-  try {
-    parsed = JSON.parse(raw) as StoredDraft
-  } catch {
-    return { kind: 'dropped' }
-  }
-  if (parsed.version !== DRAFT_VERSION || parsed.revision !== snap.revision || parsed.base !== baseStamp(snap)) {
+  const parsed = readSession(key) as StoredDraft | null | undefined
+  if (parsed === null) return { kind: 'none' }
+  if (parsed?.version !== DRAFT_VERSION || parsed.revision !== snap.revision || parsed.base !== baseStamp(snap)) {
     return { kind: 'dropped' }
   }
   return { kind: 'ready', staged: parsed.staged }
-}
-
-function clearDraft(key: string): void {
-  const store = draftStorage()
-  if (store === null) return
-  try {
-    store.removeItem(key)
-  } catch {
-    // Storage disabled or full: nothing to clear.
-  }
-}
-
-function writeDraft(key: string, draft: StoredDraft): void {
-  const store = draftStorage()
-  if (store === null) return
-  try {
-    store.setItem(key, JSON.stringify(draft))
-  } catch {
-    // Quota exceeded: the in-memory draft still works for this mount.
-  }
 }
 
 /**
@@ -269,7 +229,7 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
   // judged again against an even newer baseline.
   useEffect(() => {
     if (!draftDropped) return
-    clearDraft(draftKey)
+    writeSession(draftKey, null)
   }, [draftDropped, draftKey])
 
   // Park the draft on every staged change so leaving the page (the host
@@ -277,11 +237,7 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
   // dirty form is parked — a clean one clears the slot.
   useEffect(() => {
     if (!draftSettled || snap.status !== 'ready') return
-    if (!dirty) {
-      clearDraft(draftKey)
-      return
-    }
-    writeDraft(draftKey, { version: DRAFT_VERSION, revision: snap.revision, base: baseStamp(snap), staged })
+    writeSession(draftKey, dirty ? { version: DRAFT_VERSION, revision: snap.revision, base: baseStamp(snap), staged } satisfies StoredDraft : null)
   }, [draftSettled, snap, dirty, staged, draftKey])
 
   const stage = useCallback((field: string, value: ToolPlusFieldValue | null) => {

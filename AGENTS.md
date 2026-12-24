@@ -22,7 +22,7 @@
 
 ```
 presets/baseline/{standard,ptc}.patch.yml   ← 官方随附预设补丁的逐字节快照（对应我们 pin 的 dsh 版本）
-src/presets/rebase.ts                       ← delta 的唯一定义；设置页「跟随官方」在运行时用的也是它
+src/presets/rebase.ts                       ← delta 的唯一定义；设置页的「更新」在运行时用的也是它
 scripts/build-preset-patches.mjs            ← 拿 delta 套基线 → 生成下面两个文件
 presets/tool-plus-{standard,ptc}.patch.yml  ← 生成物，入库，别手改
 ```
@@ -32,6 +32,10 @@ delta 只有五项，每一项都是有记录的产品决定：删 `tool-bash`/`
 **为什么这么做**：手抄副本已经害过一次——两个预设的 `delegation` group 里挂着 `@deepseek-ai/dsh-workflow-worker-thread`，而上游后来把它改名成 `dsh-workflow-ptc`，于是整份预设激活失败且无测试能发现。`tests/unit/preset-patches.spec.ts` 钉住两件事：生成物等于生成器重算的结果；去掉 delta 后逐行等于官方基线。
 
 **升 dsh 版本时多一步**：把 `packages/bundle/web-app/presets/{standard,ptc}.patch.yml` 从新版本重新拷进 `presets/baseline/`，跑 `pnpm presets:build`，**逐条 review diff**（官方新增/删除的行是有意义的信号，别默默继承），再跑验证链。
+
+**其他预设走 `src/presets/adopt.ts`**：设置页的开关把任意预设里官方的工具行关掉、压缩成对换成我们的，关掉开关就逐行还原。按**模块名**认行、走进 group，不按 id。所有预设是同一条规则：原预设 + 我们的改动（`plan.ts`）。覆盖是整份配置，写进去就和原预设脱钩，所以从没被改过的原预设写出去时末尾带一行指纹（`stamp.ts`）：对得上就是没人改过，可以直接换新或回到原样；对不上才逐行还原、更新前先问并备份。
+
+**DSH 内置的预设不许改**：判定用宿主自己的 `isBuiltInPreset`（按声明里的 id 和名字，不抄名单），宿主侧对它们的「打开」和「更新」一律拒绝，设置页也不列。唯一例外是旧版本已经换过的：还列着，只能关掉还原。
 
 **写路径不许自己实现**：用户改动通过 `ctx.configEditor.edit()` 写进 `<profile>/cordis.patch.yml`（按行 id `preset-<id>` 覆盖整份 `config`）。宿主的这层自带 profile 锁、HMR 串行、配置校验、原子写、失败回滚与更高优先级覆盖检查；**不要**再自己写原子写、备份文件或 profile 补丁解析——那是旧做法。
 
@@ -114,6 +118,8 @@ e2e/tsconfig.json            独立配置，不进主 tsconfig 的 include（主
 **多套剧本共用一个场景文件**：场景按首条 user 消息分桶、各桶 `requestIndex` 独立计数，所以不同用例只要首条消息带不同标记（`E2E-RUN` / `E2E-ERR` / `E2E-IMG`）就能共用 `tool-plus-all-tools.json` 而互不消耗。假供应商的 `mock-model` 声明了 `image` 模态——不声明的话 read 会判成非视觉路由、把图片 soft-refuse 成一段说明文字，图像路径根本走不到。
 
 **设置页的开关真的会改会话工具面**（插件按配置热更新重注册工具），所以「关掉 `ast_grep` → 工具名从假供应商侧消失」是可断言的；保存落在测试 profile 的 `cordis.patch.yml`，而启动接线每轮重写那份文件，留不下跨轮脏状态。
+
+**要处理的预设**（更新、修复）需要陈旧数据：`E2E_SEED_STALE=1 pnpm exec e2e run --config e2e/e2e.config.ts tests/presets.e2e.ts`，启动接线会造出四种状态。
 
 产物落在 `e2e/.e2e/`（整体 gitignore，每次 run 重写）：`results/<用例>-<hash>/attempt-1/{screenshots,video,trace.md}` 加全局 `report.json` 与被测应用自己的 `logs/app.log`。截图标签一律用 ASCII——中文标签会被产物命名规则折成一串下划线，认不出是哪张。另用配置里的 `artifacts.store` 把**每个产物同时写一份**到 `docs/e2e-evidence/`（同样 gitignore，路径与 `.e2e` 下一一对应）：`.e2e/` 那份每次重写，这份是留给人回看的稳定副本。
 

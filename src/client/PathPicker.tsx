@@ -19,8 +19,7 @@
  * - **挑选前不做校验**。能不能执行仍由写入路径（`statSync` + isFile）把关，
  *   这里只负责把路径填对。
  *
- * 类名前缀用 `tpx-`：宿主的排版样式里有一份 `.tpp-body`（max-width 65ch），
- * 原来的 `tpp-` 前缀被它压到过，列表宽度莫名只剩 420px。
+ * 类名前缀用 `tpx-`：`tpp-` 是预设面板的，两边共用时列表宽度被它的样式压到过 420px。
  * @module @xiaoso/dsh-tool-plus/client
  */
 

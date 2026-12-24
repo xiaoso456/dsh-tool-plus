@@ -203,30 +203,63 @@ const PROFILE_PATCH = `${mockProfilePatch(mock.url, { withPreset: true, transcri
   name: "@deepseek-ai/dsh-client-ui-settings-general"
   config:
     welcomeNoticeVersion: 2026-09-28.1
+- insert:
+    - id: preset-e2e-writer
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: e2e-writer
+        name: 写作助手
+        plugins:
+          - id: shell
+            name: "@deepseek-ai/dsh-tool-bash"
+          - id: files
+            name: cordis:group
+            group: true
+            config:
+              - name: "@deepseek-ai/dsh-tool-fs"
 `
 
 /**
- * 演示用陈旧数据（仅 `E2E_SEED_STALE=1` 时生效，默认关闭，不影响用例）：
- * 把我们的 standard 预设覆盖成「缺文档行」的旧版本，让设置页出现「推荐」标签与「恢复随包」，便于人工看效果。
+ * 陈旧数据（仅 `E2E_SEED_STALE=1` 时生效，默认关闭）：四份预设各有一种要处理的状态。
+ * - 自带的标准增强版：缺一行，等于用户改过，更新前要问；
+ * - 自带的 PTC 增强版：官方命令工具又挂了回来，要修复；
+ * - 用户自己的写作助手：开着，但是从旧版本换来的，等着更新；
+ * - DSH 内置的标准模式：旧版本的本插件换过它，现在只能关掉还原。
+ *
  * 序列化与 scripts/build-preset-patches.mjs 的 `!!js` 方言一致，`disabled: !!js` 门控原样保留。
  */
-function staleSeed() {
+async function staleSeed() {
   if (process.env.E2E_SEED_STALE !== '1') return ''
-  class JsExpr { constructor(value) { this.value = value } }
+  const { planPresetAction } = await import('../../src/presets/plan.ts')
+  // 字段名和宿主的一样，指纹才对得上。
+  class JsExpr { constructor(source) { this.__jsExpr = source } }
   const jsTag = {
     tag: 'tag:yaml.org,2002:js',
     resolve: (value) => new JsExpr(String(value)),
     identify: (value) => value instanceof JsExpr,
-    stringify: (item) => JSON.stringify(item.value.value),
+    stringify: (item) => JSON.stringify(item.value.__jsExpr),
   }
-  const file = path.join(REPO_ROOT, 'presets', 'tool-plus-standard.patch.yml')
-  const row = parse(fs.readFileSync(file, 'utf8'), { schema: 'core', customTags: [jsTag] })[0].insert[0]
-  const plugins = row.config.plugins.filter((item) => item.id !== 'tool-plus')
-  const block = stringify({ config: { ...row.config, plugins } }, { lineWidth: 0, customTags: [jsTag] })
-  return '- id: ' + row.id + '\n' + block.split('\n').map((line) => (line === '' ? line : '  ' + line)).join('\n')
+  const configOf = (file) => parse(
+    fs.readFileSync(path.join(REPO_ROOT, 'presets', file + '.patch.yml'), 'utf8'),
+    { schema: 'core', customTags: [jsTag] },
+  )[0].insert[0].config
+  const ourStandard = configOf('tool-plus-standard')
+  const ourPtc = configOf('tool-plus-ptc')
+  const official = configOf('baseline/standard')
+  const writer = parse(PROFILE_PATCH, { schema: 'core' }).flatMap(({ insert }) => insert ?? []).find(({ id }) => id === 'preset-e2e-writer').config
+  const older = { ...writer, plugins: writer.plugins.filter(({ id }) => id === 'shell') }
+  /** 换成本插件工具后的样子；内置预设现在已经不给换，这里照旧版本的做法造。 */
+  const switchedOn = (config) => planPresetAction({ own: false, builtIn: false, current: config, declared: config }, 'sync').config
+  const overrides = [
+    { ...ourStandard, plugins: ourStandard.plugins.filter(({ id }) => id !== 'tool-plus') },
+    { ...ourPtc, plugins: [...ourPtc.plugins, { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash' }] },
+    switchedOn(older),
+    switchedOn(official),
+  ]
+  return stringify(overrides.map((config) => ({ id: 'preset-' + config.id, config })), { lineWidth: 0, customTags: [jsTag] })
 }
 
-prepareProfile(PROFILE, BUNDLES, PROFILE_PATCH + staleSeed())
+prepareProfile(PROFILE, BUNDLES, PROFILE_PATCH + await staleSeed())
 
 const child = spawn(
   process.execPath,

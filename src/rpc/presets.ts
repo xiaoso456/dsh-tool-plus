@@ -3,13 +3,16 @@
  * @module @xiaoso/dsh-tool-plus/rpc/presets
  */
 
-/** Endpoint that lists agent presets with their status (roster + conflicts + template diff). */
+/** Endpoint that lists the agent presets this plugin's tools can serve, with the state of each. */
 export const PRESET_STATUS_ENDPOINT = 'presets/status'
+
+/** Endpoint that applies one action to one preset of the active profile. */
+export const PRESET_ACTION_ENDPOINT = 'presets/apply'
 
 /**
  * The preset ids this plugin **declares**. Single source of truth for both
  * halves: the host picks its own declarations out of the profile's composed
- * configuration, and the panel uses the list to tell "ours" from everything else.
+ * configuration, and the panel lists them apart from everything else.
  *
  * They ship as `@deepseek-ai/dsh-agent-preset` declaration rows in this
  * package's own bundle patches (`presets/<id>.patch.yml`), so installing the
@@ -18,133 +21,86 @@ export const PRESET_STATUS_ENDPOINT = 'presets/status'
  */
 export const BUNDLED_PRESET_IDS: readonly string[] = ['tool-plus-standard', 'tool-plus-ptc']
 
-/** Endpoint that applies one preset action to the active profile. */
-export const PRESET_ACTION_ENDPOINT = 'presets/apply'
-
-/** Endpoint that compares one preset against one of our declarations (read-only). */
-export const PRESET_COMPARE_ENDPOINT = 'presets/compare'
-
 /**
- * Loader row id a preset declaration is addressed by. A profile patch overrides
- * a declaration **by this id** — the harness's config editor locates the row by
- * id, and the override replaces the row's whole `config`.
- * @param presetId - The preset identity (the declaration's `config.id`).
- * @returns The row id as it appears in profile patches.
+ * What the panel can do to a preset.
+ *
+ * DSH's built-in presets only take `release`; they stay as DSH ships them.
+ *
+ * - `sync`: put this plugin's tools and compaction in place of the official
+ *   ones, and leave everything else, the user's own changes included;
+ * - `release`: the way back from `sync`; not for our own presets;
+ * - `update`: replace the whole preset with its latest version (the original as
+ *   declared today plus our part). The user's own changes to it are lost.
  */
-export function profileRowId(presetId: string): string {
-  return `preset-${presetId}`
-}
-
-/** One preset action the settings panel may ask for. */
-export type PresetActionValue = 'upgrade' | 'align' | 'revert' | 'rebase'
+export type PresetActionValue = 'sync' | 'release' | 'update'
 
 /** Payload of a presets/apply call. */
 export interface PresetActionPayload {
   /** The preset to act on. */
   id: string
-  /**
-   * `upgrade` disables the still-mounted official tool rows and nothing else;
-   * `align` replaces the whole plugin list with one of our declarations;
-   * `revert` removes the profile override so the row falls back to its bundled
-   * declaration.
-   */
   action: PresetActionValue
-  /** Required for `align`: which of our declarations to align this preset to. */
-  templateId?: string
 }
+
+/** A part of a preset that `sync` replaces. */
+export type OfficialPartValue = 'tool-bash' | 'tool-pwsh' | 'tool-fs' | 'tool-fs-search' | 'compaction'
 
 /**
- * Where a preset comes from. dsh 0.1.7 dropped the registry's `trust` and `path`
- * fields, so the only distinction left is "this plugin declared it" versus
- * "something else did" (the shipped set, or another user-installed bundle).
+ * Whether a preset can be used at all: `broken` = the host cannot mount it,
+ * `unreadable` = its plugin list is not a row list, `missing` = this profile
+ * declares no row for it.
  */
-export type PresetSourceValue = 'ours' | 'other'
+export type PresetHealthValue = 'ok' | 'broken' | 'unreadable' | 'missing'
 
-/** One agent preset as surfaced to the settings panel. */
+/** One preset as the settings panel shows it. */
 export interface PresetStatusValue {
   id: string
-  /** Loader row id in the profile patch (`preset-<id>`); absent when this profile has no such row. */
-  entryId?: string
   name?: string
-  source: PresetSourceValue
-  /** Official tool rows this preset still mounts enabled (empty = nothing to disable). */
-  conflicts: string[]
-  /** The plugin list is not a readable row list — never rewritten. */
-  unrecognized: boolean
-  /** Why the registry cannot mount this preset, when it reported one. */
-  broken?: string
-  /** The user wrote an override for this row in the profile patch. */
-  customized: boolean
-  /** For our own presets: following the current official preset would change this row (drives the 推荐 tag). */
-  followOfficial: boolean
-  /** The preset mounts this plugin's compaction rows, so the 压缩 settings reach it. */
+  /** This plugin ships it. */
+  own: boolean
+  /** DSH ships it. Listed only while it still runs on our tools, which earlier versions of this plugin allowed. */
+  builtIn: boolean
+  /** The user's own profile declares it, rather than some package. */
+  userMade: boolean
+  health: PresetHealthValue
+  /** Why the host cannot mount it, in the host's words. */
+  reason?: string
+  /** It runs on this plugin's tools. Always so for our own. */
+  on: boolean
+  /** The parts that still run the official implementation. */
+  official: OfficialPartValue[]
+  /** It mounts this plugin's compaction, so the 压缩 settings reach it. */
   ourCompaction: boolean
+  /** It may hold changes of the user's that `update` would overwrite. */
+  edited: boolean
+  /** `update` would change it. */
+  outdated: boolean
+  /** What `update` would change. Empty for a list that cannot be read. */
+  changes: PresetChangeValue[]
 }
 
-/** One concrete difference between a preset's effective content and a template. */
-export interface PresetDeltaItemValue {
-  kind: 'changed' | 'only-yours' | 'only-template' | 'row-only-yours' | 'row-only-template'
+/** One place an update changes. */
+export interface PresetChangeValue {
+  kind: 'changed' | 'added' | 'removed'
   /**
    * Row path: a top-level row id (`tool-web`), or a group child
    * (`delegation/tool-ralph`). A bare id would point at the wrong row when a
    * nested row shares its id.
    */
   row: string
-  /** Dotted path inside that row (e.g. `config.thresholdRatio`); empty for a row-level difference. */
+  /** Dotted path inside that row (e.g. `config.thresholdRatio`); empty when the whole row comes or goes. */
   path: string
-  /** Value in the preset's effective content (`only-template` / `row-only-template` omit it). */
-  yours?: string
-  /** Value in the template (`only-yours` / `row-only-yours` omit it). */
-  template?: string
-}
-
-/** One declaration we ship, as the panel's "compare with" picker needs it. */
-export interface PresetTemplateValue {
-  id: string
-  name?: string
-}
-
-/** presets/compare request. */
-export interface PresetComparePayload {
-  /** The preset being inspected (any preset in the roster). */
-  presetId: string
-  /** The declaration we ship to compare it against. */
-  templateId: string
-}
-
-/**
- * presets/compare result: the full, uncapped comparison between one preset and
- * one of our declarations. `conflicts` answers "are our tools wired in", `items`
- * answers "how else does the content differ" (and is what the diff dialog shows).
- */
-export interface PresetCompareValue {
-  presetId: string
-  templateId: string
-  /** `unreadable` when either side cannot be resolved — nothing to compare. */
-  status: 'ok' | 'unreadable'
-  /** Official tool rows still mounted (empty = the plugin's tools are wired in). */
-  conflicts: string[]
-  /** Every difference, uncapped (the dialog scrolls); row order does not count as one. */
-  items: PresetDeltaItemValue[]
+  /** Value today; absent for `added` and for whole rows. */
+  now?: string
+  /** Value after the update; absent for `removed` and for whole rows. */
+  next?: string
 }
 
 /** presets/status result. */
 export interface PresetStatusListValue {
+  /** Ours first, then every other preset that has something this plugin can replace, DSH's own left out. */
   presets: PresetStatusValue[]
-  /** Declarations this package ships (the "compare with" picker's options). */
-  templates: PresetTemplateValue[]
-  /**
-   * Whether this deployment has an editable profile at all (`ctx.configEditor`
-   * is present). Without it the panel can still show state but cannot write.
-   */
+  /** This deployment has an editable profile. Without it the panel shows state but cannot write. */
   writable: boolean
-  /**
-   * Absolute path of a legacy `$DSH_HOME/.agent-presets` directory, present only
-   * when one still exists and is non-empty. dsh 0.1.7 reads no such directory —
-   * it is a cleanup hint for users upgrading from the directory mechanism, not a
-   * feature of this deployment.
-   */
-  legacyPresetRoot?: string
 }
 
 /** presets/apply result. */
@@ -153,12 +109,6 @@ export interface PresetActionResultValue {
   changed: boolean
   /** Why the action failed (one line for the panel). */
   reason?: string
-  /**
-   * The `<profile patch>.bak-<version>` copy taken before this write, when the
-   * patch already existed. One backup per profile, written once and never
-   * overwritten, so it always holds the earliest pre-change state.
-   */
+  /** The copy of the profile patch taken because this action overwrote changes of the user's. */
   backupPath?: string
-  /** Tool rows an `upgrade` switched off; empty for the actions that replace the whole list. */
-  changes: string[]
 }

@@ -2,229 +2,347 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { afterAll, describe, expect, it } from 'vitest'
-import { applyPresetAction, comparePresetAgainstTemplate, listPresetStatuses, type ConfigEditorLike } from '../../src/host/preset-host.ts'
+import { applyPresetAction, listPresetStatuses, type ConfigEditorLike } from '../../src/host/preset-host.ts'
 import type { PresetRow } from '../../src/presets/rows.ts'
+import type { PresetActionValue, PresetStatusValue } from '../../src/rpc/presets.ts'
 
 const row = (id: string, extra: Record<string, unknown> = {}): PresetRow => ({ id, name: `@deepseek-ai/dsh-${id}`, ...extra })
+const group = (id: string, config: PresetRow[], extra: Record<string, unknown> = {}): PresetRow => ({ id, name: 'cordis:group', group: true, ...extra, config })
+const compaction = (engine: string, pruner: string): PresetRow => group('compaction', [
+  { id: 'compaction-basic', name: engine, config: { headroomTokens: 1 } }, row('command-compact'), { id: 'tool-result-pruner', name: pruner },
+])
+const OFFICIAL_COMPACTION = compaction('@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-compaction-tool-result-pruner')
+const OUR_COMPACTION = compaction('@xiaoso/dsh-tool-plus/compaction', '@xiaoso/dsh-tool-plus/tool-result-pruner')
 const DOC_ROW = { id: 'tool-plus', name: '@xiaoso/dsh-tool-plus', disabled: true }
 
-/** The official presets of this environment. Each ships one row the bundled copies do not know yet. */
-const STANDARD = [row('persona'), row('tool-bash'), row('tool-pwsh'), row('tool-fs'), row('tool-fs-search'), row('new-in-standard')]
-const PTC = [row('persona'), row('tool-bash'), row('tool-pwsh'), row('tool-fs'), row('tool-fs-search'), row('new-in-ptc')]
-/** What this plugin bundles for its own two. */
-const OUR_STANDARD = [row('persona'), DOC_ROW, row('tool-pwsh', { disabled: true })]
-const OUR_PTC = [...OUR_STANDARD, row('code-mode')]
-/** A user's own version, with official tool rows back in every state that leaves them mounted. */
-const EDITED = [
-  row('persona', { text: 'mine' }),
-  row('tool-fs-search', { disabled: false }),
-  row('tool-bash', { disabled: { __jsExpr: "process.platform === 'win32'" } }),
-  { id: 'group', name: 'cordis:group', group: true, config: [row('tool-fs')] },
+const ON_WINDOWS = { __jsExpr: "process.platform !== 'win32'" }
+const OFFICIAL_TOOLS = [row('tool-bash'), row('tool-pwsh', { disabled: ON_WINDOWS }), row('tool-fs', { config: { x: 1 } }), row('tool-fs-search', { disabled: false })]
+const TOOLS_OFF = [
+  row('tool-bash', { disabled: true }), row('tool-pwsh', { disabled: true }), row('tool-fs', { config: { x: 1 }, disabled: true }), row('tool-fs-search', { disabled: true }),
 ]
+const standard = (...extra: PresetRow[]): PresetRow[] => [row('persona'), ...OFFICIAL_TOOLS, OFFICIAL_COMPACTION, ...extra]
+/** What following `standard()` makes of our own preset. */
+const derived = (...extra: PresetRow[]): PresetRow[] => [row('persona'), DOC_ROW, row('tool-pwsh', { disabled: true }), OUR_COMPACTION, ...extra]
 
 const OURS = 'tool-plus-standard'
+/** A preset another plugin brought, much like the official one. */
+const PACKAGED = 'acme'
+/** The user's own preset; its author named and nested the tool rows as they liked. */
+const THEIRS = 'writer'
+const theirs = (text = 'write well'): PresetRow[] => [
+  row('persona', { config: { text } }),
+  { id: 'shell', name: '@deepseek-ai/dsh-tool-bash' },
+  group('files', [{ name: '@deepseek-ai/dsh-tool-fs' }, row('tool-web')]),
+  group('unused', [row('tool-fs-search')], { disabled: true }),
+  OFFICIAL_COMPACTION,
+]
+const adopted = (text?: string): PresetRow[] => [
+  row('persona', { config: { text: text ?? 'write well' } }),
+  { id: 'shell', name: '@deepseek-ai/dsh-tool-bash', disabled: true },
+  group('files', [{ name: '@deepseek-ai/dsh-tool-fs', disabled: true }, row('tool-web')]),
+  group('unused', [row('tool-fs-search')], { disabled: true }),
+  OUR_COMPACTION,
+]
 
-interface FakeRow { bundled: Record<string, unknown>; override?: Record<string, unknown> }
-interface DeploymentOptions {
-  /** `config.plugins` the user wrote over a preset. */
-  overrides?: Record<string, unknown>
-  official?: Record<string, unknown>
-  roster?: () => Promise<{ id: string; name?: string; broken?: string }[]>
-}
+const BUILT_IN = ['standard', 'ptc', 'minimal', 'chat']
+
+interface FakeRow { declared: Record<string, unknown>; override?: Record<string, unknown>; inserted: boolean }
 
 const scratch = mkdtempSync(join(tmpdir(), 'tp-presets-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
-/** A deployment whose config editor stores what it is given, and forgets an override that equals the bundled config. */
-function deployment({ overrides = {}, official = { standard: STANDARD, ptc: PTC }, roster }: DeploymentOptions = {}) {
-  const declared = { ...official, [OURS]: OUR_STANDARD, 'tool-plus-ptc': OUR_PTC }
-  const rows = new Map<string, FakeRow>(Object.entries(declared).map(([id, plugins]) => {
-    const bundled = { id, name: `${id} (display)`, order: 1, plugins }
-    return [`preset-${id}`, { bundled, ...(id in overrides ? { override: { ...bundled, plugins: overrides[id] } } : {}) }]
-  }))
+/** A deployment whose config editor stores what it is given, and forgets an override that equals the declared config. */
+function deployment(presets: Record<string, unknown> = {}, broken: Record<string, string> = {}) {
+  const declared = { standard: standard(), ptc: standard(), [PACKAGED]: standard(), [OURS]: derived(), 'tool-plus-ptc': derived(), ...presets }
+  const rows = new Map<string, FakeRow>()
+  const declare = (id: string, plugins: unknown): void => {
+    // DSH leaves its own without a name; its client knows them by id.
+    const name = BUILT_IN.includes(id) ? {} : { name: `${id} (display)` }
+    rows.set(`preset-${id}`, { ...rows.get(`preset-${id}`), declared: { id, ...name, order: 1, plugins }, inserted: id === THEIRS })
+  }
+  for (const [id, plugins] of Object.entries(declared)) if (plugins !== undefined) declare(id, plugins)
   const documentPath = join(mkdtempSync(join(scratch, 'profile-')), 'cordis.patch.yml')
   let writes = 0
   const editor: ConfigEditorLike = {
     documentPath,
-    configuration: () => [...rows].map(([id, { bundled, override }]) => (
-      { entry: { options: { id, config: override ?? bundled } }, inherited: bundled, override: override ?? {} })),
+    configuration: () => [...rows].map(([id, { declared, override, inserted }]) => (
+      { entry: { options: { id, config: structuredClone(override ?? declared) } }, inherited: structuredClone(declared), inserted })),
     edit: async (entry, change) => {
       const target = rows.get(entry.options.id)!
-      const next = change(target.override ?? target.bundled, target.bundled)
+      const next = change(structuredClone(target.override ?? target.declared), structuredClone(target.declared))
       writes += 1
-      if (next === target.bundled) delete target.override
-      else target.override = next
-      writeFileSync(documentPath, JSON.stringify(next))
+      if (isDeepStrictEqual(next, target.declared)) delete target.override
+      else target.override = structuredClone(next)
+      writeFileSync(documentPath, JSON.stringify([...rows]))
     },
   }
-  const services: Record<string, unknown> = { configEditor: editor, ...(roster === undefined ? {} : { agentPresets: { list: roster } }) }
+  const services: Record<string, unknown> = {
+    configEditor: editor,
+    agentPresets: { list: async () => Object.keys(declared).map(id => ({ id, ...(id in broken ? { broken: broken[id] } : {}) })) },
+  }
+  const ctx = { get: (name: string) => services[name] }
   return {
-    ctx: { get: (name: string) => services[name] },
+    ctx,
     services,
     editor,
     documentPath,
     rows,
+    /** The package (or the user) publishes another version of a preset. */
+    declare,
+    /** The user edits the preset in their profile. */
+    edit: (id: string, change: (plugins: PresetRow[]) => unknown) => {
+      const target = rows.get(`preset-${id}`)!
+      const config = structuredClone(target.override ?? target.declared)
+      target.override = { ...config, plugins: change(config.plugins as PresetRow[]) }
+    },
     writes: () => writes,
     override: (id: string) => rows.get(`preset-${id}`)!.override,
+    /** The rows of a preset that take part, without the inert mark we may leave at the end. */
+    plugins: (id: string) => {
+      const { declared, override } = rows.get(`preset-${id}`)!
+      return ((override ?? declared).plugins as PresetRow[]).filter(item => item.id !== 'tool-plus-stamp')
+    },
+    apply: (id: string, action: PresetActionValue) => applyPresetAction(ctx, id, action),
+    status: async (id: string): Promise<PresetStatusValue | undefined> => (await listPresetStatuses(ctx)).presets.find(preset => preset.id === id),
   }
 }
 
-describe('applying an action', () => {
+const addNote = (plugins: PresetRow[]): PresetRow[] => [...plugins, row('my-note')]
+
+describe('using our tools in another preset', () => {
   it.each([
-    ['upgrade', undefined, ['tool-bash', 'tool-fs-search'], [
-      EDITED[0], row('tool-fs-search', { disabled: true }), row('tool-bash', { disabled: true }), EDITED[3],
-    ]],
-    ['align', 'tool-plus-ptc', [], OUR_PTC],
-    ['align', OURS, [], undefined],
-    ['revert', undefined, [], undefined],
-    ['rebase', undefined, [], [row('persona'), DOC_ROW, row('tool-pwsh', { disabled: true }), row('new-in-standard')]],
-  ] as const)('%s (%s) writes the result once and leaves a second run nothing to do', async (action, template, changes, plugins) => {
-    const host = deployment({ overrides: { [OURS]: EDITED } })
-    expect(await applyPresetAction(host.ctx, OURS, action, template)).toEqual({ ok: true, changed: true, changes })
+    ['a preset like the official one', PACKAGED, [row('persona'), ...TOOLS_OFF, OUR_COMPACTION]],
+    ['a preset with renamed and nested rows', THEIRS, adopted()],
+  ])('replaces the tools and the compaction of %s, and gives them back', async (_case, id, expected) => {
+    const host = deployment({ [THEIRS]: theirs() })
+    expect(await host.status(id)).toMatchObject({ on: false, edited: false, outdated: false, changes: [] })
+
+    expect(await host.apply(id, 'sync')).toEqual({ ok: true, changed: true })
+    expect(host.plugins(id)).toEqual(expected)
     // An override replaces the whole config, so the identity has to be restated with the plugins.
-    expect(host.override(OURS)).toEqual(plugins && { id: OURS, name: `${OURS} (display)`, order: 1, plugins })
+    expect(host.override(id)).toMatchObject({ id, name: `${id} (display)`, order: 1 })
+    expect(await host.status(id)).toMatchObject({ on: true, official: [], ourCompaction: true, edited: false, outdated: false, changes: [] })
 
-    // Every edit rewrites the profile and reloads it, even with the same content.
-    expect(await applyPresetAction(host.ctx, OURS, action, template)).toEqual({ ok: true, changed: false, changes: [] })
-    expect(host.writes()).toBe(1)
+    expect(await host.apply(id, 'release')).toEqual({ ok: true, changed: true })
+    expect(host.override(id)).toBeUndefined()
   })
 
-  it('follows the official preset each of ours is based on', async () => {
+  it('keeps what the user changed, both ways', async () => {
     const host = deployment()
-    await applyPresetAction(host.ctx, 'tool-plus-ptc', 'rebase')
-    expect((host.override('tool-plus-ptc')!.plugins as PresetRow[]).map(item => item.id)).toEqual(['persona', 'tool-plus', 'tool-pwsh', 'new-in-ptc'])
+    host.edit(PACKAGED, addNote)
+    const before = host.override(PACKAGED)
+    await host.apply(PACKAGED, 'sync')
+    expect(host.plugins(PACKAGED)).toEqual([row('persona'), ...TOOLS_OFF, OUR_COMPACTION, row('my-note')])
+    await host.apply(PACKAGED, 'release')
+    expect(host.override(PACKAGED)).toEqual(before)
+
+    // The same when the change came after the switch.
+    host.rows.get(`preset-${PACKAGED}`)!.override = undefined
+    await host.apply(PACKAGED, 'sync')
+    host.edit(PACKAGED, addNote)
+    await host.apply(PACKAGED, 'release')
+    expect(host.plugins(PACKAGED)).toEqual(standard(row('my-note')))
+  })
+
+  // An override is a full copy: without care it would pin the preset to the version it was made from.
+  it('goes back to the preset as it is now, not as it was', async () => {
+    const host = deployment({ [THEIRS]: theirs() })
+    await host.apply(THEIRS, 'sync')
+    host.declare(THEIRS, theirs('write better'))
+    expect(await host.status(THEIRS)).toMatchObject({
+      on: true, edited: false, outdated: true, changes: [{ kind: 'changed', row: 'persona', path: 'config.text', now: '"write well"', next: '"write better"' }],
+    })
+    await host.apply(THEIRS, 'release')
+    expect(host.override(THEIRS)).toBeUndefined()
+
+    await host.apply(THEIRS, 'sync')
+    host.declare(THEIRS, theirs('write best'))
+    await host.apply(THEIRS, 'update')
+    expect(host.plugins(THEIRS)).toEqual(adopted('write best'))
+    expect(await host.status(THEIRS)).toMatchObject({ edited: false, outdated: false })
+  })
+
+  it('leaves the compaction alone when a part of it goes by a new name', async () => {
+    const renamed = compaction('@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-pruner-renamed')
+    const host = deployment({ [THEIRS]: [row('tool-bash'), renamed] })
+    await host.apply(THEIRS, 'sync')
+    expect(host.plugins(THEIRS)).toEqual([row('tool-bash', { disabled: true }), renamed])
+    expect(await host.status(THEIRS)).toMatchObject({ on: true, official: [], ourCompaction: false })
+  })
+})
+
+describe('our own presets', () => {
+  it('follow the official preset each is based on, once it changes', async () => {
+    const host = deployment()
+    expect(await host.status(OURS)).toMatchObject({ on: true, edited: false, outdated: false })
+    host.declare('ptc', standard(row('new-in-ptc')))
+    // What the user did to the official one stays there.
+    host.edit('ptc', addNote)
+    expect(await host.status(OURS)).toMatchObject({ outdated: false })
+    expect(await host.status('tool-plus-ptc')).toMatchObject({ edited: false, outdated: true, changes: [{ kind: 'added', row: 'new-in-ptc', path: '' }] })
+    expect(await host.apply('tool-plus-ptc', 'update')).toEqual({ ok: true, changed: true })
+    expect(host.plugins('tool-plus-ptc')).toEqual(derived(row('new-in-ptc')))
+    expect(await host.status('tool-plus-ptc')).toMatchObject({ edited: false, outdated: false })
+  })
+
+  it('can be repaired without losing the user\'s changes', async () => {
+    const host = deployment()
+    host.edit(OURS, plugins => [...plugins.filter(item => item.id !== 'compaction'), row('tool-bash'), OFFICIAL_COMPACTION, row('my-note')])
+    expect(await host.status(OURS)).toMatchObject({ on: true, official: ['tool-bash', 'compaction'], ourCompaction: false, edited: true })
+    await host.apply(OURS, 'sync')
+    expect(host.plugins(OURS).slice(-3)).toEqual([row('tool-bash', { disabled: true }), OUR_COMPACTION, row('my-note')])
+    expect(await host.status(OURS)).toMatchObject({ official: [], ourCompaction: true, edited: true, outdated: true })
   })
 
   it.each([
-    ['ours in place of the official compaction', ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-compaction-tool-result-pruner'],
-      ['@xiaoso/dsh-tool-plus/compaction', '@xiaoso/dsh-tool-plus/tool-result-pruner'], true],
-    // Half of a pair would work on the same history by two sets of rules.
-    ['the official compaction when a part of it goes by a new name', ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-pruner-renamed'],
-      ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-pruner-renamed'], false],
-  ])('mounts %s', async (_case, [engine, pruner], modules, connected) => {
-    const group = (names: readonly (string | undefined)[]) => ({
-      id: 'compaction', name: 'cordis:group', group: true,
-      config: [{ id: 'compaction-basic', name: names[0], config: { headroomTokens: 1 } }, row('command-compact'), { id: 'tool-result-pruner', name: names[1] }],
-    })
-    const host = deployment({ official: { standard: [...STANDARD, group([engine, pruner])], ptc: PTC } })
-    await applyPresetAction(host.ctx, OURS, 'rebase')
-    expect((host.override(OURS)!.plugins as PresetRow[]).at(-1)).toEqual(group(modules))
-    expect((await listPresetStatuses(host.ctx)).presets.find(({ id }) => id === OURS)).toMatchObject({ ourCompaction: connected })
+    ['readable', addNote],
+    ['no longer a list of rows', () => 'nonsense'],
+  ])('go back to the shipped version from an edited one that is %s, with a copy of the profile', async (_case, change) => {
+    const host = deployment()
+    host.edit(OURS, change)
+    writeFileSync(host.documentPath, 'first')
+    expect(await host.status(OURS)).toMatchObject({ edited: true, outdated: true })
+    const first = await host.apply(OURS, 'update')
+    expect(host.override(OURS)).toBeUndefined()
+    expect(readFileSync(first.backupPath!, 'utf8')).toBe('first')
+
+    // Each copy holds what the write it belongs to replaced.
+    host.edit(OURS, change)
+    writeFileSync(host.documentPath, 'second')
+    const second = await host.apply(OURS, 'update')
+    expect(readFileSync(first.backupPath!, 'utf8')).toBe('first')
+    expect(readFileSync(second.backupPath!, 'utf8')).toBe('second')
   })
 
-  it('switches conflicting rows off in someone else\'s preset, and nothing more', async () => {
-    const host = deployment({ roster: async () => [{ id: 'standard' }] })
-    expect(await applyPresetAction(host.ctx, 'standard', 'upgrade')).toMatchObject({ changed: true, changes: ['tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search'] })
-    for (const action of ['align', 'revert', 'rebase'] as const) {
-      expect(await applyPresetAction(host.ctx, 'standard', action, OURS)).toMatchObject({ ok: false })
-    }
-    expect(host.writes()).toBe(1)
+  it('fall back to the shipped version when the official one cannot be followed', async () => {
+    const host = deployment({ standard: standard().filter(item => item.id !== 'tool-fs') })
+    expect(await host.status(OURS)).toMatchObject({ outdated: false })
+    host.edit(OURS, addNote)
+    await host.apply(OURS, 'update')
+    expect(host.override(OURS)).toBeUndefined()
   })
+})
 
-  it.each<[string, DeploymentOptions, Parameters<typeof applyPresetAction> extends [unknown, ...infer Rest] ? Rest : never, string]>([
-    ['an unknown preset', {}, ['nope', 'upgrade'], 'nope'],
-    ['a list it cannot read', { overrides: { [OURS]: 'nonsense' } }, [OURS, 'upgrade'], 'not a readable row list'],
-    ['a template it does not ship', {}, [OURS, 'align', 'standard'], 'template'],
-    ['an official preset that is not there', { official: {} }, [OURS, 'rebase'], 'standard is not declared'],
-    ['an official preset that changed shape', { official: { standard: STANDARD.filter(item => item.id !== 'tool-fs') } }, [OURS, 'rebase'], 'tool-fs'],
-  ])('refuses %s, says why and writes nothing', async (_case, options, args, reason) => {
-    const host = deployment(options)
-    expect(await applyPresetAction(host.ctx, ...args)).toMatchObject({ ok: false, changed: false, reason: expect.stringContaining(reason) })
+describe('the presets built into DSH', () => {
+  it('are neither listed nor changed, whatever they mount and however the user named them', async () => {
+    const host = deployment({ minimal: standard() })
+    host.edit('standard', addNote)
+    Object.assign(host.override('standard')!, { name: 'Mine' })
+    for (const id of BUILT_IN) expect(await host.status(id)).toBeUndefined()
+    for (const action of ['sync', 'update'] as const) expect(await host.apply('standard', action)).toMatchObject({ ok: false, changed: false })
     expect(host.writes()).toBe(0)
   })
 
-  it('reports a profile it cannot edit, and an editor that refuses', async () => {
-    const host = deployment({ overrides: { [OURS]: EDITED } })
-    host.editor.edit = async () => { throw new Error('overridden by a home patch') }
-    expect(await applyPresetAction(host.ctx, OURS, 'revert')).toMatchObject({ ok: false, reason: 'overridden by a home patch' })
-    host.rows.delete(`preset-${OURS}`)
-    expect(await applyPresetAction(host.ctx, OURS, 'revert')).toMatchObject({ ok: false, reason: expect.stringContaining('no addressable row') })
-    delete host.services.configEditor
-    expect(await applyPresetAction(host.ctx, OURS, 'revert')).toMatchObject({ ok: false, reason: expect.stringContaining('no editable profile') })
-  })
+  // Earlier versions of this plugin could switch the tools of any preset.
+  it('can be given back when an earlier version changed them, the user\'s changes kept', async () => {
+    const host = deployment()
+    host.edit('standard', plugins => plugins.map(item => OFFICIAL_TOOLS.some(({ id }) => id === item.id) ? { ...item, disabled: true } : item))
+    host.edit('ptc', plugins => addNote([...plugins.filter(item => !OFFICIAL_TOOLS.some(({ id }) => id === item.id)), ...TOOLS_OFF]))
+    expect((await listPresetStatuses(host.ctx)).presets.filter(({ builtIn }) => builtIn).map(({ id, on }) => [id, on])).toEqual([['standard', true], ['ptc', true]])
 
-  it('keeps a copy of the profile from before its first change', async () => {
-    const host = deployment({ overrides: { [OURS]: EDITED } })
-    writeFileSync(host.documentPath, 'the original')
-    const first = await applyPresetAction(host.ctx, OURS, 'upgrade')
-    const second = await applyPresetAction(host.ctx, OURS, 'revert')
-    expect(second.backupPath).toBe(first.backupPath)
-    expect(readFileSync(first.backupPath!, 'utf8')).toBe('the original')
-    expect(existsSync(host.documentPath)).toBe(true)
-  })
-})
-
-describe('listing presets', () => {
-  it('puts ours first and says what each one needs', async () => {
-    const host = deployment({
-      overrides: { [OURS]: EDITED },
-      roster: async () => [{ id: 'standard', name: 'Standard' }, { id: 'tool-plus-ptc', broken: 'cannot be resolved' }, { id: OURS }],
-    })
-    const mine = { source: 'ours', unrecognized: false, followOfficial: true }
-    expect(await listPresetStatuses(host.ctx)).toMatchObject({
-      writable: true,
-      templates: [{ id: OURS, name: `${OURS} (display)` }, { id: 'tool-plus-ptc', name: 'tool-plus-ptc (display)' }],
-      presets: [
-        { ...mine, id: OURS, entryId: `preset-${OURS}`, conflicts: ['tool-bash', 'tool-fs-search'], customized: true },
-        { ...mine, id: 'tool-plus-ptc', conflicts: [], customized: false, broken: 'cannot be resolved' },
-        { id: 'standard', name: 'Standard', source: 'other', customized: false, followOfficial: false },
-      ],
-    })
-
-    await applyPresetAction(host.ctx, OURS, 'rebase')
-    expect((await listPresetStatuses(host.ctx)).presets[0]).toMatchObject({ conflicts: [], customized: true, followOfficial: false })
-  })
-
-  it('still lists ours when the registry fails or the profile cannot be edited', async () => {
-    const host = deployment({ roster: async () => { throw new Error('offline') } })
-    expect((await listPresetStatuses(host.ctx)).presets.map(({ id, unrecognized }) => [id, unrecognized])).toEqual([[OURS, false], ['tool-plus-ptc', false]])
-    delete host.services.configEditor
-    const list = await listPresetStatuses(host.ctx)
-    expect(list.writable).toBe(false)
-    expect(list.presets.map(({ id, unrecognized }) => [id, unrecognized])).toEqual([[OURS, true], ['tool-plus-ptc', true]])
-  })
-})
-
-describe('comparing with a template', () => {
-  it('lists every difference down to the leaf, yours first', async () => {
-    const host = deployment({
-      official: {},
-      overrides: {
-        [OURS]: [
-          row('persona', { disabled: 'false', config: { models: [{ id: 'a' }], only: 1 } }),
-          { id: 'group', name: 'cordis:group', group: true, config: [row('child')] },
-          row('tool-bash'),
-        ],
-      },
-    })
-    host.rows.get('preset-tool-plus-ptc')!.bundled.plugins = [
-      row('tool-bash', { disabled: { __jsExpr: 'windows' } }),
-      { id: 'group', name: 'cordis:group', group: true, config: [row('child', { disabled: true })] },
-      row('persona', { disabled: false, config: { models: [{ id: 'b' }] } }),
-      row('extra'),
-    ]
-    expect(await comparePresetAgainstTemplate(host.ctx, OURS, 'tool-plus-ptc')).toEqual({
-      presetId: OURS,
-      templateId: 'tool-plus-ptc',
-      status: 'ok',
-      conflicts: ['tool-bash'],
-      items: [
-        { kind: 'changed', row: 'persona', path: 'disabled', yours: '"false"', template: 'false' },
-        { kind: 'changed', row: 'persona', path: 'config.models[0].id', yours: '"a"', template: '"b"' },
-        { kind: 'only-yours', row: 'persona', path: 'config.only', yours: '1' },
-        { kind: 'only-template', row: 'group/child', path: 'disabled', template: 'true' },
-        { kind: 'only-template', row: 'tool-bash', path: 'disabled', template: '!!js windows' },
-        { kind: 'row-only-template', row: 'extra', path: '' },
-      ],
-    })
-  })
-
-  it('finds none in an untouched preset, and does not guess at one it cannot read', async () => {
-    const host = deployment({ overrides: { 'tool-plus-ptc': [{ id: 'no-name' }] } })
-    expect(await comparePresetAgainstTemplate(host.ctx, OURS, OURS)).toMatchObject({ status: 'ok', items: [] })
-    for (const [preset, template] of [['tool-plus-ptc', OURS], ['nope', OURS], [OURS, 'nope']] as const) {
-      expect(await comparePresetAgainstTemplate(host.ctx, preset, template)).toMatchObject({ status: 'unreadable', items: [] })
+    for (const id of ['standard', 'ptc']) {
+      expect(await host.apply(id, 'release')).toEqual({ ok: true, changed: true })
+      expect(await host.status(id)).toBeUndefined()
     }
+    expect(host.override('standard')).toBeUndefined()
+    expect(host.plugins('ptc')).toEqual([row('persona'), OFFICIAL_COMPACTION, ...OFFICIAL_TOOLS, row('my-note')])
   })
+})
+
+describe('writing', () => {
+  it.each<[PresetActionValue, string]>([['sync', PACKAGED], ['release', PACKAGED], ['update', OURS]])('does nothing the second time (%s)', async (action, id) => {
+    const host = deployment()
+    if (action === 'release') await host.apply(id, 'sync')
+    else host.edit(id, addNote)
+    const before = host.writes()
+    expect(await host.apply(id, action)).toMatchObject({ ok: true, changed: true })
+    // Every edit rewrites the profile and reloads it, even with the same content.
+    expect(await host.apply(id, action)).toEqual({ ok: true, changed: false })
+    expect(host.writes()).toBe(before + 1)
+  })
+
+  it('keeps a change made between the plan and the write', async () => {
+    const host = deployment()
+    const { edit } = host.editor
+    host.editor.edit = async (entry, change) => {
+      host.edit(PACKAGED, addNote)
+      await edit(entry, change)
+    }
+    await host.apply(PACKAGED, 'sync')
+    expect(host.plugins(PACKAGED).at(-1)).toEqual(row('my-note'))
+  })
+
+  it.each<[string, Record<string, unknown>, string, PresetActionValue, string]>([
+    ['an unknown preset', {}, 'nope', 'sync', 'nope'],
+    ['a list it cannot read', { [THEIRS]: 'nonsense' }, THEIRS, 'sync', 'not a readable row list'],
+    ['to put our tools into a built-in preset', {}, 'standard', 'sync', 'built into DSH'],
+    ['to update a built-in preset', {}, 'ptc', 'update', 'built into DSH'],
+    ['to take our own tools out of our own preset', {}, OURS, 'release', 'ships with the plugin'],
+    ['a preset this profile does not declare', { [OURS]: undefined }, OURS, 'sync', 'no row preset-tool-plus-standard'],
+  ])('refuses %s, says why and writes nothing', async (_case, presets, id, action, reason) => {
+    const host = deployment(presets)
+    expect(await host.apply(id, action)).toMatchObject({ ok: false, changed: false, reason: expect.stringContaining(reason) })
+    expect(host.writes()).toBe(0)
+    expect(existsSync(host.documentPath)).toBe(false)
+  })
+
+  it('passes on why the host refused, and reports a profile that cannot be edited', async () => {
+    const host = deployment()
+    host.editor.edit = async () => { throw new Error('overridden by a home patch') }
+    expect(await host.apply(PACKAGED, 'sync')).toMatchObject({ ok: false, reason: 'overridden by a home patch' })
+    delete host.services.configEditor
+    expect(await host.apply(PACKAGED, 'sync')).toMatchObject({ ok: false, reason: expect.stringContaining('no editable profile') })
+  })
+})
+
+describe('the list', () => {
+  it('has ours first, then every preset with something to replace', async () => {
+    const host = deployment({
+      [THEIRS]: theirs(), chat: [row('persona')], 'compaction-only': [OFFICIAL_COMPACTION], empty: [], garbled: 'nonsense', 'tool-plus-ptc': undefined,
+    }, { [OURS]: 'cannot be resolved' })
+    const { presets, writable } = await listPresetStatuses(host.ctx)
+    expect(writable).toBe(true)
+    expect(presets.map(({ id, own, userMade, health, on }) => [id, own, userMade, health, on])).toEqual([
+      [OURS, true, false, 'broken', true],
+      ['tool-plus-ptc', true, false, 'missing', false],
+      [PACKAGED, false, false, 'ok', false],
+      [THEIRS, false, true, 'ok', false],
+      ['compaction-only', false, false, 'ok', false],
+      ['garbled', false, false, 'unreadable', false],
+    ])
+    expect(presets[0]).toMatchObject({ name: `${OURS} (display)`, reason: 'cannot be resolved' })
+  })
+
+  it('still has ours when the registry fails or the profile cannot be edited', async () => {
+    const host = deployment()
+    host.services.agentPresets = { list: async () => { throw new Error('offline') } }
+    expect((await listPresetStatuses(host.ctx)).presets.map(({ id, health }) => [id, health])).toEqual([[OURS, 'ok'], ['tool-plus-ptc', 'ok']])
+    delete host.services.configEditor
+    expect(await listPresetStatuses(host.ctx)).toMatchObject({ writable: false, presets: [{ id: OURS }, { id: 'tool-plus-ptc' }] })
+  })
+})
+
+it('an update is described down to the leaf, what is there today first', async () => {
+  const host = deployment({
+    [THEIRS]: [
+      row('persona', { disabled: false, config: { models: [{ id: 'b' }] } }),
+      group('files', [row('tool-fs')]),
+      { name: '@acme/added' },
+    ],
+  })
+  host.edit(THEIRS, () => [
+    { name: '@acme/removed' },
+    group('files', [row('tool-fs', { disabled: true, config: { gone: { __jsExpr: 'windows' } } })]),
+    // Loader reads the text "false" as true, so the two must not look alike.
+    row('persona', { disabled: 'false', config: { models: [{ id: 'a' }] } }),
+  ])
+  expect((await host.status(THEIRS))!.changes).toEqual([
+    { kind: 'removed', row: '@acme/removed', path: '' },
+    { kind: 'removed', row: 'files/tool-fs', path: 'config.gone', now: '!!js windows' },
+    { kind: 'changed', row: 'persona', path: 'disabled', now: '"false"', next: 'false' },
+    { kind: 'changed', row: 'persona', path: 'config.models[0].id', now: '"a"', next: '"b"' },
+    { kind: 'added', row: '@acme/added', path: '' },
+  ])
 })

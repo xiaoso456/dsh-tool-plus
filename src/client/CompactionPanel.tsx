@@ -7,9 +7,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import { SUMMARY_MODELS_ENDPOINT, type SummaryModelsValue } from '../rpc/compaction.ts'
-import { PRESET_STATUS_ENDPOINT, type PresetStatusListValue } from '../rpc/presets.ts'
+import type { PresetStatusValue } from '../rpc/presets.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
-import { presetLabel } from './preset-panel.ts'
+import { presetNames, presetsWithoutOurCompaction } from './preset-panel.ts'
 import { SelectRow, type SelectItem } from './rows.tsx'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 
@@ -52,17 +52,17 @@ export function ModelRow(props: Omit<Parameters<typeof SelectRow>[0], 'items'>):
 }
 
 /**
- * Names the presets of ours that still run the official compaction. That happens
- * when the user's profile overrides a preset: the override replaces our rows,
- * and the switch above would do nothing without a word.
+ * Names the presets that run on our tools but not on our compaction, so that
+ * the switch above does not do nothing without a word.
  */
-export function CompactionPresetNote(props: { t: (key: BashPlusLocaleKey) => string }): ReactNode {
-  const status = useHostValue<PresetStatusListValue>(PRESET_STATUS_ENDPOINT)
-  const missed = (status?.presets ?? []).filter(preset => preset.source === 'ours' && !preset.ourCompaction)
-  if (missed.length === 0) return null
+export function CompactionPresetNote(props: { t: (key: BashPlusLocaleKey) => string; presets: readonly PresetStatusValue[] }): ReactNode {
+  const { t, presets } = props
+  const { fixable, other } = presetsWithoutOurCompaction(presets)
+  if (fixable.length + other.length === 0) return null
   return (
     <p className="tps-readOnly" role="status" data-testid="compaction-presets-missed">
-      {props.t('compactionPresetsMissed').replace('{presets}', () => missed.map(presetLabel).join(props.t('presetListSeparator')))}
+      {fixable.length === 0 ? null : presetNames(t, 'compactionPresetsMissed', fixable)}
+      {other.length === 0 ? null : presetNames(t, 'compactionPresetsUnmatched', other)}
     </p>
   )
 }

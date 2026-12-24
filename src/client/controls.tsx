@@ -1,6 +1,6 @@
 /**
  * The one set of controls every settings surface uses: button, icon button,
- * text field, select trigger, status dot, and a question asked in place.
+ * text field, select trigger, switch, status dot, and a question asked in place.
  *
  * They follow the host's settings pages: a control inside a card has a gray
  * fill and no border, because the card already draws one. Ours are 30px high
@@ -9,7 +9,7 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
+import { useLayoutEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref } from 'react'
 
 /** Error text mixes in label-primary: the host's token alone reaches only 3.7:1 in the dark theme. */
 export const ERROR_TEXT = 'color-mix(in srgb,var(--dsw-alias-state-error-primary) 70%,var(--dsw-alias-label-primary))'
@@ -46,10 +46,23 @@ textarea.tp-field{height:auto;padding:8px 12px;resize:vertical}
 .tp-dot[data-tone="ok"]{background:var(--dsw-alias-state-success-primary)}
 .tp-dot[data-tone="warn"]{background:var(--dsw-alias-state-warn-primary)}
 .tp-dot[data-tone="error"]{background:var(--dsw-alias-state-error-primary)}
+.tp-switch{position:relative;width:36px;height:20px;flex:none}
+.tp-switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
+.tp-switchTrack{position:absolute;inset:0;border-radius:999px;background:var(--dsw-alias-border-l3);transition:background .18s ease;pointer-events:none}
+.tp-row:hover .tp-switchTrack{background:var(--dsw-alias-border-l4)}
+.tp-switch input:checked+.tp-switchTrack{background:var(--dsw-alias-brand-primary)}
+.tp-row:hover .tp-switch input:checked+.tp-switchTrack{background:var(--dsw-alias-brand-primary)}
+.tp-switch input:focus-visible+.tp-switchTrack{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.tp-thumb{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:999px;background:var(--dsw-alias-switch-thumb);transition:transform .2s cubic-bezier(.34,1.3,.5,1),background .18s ease;transform-origin:left center;pointer-events:none}
+.tp-switch input:checked~.tp-thumb{transform:translateX(16px);transform-origin:right center;background:var(--dsw-alias-label-primary-foreground)}
+.tp-switch input:active:not(:disabled)~.tp-thumb{transform:scaleX(1.2)}
+.tp-switch input:checked:active:not(:disabled)~.tp-thumb{transform:translateX(16px) scaleX(1.2)}
+.tp-switch input:disabled{cursor:default}
+.tp-switch input:disabled~.tp-switchTrack,.tp-switch input:disabled~.tp-thumb{opacity:.45}
 .tp-confirmRest[hidden]{display:none}
 .tp-confirm{flex:1 1 100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
 .tp-confirmText{flex:1 1 240px;margin:0 8px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-@media (prefers-reduced-motion: reduce){.tp-button,.tp-selectTrigger,.tp-iconButton{transition:none}}
+@media (prefers-reduced-motion: reduce){.tp-button,.tp-selectTrigger,.tp-iconButton,.tp-switchTrack,.tp-thumb{transition:none}}
 `
 
 /**
@@ -64,6 +77,18 @@ export function ControlButton(props: {
 } & ButtonHTMLAttributes<HTMLButtonElement>): ReactNode {
   const { tone = 'default', buttonRef, className, ...rest } = props
   return <button ref={buttonRef} type="button" className={className === undefined ? 'tp-button' : 'tp-button ' + className} data-tone={tone} {...rest} />
+}
+
+/** An on/off switch. What it switches is named by the text around it (`aria-labelledby`) or by `aria-label`. */
+export function Switch(props: { checked: boolean; onChange: (checked: boolean) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'checked' | 'onChange'>): ReactNode {
+  const { onChange, ...rest } = props
+  return (
+    <span className="tp-switch">
+      <input type="checkbox" {...rest} onChange={event => onChange(event.target.checked)} />
+      <span className="tp-switchTrack" />
+      <span className="tp-thumb" />
+    </span>
+  )
 }
 
 export interface Question {

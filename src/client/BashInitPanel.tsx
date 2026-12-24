@@ -27,6 +27,7 @@ import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { ConfirmSwap, ControlButton, type Question } from './controls.tsx'
 import { useStylesheet } from './dom.ts'
+import { SettingsGroup } from './group.tsx'
 import { RowText, ToggleRow, type ToggleControl } from './rows.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
 
@@ -201,20 +202,17 @@ export function BashInitPanel(props: {
   })()
 
   const row = (
-    <section className="tps-group">
-      <h4 className="tps-groupTitle">{t('bashInitGroup')}</h4>
-      <div className="tps-card">
-        {enable !== undefined
-          ? <ToggleRow t={t} control={enable} disabled={disabled} onToggle={onToggle} onReset={onResetField} />
-          : null}
-        <div className="tp-row">
-          <RowText hint={statusText} problem={loadError !== null || status?.lastError !== undefined}>
-            <span className="tp-rowTitle">{t('bashInitRowTitle')}</span>
-          </RowText>
-          <ControlButton onClick={openDialog} disabled={status === null && loadError === null}>{t('bashInitEdit')}</ControlButton>
-        </div>
+    <SettingsGroup title={t('bashInitGroup')}>
+      {enable !== undefined
+        ? <ToggleRow t={t} control={enable} disabled={disabled} onToggle={onToggle} onReset={onResetField} />
+        : null}
+      <div className="tp-row">
+        <RowText hint={statusText} problem={loadError !== null || status?.lastError !== undefined}>
+          <span className="tp-rowTitle">{t('bashInitRowTitle')}</span>
+        </RowText>
+        <ControlButton onClick={openDialog} disabled={status === null && loadError === null}>{t('bashInitEdit')}</ControlButton>
       </div>
-    </section>
+    </SettingsGroup>
   )
 
   const question: Question | null = closeConfirm

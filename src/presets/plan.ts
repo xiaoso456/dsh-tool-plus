@@ -1,81 +1,103 @@
 /**
- * 动作判定：四个面板动作各自"能不能做、要不要做、做了变成什么"。**纯函数**。
+ * 一份预设现在怎么样，以及每个动作之后它该是什么样。**纯函数**，落盘由宿主的
+ * `ctx.configEditor.edit()` 做。
  *
- * 这一层存在的理由：真正落盘的是宿主自己的 `ctx.configEditor.edit()`，它**每次
- * 调用都会重写 profile 补丁文件**（哪怕内容一个字没变）。所以"是否值得写"必须
- * 在调用它**之前**判定，否则面板每点一次都会白改一次 mtime、白触发一轮 HMR 重载。
- *
- * - `upgrade`（最小更新）：只把仍挂着的官方冲突行翻成 `disabled: true`；
- * - `align`（对齐模板）：把生效的 plugins 整份换成所选模板声明的 plugins；
- * - `rebase`（跟随官方）：换成当前环境官方声明套上我们增量的结果；
- * - `revert`（恢复随包）：让宿主删掉 profile 补丁里那一行的 `config`，回落到随包声明。
- *   *对齐到自己的随包声明* 就是撤销覆盖，直接归约到它。
+ * 所有预设是同一条规则：**原预设 + 本插件的改动**。
+ * - 自带的两份：原预设是它们跟随的官方预设，改动见 `rebase.ts`；
+ * - 其他预设（别的插件带来的、用户自己写的）：原预设是它自己的声明，改动见 `adopt.ts`；
+ * - DSH 内置的预设不改，只能还原：旧版本的本插件改过它们。
  * @module @xiaoso/dsh-tool-plus/presets/plan
  */
 
-import type { PresetActionValue } from '../rpc/presets.ts'
-import { disableConflicts, mountedConflicts } from './conflicts.ts'
-import type { RebaseResult } from './rebase.ts'
+import type { PresetActionValue, PresetStatusValue } from '../rpc/presets.ts'
+import { adoptPlugins, mountsOurCompaction, officialParts, releasePlugins } from './adopt.ts'
+import { changesBetween } from './changes.ts'
+import { rebasePlugins } from './rebase.ts'
 import { isRowList, sameValue, type PresetRow } from './rows.ts'
+import { readStamp, stamp, type PresetConfig } from './stamp.ts'
 
-/** 判定所需的全部事实。`plugins` 类的值来自宿主配置，形状未知。 */
-export interface PresetPlanInput {
-  action: PresetActionValue
-  /** 这个 preset 是不是本插件声明的；别人的 preset 只修冲突行。 */
-  ours: boolean
-  /** 用户是否在 profile 层写过覆盖。 */
-  customized: boolean
-  /** 生效的 plugins。 */
-  plugins: unknown
-  /** 随包声明的 plugins。 */
-  bundled: unknown
-  /** `align` 的目标模板 plugins。 */
-  template?: unknown
-  /** `rebase` 的派生结果。 */
-  official?: RebaseResult
+/** 判定所需的全部事实。配置来自宿主，形状未知。 */
+export interface PresetFacts {
+  /** 是不是本插件自带的。 */
+  own: boolean
+  /** 是不是 DSH 内置的。 */
+  builtIn: boolean
+  /** 生效的配置。 */
+  current: PresetConfig
+  /** 声明它的包（或用户）写的原配置，不含 profile 覆盖。 */
+  declared: PresetConfig
+  /** 自带的：它跟随的官方预设声明的 plugins。 */
+  official?: unknown
 }
 
-/** 判定结果。 */
-export type PresetPlan =
-  /** 已经是想要的样子，不要写。 */
-  | { kind: 'noop' }
-  /** 做不了，原因给用户看。 */
-  | { kind: 'refused'; reason: string }
-  | { kind: 'revert' }
-  /** `rewrite` 作用在写入时重新读到的 plugins 上，所以不会盖掉判定之后发生的改动。 */
-  | { kind: 'rewrite'; rewrite: (current: unknown) => unknown; changes: string[] }
-
-const NOOP: PresetPlan = { kind: 'noop' }
-
-function refused(reason: string): PresetPlan {
-  return { kind: 'refused', reason }
+/** 面板要知道的、能从配置看出来的部分。 */
+export type PresetReading = Pick<PresetStatusValue, 'on' | 'official' | 'ourCompaction' | 'edited' | 'outdated' | 'changes'> & {
+  /** plugins 不是合法的行列表：不猜，也不改。 */
+  readable: boolean
+  /** 没有可换的东西时，开关对它没有意义。 */
+  replaceable: boolean
 }
 
-/** 整份换成 `next`；已经相同就不写。 */
-function replaceWith(next: PresetRow[], current: unknown): PresetPlan {
-  return sameValue(next, current) ? NOOP : { kind: 'rewrite', rewrite: () => next, changes: [] }
+export type PresetTransition = { ok: true; config: PresetConfig } | { ok: false; reason: string }
+
+/** 更新到最新版是什么样；推不出来时为空。 */
+function latestPlugins({ own, declared, official }: PresetFacts): readonly PresetRow[] | undefined {
+  const original = isRowList(declared.plugins) ? declared.plugins : undefined
+  if (!own) return original && adoptPlugins(original)
+  const derived = rebasePlugins(official)
+  // 官方预设不在或变了形状：退回随包的那份，它至少是完整的。
+  return derived.ok ? derived.plugins : original
 }
 
-export function planPresetAction(input: PresetPlanInput): PresetPlan {
-  const { action, ours, customized, plugins, bundled, template, official } = input
+/** 去掉指纹后的当前配置，以及里面有没有用户自己的改动。 */
+function readCurrent({ current, declared }: PresetFacts): { config: PresetConfig; edited: boolean } {
+  const { config, intact } = readStamp(current)
+  return { config, edited: !intact && !sameValue(config, declared) }
+}
 
-  if (action === 'upgrade') {
-    if (!isRowList(plugins)) return refused('the plugin list of this preset is not a readable row list')
-    const changes = mountedConflicts(plugins)
-    if (changes.length === 0) return NOOP
-    return { kind: 'rewrite', rewrite: current => (isRowList(current) ? disableConflicts(current).plugins : current), changes }
+export function readPreset(facts: PresetFacts): PresetReading {
+  const { config, edited } = readCurrent(facts)
+  const latest = latestPlugins(facts)
+  if (!isRowList(config.plugins)) {
+    return { readable: false, replaceable: false, on: false, official: [], ourCompaction: false, edited, outdated: facts.own && latest !== undefined, changes: [] }
+  }
+  const official = officialParts(config.plugins)
+  const original = isRowList(facts.declared.plugins) ? officialParts(facts.declared.plugins) : official
+  // 工具换了就算开着；只有原预设不带官方工具时才看压缩。
+  const decisive = original.some(part => part !== 'compaction') ? official.filter(part => part !== 'compaction') : official
+  const replaceable = original.length > 0
+  const on = facts.own || (replaceable && decisive.length === 0)
+  const changes = on && latest !== undefined ? changesBetween(config.plugins, latest) : []
+  return { readable: true, replaceable, on, official, ourCompaction: mountsOurCompaction(config.plugins), edited, outdated: changes.length > 0, changes }
+}
+
+/**
+ * 做完一个动作后这份预设的完整配置。
+ * - `sync`：只把官方的部分换成本插件的，用户的改动都留着；
+ * - `release`：换回去。没有用户改动时直接是原预设，有就逐行还原；
+ * - `update`：整份换成最新版，用户的改动不保留。
+ */
+export function planPresetAction(facts: PresetFacts, action: PresetActionValue): PresetTransition {
+  const { own, builtIn, declared } = facts
+  if (builtIn && action !== 'release') return { ok: false, reason: 'this preset is built into DSH and stays as it is; use one of the Tool Plus presets instead' }
+  if (action === 'update') {
+    const latest = latestPlugins(facts)
+    if (latest === undefined) return { ok: false, reason: 'the original of this preset has no readable plugin list' }
+    // 和声明一样就交回声明本身，宿主会删掉覆盖，以后直接跟着声明走。
+    return { ok: true, config: sameValue(latest, declared.plugins) ? declared : stamp({ ...declared, plugins: latest }) }
   }
 
-  if (!ours) return refused('only presets this plugin declares can be rewritten as a whole')
-
-  if (action === 'revert') return customized ? { kind: 'revert' } : NOOP
-
-  if (action === 'align') {
-    if (!isRowList(template)) return refused('the chosen template has no readable plugin list')
-    if (sameValue(template, bundled)) return customized ? { kind: 'revert' } : NOOP
-    return replaceWith(template, plugins)
+  const { config, edited } = readCurrent(facts)
+  if (action === 'release') {
+    if (own) return { ok: false, reason: 'this preset ships with the plugin; there is no other version of it to go back to' }
+    if (!edited) return { ok: true, config: declared }
   }
-
-  if (official === undefined) return refused('there is no official preset to follow')
-  return official.ok ? replaceWith(official.plugins, plugins) : refused(official.reason)
+  const { plugins } = config
+  if (!isRowList(plugins)) return { ok: false, reason: 'the plugin list of this preset is not a readable row list' }
+  if (action === 'release') {
+    return { ok: true, config: { ...config, plugins: releasePlugins(plugins, isRowList(declared.plugins) ? declared.plugins : []) } }
+  }
+  if (officialParts(plugins).length === 0) return { ok: true, config: facts.current }
+  const next = { ...config, plugins: adoptPlugins(plugins) }
+  return { ok: true, config: edited ? next : stamp(next) }
 }

@@ -7,7 +7,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import type { ToolPlusComparison, ToolPlusSelectOption } from '../config/fields.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
-import { ControlButton, CONTROLS_CSS, ERROR_TEXT, HINT_TEXT } from './controls.tsx'
+import { ControlButton, CONTROLS_CSS, ERROR_TEXT, HINT_TEXT, Switch } from './controls.tsx'
 import { useInputModality, useStylesheet } from './dom.ts'
 import { ClippedText, InfoTip, type TipTable } from './tooltip.tsx'
 import {
@@ -78,7 +78,7 @@ export interface ActionControl {
  * there by the shared `:last-child` rule.
  *
  * Sizes and colors follow the host's own settings pages: 14px titles, 12px
- * hints and its switch (36x20); the other controls are in `controls.tsx`. Hints
+ * hints; the controls are in `controls.tsx`. Hints
  * sit halfway between label-secondary and label-tertiary, clear of the title in
  * the dark theme and still above 4.5:1 in the light one.
  *
@@ -132,19 +132,6 @@ html:not([data-tp-pointer]) :is(.tp-row,.tp-orderItem,.tp-actionField):focus-wit
 .tp-orderItem[draggable="true"]:hover .tp-orderHandle,.tp-orderItem[data-dragged="true"] .tp-orderHandle{opacity:1}
 .tp-orderItem[draggable="true"]:hover .tp-orderIndex,.tp-orderItem[data-dragged="true"] .tp-orderIndex{opacity:0}
 .tp-orderMoves{flex:none;display:inline-flex}
-.tp-switch{position:relative;width:36px;height:20px;flex:none}
-.tp-switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
-.tp-switchTrack{position:absolute;inset:0;border-radius:999px;background:var(--dsw-alias-border-l3);transition:background .18s ease;pointer-events:none}
-.tp-row:hover .tp-switchTrack{background:var(--dsw-alias-border-l4)}
-.tp-switch input:checked+.tp-switchTrack{background:var(--dsw-alias-brand-primary)}
-.tp-row:hover .tp-switch input:checked+.tp-switchTrack{background:var(--dsw-alias-brand-primary)}
-.tp-switch input:focus-visible+.tp-switchTrack{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.tp-thumb{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:999px;background:var(--dsw-alias-switch-thumb);transition:transform .2s cubic-bezier(.34,1.3,.5,1),background .18s ease;transform-origin:left center;pointer-events:none}
-.tp-switch input:checked~.tp-thumb{transform:translateX(16px);transform-origin:right center;background:var(--dsw-alias-label-primary-foreground)}
-.tp-switch input:active:not(:disabled)~.tp-thumb{transform:scaleX(1.2)}
-.tp-switch input:checked:active:not(:disabled)~.tp-thumb{transform:translateX(16px) scaleX(1.2)}
-.tp-switch input:disabled{cursor:default}
-.tp-switch input:disabled~.tp-switchTrack,.tp-switch input:disabled~.tp-thumb{opacity:.45}
 .tp-actionField{display:flex;flex-direction:column;gap:6px;padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .tp-actionField:last-child{border-bottom:none}
 .tp-actionHead{display:flex;align-items:center;gap:16px}
@@ -161,7 +148,7 @@ html:not([data-tp-pointer]) :is(.tp-row,.tp-orderItem,.tp-actionField):focus-wit
 .tp-nativeDetail{display:flex;flex-direction:column;gap:4px}
 @keyframes tp-soft-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){
-  .tp-row,.tp-reset,.tp-reset::after,.tp-selectChevron,.tp-nativeChevron,.tp-switchTrack,.tp-thumb,.tp-infoBtn,.tp-orderLead>*{transition:none}
+  .tp-row,.tp-reset,.tp-reset::after,.tp-selectChevron,.tp-nativeChevron,.tp-infoBtn,.tp-orderLead>*{transition:none}
   .tp-rowDesc.tp-problem,.tp-actionResult{animation:none}
 }
 `
@@ -440,17 +427,12 @@ export function OrderRow(props: {
                   <IconChevronDownOutlineRegular />
                 </button>
               </span>
-              <span className="tp-switch">
-                <input
-                  type="checkbox"
-                  aria-labelledby={`${baseId}-${option.value}`}
-                  disabled={disabled || (active && on.length === 1)}
-                  checked={active}
-                  onChange={event => onEdit(control.field, event.target.checked ? [...on, option.value] : on.filter(item => item !== option.value))}
-                />
-                <span className="tp-switchTrack" />
-                <span className="tp-thumb" />
-              </span>
+              <Switch
+                aria-labelledby={`${baseId}-${option.value}`}
+                disabled={disabled || (active && on.length === 1)}
+                checked={active}
+                onChange={checked => onEdit(control.field, checked ? [...on, option.value] : on.filter(item => item !== option.value))}
+              />
             </li>
           )
         })}
@@ -476,18 +458,13 @@ export function ToggleRow(props: {
         <RowTitle t={t} labelKey={control.labelKey} tipKey={control.tipKey} id={titleId} />
         <RowBadges t={t} overridden={control.overridden} disabled={disabled} onReset={() => onReset(control.field)} />
       </RowText>
-      <span className="tp-switch">
-        <input
-          type="checkbox"
-          aria-labelledby={titleId}
-          aria-describedby={descId}
-          disabled={disabled}
-          checked={control.checked}
-          onChange={e => onToggle(control.field, e.target.checked)}
-        />
-        <span className="tp-switchTrack" />
-        <span className="tp-thumb" />
-      </span>
+      <Switch
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        disabled={disabled}
+        checked={control.checked}
+        onChange={checked => onToggle(control.field, checked)}
+      />
     </div>
   )
 }

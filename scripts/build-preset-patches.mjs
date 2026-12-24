@@ -20,7 +20,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
-import { COMPACTION_MODULES, DOC_ROW, FORCED_DISABLED_ROW_IDS, HOST_PLANE_ROW_IDS, OFFICIAL_BASE_OF, rebasePlugins } from '../src/presets/rebase.ts'
+import { COMPACTION_MODULES } from '../src/presets/adopt.ts'
+import { DOC_ROW, FORCED_DISABLED_ROW_IDS, HOST_PLANE_ROW_IDS, OFFICIAL_BASE_OF, rebasePlugins } from '../src/presets/rebase.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const baselineDir = join(root, 'presets', 'baseline')

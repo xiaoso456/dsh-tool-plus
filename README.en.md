@@ -72,7 +72,7 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
 
 ### Conversation compaction
 
-- **Optional, off by default**: turn it on under Settings → Tool Plus → Compaction, and this plugin's two presets compact conversations the Oh My Pi way instead of the official one
+- **Optional, off by default**: turn it on under Settings → Tool Plus → Compaction, and this plugin's two presets, plus any other preset you switched on, compact conversations the Oh My Pi way instead of the official one
   - Three methods, tried in order: handoff document, separate summary, moving old outputs out
   - Summaries are written in the background ahead of time and swapped in when needed
   - When a file is read several times, only the latest read is kept
@@ -92,7 +92,11 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
 | **Tool Plus 标准增强版** | official standard | everything in standard mode, with the file/shell toolset swapped for this plugin |
 | **Tool Plus PTC 增强版** | official PTC (Code Mode) | same, but composing multi-step operations through Code Mode's `run_code` |
 
-Once the plugin is installed, pick one from the preset list. To adjust them, go to Settings → Tool Plus → Presets: after an official upgrade, click "Follow the official preset"; to go back to the default, click "Revert to bundled".
+Once the plugin is installed, pick one from the preset list. When the official preset has an update, or you changed one of these two yourself, Settings → Tool Plus → Global → Presets shows an "Update" button that brings it to the latest version; you can view the changes first.
+
+**Other presets can use this plugin's tools too**, whether they come with another plugin or are your own (the ones built into DSH are left alone; use the two above instead): on the same page, unfold "Use this plugin's tools in other presets", switch one on and save. The shell, file and search tools and the compaction are replaced with this plugin's; everything else stays. Switching off restores the preset, and your own changes to it are kept.
+
+New sessions use a changed preset right away; sessions that are already open get it after a DSH restart.
 
 ### Settings
 
@@ -100,7 +104,7 @@ All under Settings → Tool Plus:
 
 - **Command panel** (Bash → Commands): lists every command bash can run and where it comes from; point each one at the plugin's built-in, the system program, or an executable you pick. Changes apply to the next shell
 - **Shell init** (Bash → Shell init): a script run each time a shell is created; edit, test-run or reset it
-- **Compaction**: whether this plugin takes over compaction, with which methods, and when. If you changed a preset in your configuration, this page asks you to click "Follow official" once
+- **Compaction**: whether this plugin takes over compaction, with which methods and when. If a preset still uses the official compaction, this page asks you to choose "Repair" under Presets
 
 ## Performance
 
@@ -112,7 +116,8 @@ Full tables, forecast chart and within-group comparisons: [Performance and compa
 
 - No standalone `pwsh` tool: shell work is handled by the more capable `bash`
 - **bash state**: by default each command gets its own shell and only the working directory follows `cd`; set `autoBackgroundMs` to `0` to share one persistent shell, where exported variables, aliases and shell functions carry over. The change applies immediately — the description the model sees is rewritten with it, no restart.
-- Presets showing "failed to load": the plugin is too old (0.1.19 or earlier), upgrade it; if the official presets changed after that, click "Follow the official preset" under Settings → Tool Plus → Presets to rebase them
+- Presets showing "failed to load": the plugin is too old (0.1.19 or earlier), upgrade it; if the official presets changed after that, click "Update" under Settings → Tool Plus → Global → Presets
+- `~/.dsh/.agent-presets` is where older versions of DSH kept presets; the current DSH no longer reads it. Before deleting it, check whether it holds presets you wrote yourself
 - Pointed a command at the wrong program in the command panel: change it back there, or delete `$DSH_HOME/tool-plus/commands.json` to return to the defaults
 
 **Safe rm sends deleted files to the system trash.** Where they land, and whether you can see them:

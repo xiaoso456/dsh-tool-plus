@@ -3,9 +3,8 @@
  * registered into the `settings.section` slot (nav id `tool-plus`). The page
  * renders one tab per tool or family of tools (Bash / Read / Write & Edit /
  * Search / …) plus a leading 全局 / Global tab — the plugin-level
- * container, holding two groups: 对话卡片 (the plugin-wide browser-card
- * switch) and 预设 (the agent-preset roster: status, difference summary and
- * the manual upgrade/reset actions); switching a tab shows that tool's configurable
+ * container, holding 对话卡片 (the plugin-wide browser-card switch) and the
+ * presets (`PresetPanel`); switching a tab shows that tool's configurable
  * fields, while tools without global settings show a placeholder. The
  * shared staged form over the `tool-plus` namespace lives at the page level,
  * so drafts survive switching without keeping hidden panels mounted — the
@@ -57,10 +56,13 @@ import { CompactionPresetNote, ModelRow } from './CompactionPanel.tsx'
 import { useToolForm, type ToolForm, type ToolSettingsValue } from './forms.ts'
 import { ControlButton, ERROR_TEXT } from './controls.tsx'
 import { prefersReducedMotion, useInert, useStylesheet } from './dom.ts'
+import { RowSlot, SettingsGroup } from './group.tsx'
 import { useRowStyles, NumberRow, OrderRow, RowText, SelectRow, ToggleRow, ActionRow, type FieldControl } from './rows.tsx'
 import { rmSafeStatusText } from './rm-safe-status-text.ts'
 import { nativeStatusShort, nativeStatusText } from './native-status-text.ts'
 import { PresetPanel } from './PresetPanel.tsx'
+import { presetFailureText } from './preset-panel.ts'
+import { usePresets, type PresetsForm } from './use-presets.ts'
 import { BashInitPanel } from './BashInitPanel.tsx'
 import { CommandPanel } from './CommandPanel.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
@@ -112,25 +114,7 @@ const CSS = `
 .tps-panel::-webkit-scrollbar-track{background:transparent}
 .tps-panel::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:999px;background-color:color-mix(in srgb, var(--dsw-alias-label-tertiary) 45%, transparent);background-clip:content-box}
 .tps-panel::-webkit-scrollbar-thumb:hover{background-color:color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, transparent)}
-.tps-rowSlot{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows .2s cubic-bezier(.22,1,.36,1),opacity .16s ease,visibility .2s}
-/* Collapsed rows keep their 1px separator transparent: a zero-height box still
-   paints its border, and three stacked collapsed slots showed up as a 3px line. */
-.tps-rowSlot[data-open="false"]{grid-template-rows:0fr;opacity:0;visibility:hidden}
-.tps-rowSlot[data-open="false"]>.tps-rowSlotInner{border-bottom-color:transparent}
-/* The 4px horizontal padding keeps the focused control's outline inside the
-   clipping box; the matching negative margin keeps every column exactly where
-   it was, so only the hairline runs 4px wider on each side. */
-.tps-rowSlotInner{min-width:0;min-height:0;overflow:hidden;padding:0 4px;margin:0 -4px;border-bottom:1px solid transparent;border-bottom-color:var(--dsw-alias-border-l1);transition:border-bottom-color .2s ease}
-.tps-rowSlot[data-last="true"]>.tps-rowSlotInner{border-bottom:none}
 .tps-subpanel{display:flex;flex-direction:column;gap:12px;min-width:0}
-.tps-group{display:flex;flex-direction:column}
-.tps-groupTitle{font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary);margin:0 0 4px}
-.tps-groupToggle{appearance:none;display:inline-flex;align-items:center;gap:6px;margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer;border-radius:4px}
-.tps-groupToggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.tps-groupChevron{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .2s cubic-bezier(.22,1,.36,1)}
-.tps-groupToggle[aria-expanded="false"] .tps-groupChevron{transform:rotate(-90deg)}
-.tps-groupChanged{margin-left:8px;font-size:12px;font-weight:400;color:var(--dsw-alias-label-secondary)}
-.tps-card{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-settings-card-fill);padding:0 14px}
 .tps-empty{padding:24px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}
 .tps-emptyTitle{margin:0;font-size:14px;font-weight:500;line-height:22px;color:var(--dsw-alias-label-primary)}
 .tps-emptyHint{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
@@ -163,7 +147,7 @@ const CSS = `
      have to be named here too or reduce-motion keeps animating the panel. */
   .tps-heading,.tps-intro,.tps-tabs,.tps-skeletonCard,
   .tps-panel,.tps-panel[data-exit="false"],.tps-panel[data-exit="true"]{animation:none}
-  .tps-tab,.tps-subtab,.tps-rowSlot{transition:none}
+  .tps-tab,.tps-subtab{transition:none}
 }
 `
 
@@ -186,8 +170,9 @@ const MIN_PAGE_HEIGHT = 240
 /** Outgoing panel's crossfade window; kept in step with `.tps-panel[data-exit="true"]`. */
 const PANEL_FADE_MS = 150
 
-/** sessionStorage slot for the page's unsaved draft (one page, one draft). */
+/** sessionStorage slots for what is unsaved on the page: the settings, and the preset switches. */
 const DRAFT_KEY = 'dsh-tool-plus:settings-draft'
+const PRESET_DRAFT_KEY = 'dsh-tool-plus:preset-draft'
 
 /**
  * 一条 2px 下划线跟着选中的页签滑动。
@@ -325,32 +310,8 @@ function FieldRow(props: {
 }
 
 /**
- * One field row, in the slot that owns its separator and its height.
- *
- * Conditional fields stay mounted and collapse to zero height instead of
- * vanishing, so showing or hiding a field (a strategy switch, a master toggle)
- * eases the card to its new height instead of cutting 36px out of the layout.
- * A collapsed slot is `inert`: its controls are neither focusable nor read out.
- */
-function RowSlot(props: { open: boolean; last: boolean; children: ReactNode }): ReactNode {
-  const { open, last, children } = props
-  const slotRef = useRef<HTMLDivElement | null>(null)
-  useInert(slotRef, !open)
-  return (
-    <div
-      ref={slotRef}
-      className="tps-rowSlot"
-      data-open={open ? 'true' : 'false'}
-      data-last={last ? 'true' : undefined}
-    >
-      <div className="tps-rowSlotInner">{children}</div>
-    </div>
-  )
-}
-
-/**
- * A heading and its card. A folded group shows only the heading and how many of
- * its settings were changed; a value that keeps the page from being saved opens it.
+ * The rows of one group of fields. A folded group shows only the heading and how
+ * many of its settings were changed; a value that keeps the page from being saved opens it.
  */
 function FieldGroup(props: {
   t: (key: BashPlusLocaleKey) => string
@@ -361,29 +322,17 @@ function FieldGroup(props: {
 }): ReactNode {
   const { t, title, folds, controls, children } = props
   const [unfolded, setUnfolded] = useState(false)
-  if (!folds) {
-    return (
-      <section className="tps-group">
-        <h4 className="tps-groupTitle">{title}</h4>
-        <div className="tps-card">{children}</div>
-      </section>
-    )
-  }
   const open = unfolded || controls.some(control => control.kind === 'number' && control.invalid)
   const changed = controls.filter(control => control.overridden).length
   return (
-    <section className="tps-group">
-      <h4 className="tps-groupTitle">
-        <button type="button" className="tps-groupToggle" aria-expanded={open} onClick={() => setUnfolded(!open)}>
-          {title}
-          <IconChevronDownOutlineRegular className="tps-groupChevron" />
-        </button>
-        {!open && changed > 0 ? <span className="tps-groupChanged">{t('groupChanged').replace('{count}', String(changed))}</span> : null}
-      </h4>
-      <RowSlot open={open} last>
-        <div className="tps-card">{children}</div>
-      </RowSlot>
-    </section>
+    <SettingsGroup
+      title={title}
+      fold={folds
+        ? { open, onToggle: () => setUnfolded(!open), note: changed === 0 ? undefined : t('groupChanged').replace('{count}', String(changed)) }
+        : undefined}
+    >
+      {children}
+    </SettingsGroup>
   )
 }
 
@@ -394,7 +343,7 @@ function FieldGroup(props: {
  * A field whose visibility condition is unmet stays mounted but collapsed, so
  * showing or hiding it eases the card to its new height. `action` fields
  * render their own button row (host RPC via the caller's `run`). The 全局 tab
- * appends its preset group (roster/status/actions) after the field groups.
+ * appends the presets after the field groups.
  */
 function ToolTabPanel(props: {
   tab: ToolPlusTab
@@ -402,6 +351,7 @@ function ToolTabPanel(props: {
   tabsId: string
   t: (key: BashPlusLocaleKey) => string
   form: ToolForm
+  presets: PresetsForm
   writable: boolean
   openSelect: string | null
   onOpenChange: (field: string | null) => void
@@ -410,11 +360,12 @@ function ToolTabPanel(props: {
   runAction: (field: ToolPlusField) => void
   bashSubtab: BashSubtab
   onOpenCommands: () => void
+  onNotice: (text: string, ok: boolean) => void
 }): ReactNode {
-  const { tab, tabsId, t, form, writable, openSelect, onOpenChange, actionState, actionResults, runAction, bashSubtab, onOpenCommands } = props
+  const { tab, tabsId, t, form, presets, writable, openSelect, onOpenChange, actionState, actionResults, runAction, bashSubtab, onOpenCommands, onNotice } = props
   // Controls stay put but stop accepting input while a save is in flight: an
   // edit made mid-save would otherwise race the write it is not part of.
-  const disabled = !writable || form.shell.saving
+  const disabled = !writable || form.shell.saving || presets.busy
   const commandsView = tab.id === 'bash' && bashSubtab === 'commands'
   if (tab.fields.length === 0) {
     return (
@@ -456,24 +407,21 @@ function ToolTabPanel(props: {
 
   const content = (
     <>
-      {tab.id === 'compaction' && controlValue(form, 'compactionEnabled') === true ? <CompactionPresetNote t={t} /> : null}
+      {tab.id === 'compaction' && controlValue(form, 'compactionEnabled') === true ? <CompactionPresetNote t={t} presets={presets.list?.presets ?? []} /> : null}
       {commandsView ? (
         <>
           {/* 命令页不写这套设置表单：先说明保存条为什么在这里无事可做，
               以及命令的改动写到哪里去。说明放页面里而不是保存条里，避免
               两种文案换行高度不同让底栏跳。 */}
           <p className="tps-pageNote">{t('commandsPageNote')}</p>
-          <section className="tps-group">
-            <h4 className="tps-groupTitle">{t('cmdTitle')}</h4>
-            <div className="tps-card">
-              <div className="tp-actionField">
-                <div className="tp-actionHead">
-                  <RowText hint={t('cmdIntro')}><span className="tp-rowTitle">{t('cmdPanelTitle')}</span></RowText>
-                  <ControlButton disabled={!writable} onClick={onOpenCommands}>{t('cmdOpenPanel')}</ControlButton>
-                </div>
+          <SettingsGroup title={t('cmdTitle')}>
+            <div className="tp-actionField">
+              <div className="tp-actionHead">
+                <RowText hint={t('cmdIntro')}><span className="tp-rowTitle">{t('cmdPanelTitle')}</span></RowText>
+                <ControlButton disabled={!writable} onClick={onOpenCommands}>{t('cmdOpenPanel')}</ControlButton>
               </div>
             </div>
-          </section>
+          </SettingsGroup>
         </>
       ) : groups.map((group) => {
         const lastOpen = lastOpenOf(group.fields)
@@ -513,13 +461,11 @@ function ToolTabPanel(props: {
           </FieldGroup>
         )
       })}
-      {/* 「全局」tab 的第二个分组：预设清单。它不进表单（没有设置键），自带
-          RPC 状态与动作，所以在这里单独挂，而不是在字段表里插一个假字段。 */}
       {tab.id === 'bash' && bashSubtab === 'behavior'
         ? (
           <BashInitPanel
             t={t}
-            disabled={!writable || form.shell.saving}
+            disabled={disabled}
             enable={bashInit?.kind === 'boolean' ? bashInit : undefined}
             onToggle={form.edit}
             onResetField={form.resetField}
@@ -527,7 +473,8 @@ function ToolTabPanel(props: {
         )
         : null}
       {tab.id === 'web' ? <NativeStatusPanel t={t} /> : null}
-      {tab.id === 'web' ? <PresetPanel t={t} /> : null}
+      {/* 预设没有设置键，不在字段表里；它的开关由页面级的 usePresets 暂存，和表单一起保存。 */}
+      {tab.id === 'web' ? <PresetPanel t={t} form={presets} disabled={disabled} onNotice={onNotice} /> : null}
     </>
   )
 
@@ -652,47 +599,44 @@ function NativeStatusPanel(props: { t: (key: BashPlusLocaleKey) => string }): Re
   const tone = state?.tone ?? 'pending'
 
   return (
-    <section className="tps-group">
-      <h4 className="tps-groupTitle">{t('nativeStatus')}</h4>
-      <div className="tps-card">
-        <div className="tp-actionField">
-          <div className="tp-actionHead">
-            <button
-              type="button"
-              className="tp-nativeSummary"
-              aria-expanded={open}
-              aria-label={state !== null ? `${t('nativeStatus')} ${state.short}` : t('nativeStatus')}
-              onClick={() => setOpen(value => !value)}
-              data-testid="native-status-toggle"
-            >
+    <SettingsGroup title={t('nativeStatus')}>
+      <div className="tp-actionField">
+        <div className="tp-actionHead">
+          <button
+            type="button"
+            className="tp-nativeSummary"
+            aria-expanded={open}
+            aria-label={state !== null ? `${t('nativeStatus')} ${state.short}` : t('nativeStatus')}
+            onClick={() => setOpen(value => !value)}
+            data-testid="native-status-toggle"
+          >
+            {state !== null
+              ? (
+                <span className="tp-nativeState" role="status" data-state={tone}>
+                  {state.short}
+                </span>
+              )
+              : null}
+            <IconChevronDownOutlineRegular className="tp-nativeChevron" />
+          </button>
+          <ControlButton onClick={() => { void refresh() }}>{t('nativeStatusRefresh')}</ControlButton>
+        </div>
+        {open
+          ? (
+            <div className="tp-nativeDetail">
+              <p className="tps-pageNote">{t('nativeStatusHint')}</p>
               {state !== null
                 ? (
-                  <span className="tp-nativeState" role="status" data-state={tone}>
-                    {state.short}
-                  </span>
+                  <p className="tp-actionResult" data-state={tone}>
+                    {state.detail}
+                  </p>
                 )
                 : null}
-              <IconChevronDownOutlineRegular className="tp-nativeChevron" />
-            </button>
-            <ControlButton onClick={() => { void refresh() }}>{t('nativeStatusRefresh')}</ControlButton>
-          </div>
-          {open
-            ? (
-              <div className="tp-nativeDetail">
-                <p className="tps-pageNote">{t('nativeStatusHint')}</p>
-                {state !== null
-                  ? (
-                    <p className="tp-actionResult" data-state={tone}>
-                      {state.detail}
-                    </p>
-                  )
-                  : null}
-              </div>
-            )
-            : null}
-        </div>
+            </div>
+          )
+          : null}
       </div>
-    </section>
+    </SettingsGroup>
   )
 }
 
@@ -711,6 +655,7 @@ function ToolPanel(props: {
   exiting: boolean
   t: (key: BashPlusLocaleKey) => string
   form: ToolForm
+  presets: PresetsForm
   writable: boolean
   openSelect: string | null
   onOpenChange: (field: string | null) => void
@@ -719,6 +664,7 @@ function ToolPanel(props: {
   runAction: (field: ToolPlusField) => void
   bashSubtab: BashSubtab
   onOpenCommands: () => void
+  onNotice: (text: string, ok: boolean) => void
   scrollMemory: { current: Record<string, number> }
 }): ReactNode {
   const { tab, tabsId, exiting, scrollMemory, ...rest } = props
@@ -750,6 +696,7 @@ function ToolPanel(props: {
 export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   const { t, form: configForm } = props
   const form = useToolForm(configForm, ALL_FIELDS, DRAFT_KEY)
+  const presets = usePresets(PRESET_DRAFT_KEY)
   const sectionRef = useRef<HTMLDivElement | null>(null)
   const tabsId = useRef(`tps-${Math.random().toString(36).slice(2, 8)}`)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
@@ -778,12 +725,19 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   // Bash 子页：行为 / 输出 / 命令。命令页是独立面板，不参与暂存表单。
   const [bashSubtab, setBashSubtab] = useState<BashSubtab>('behavior')
 
-  // Save, then announce it. When the rmSafe switch actually changed and is now
+  // Presets first: saving the settings reloads the plugin, and its endpoints with it.
+  // Then announce the outcome. When the rmSafe switch actually changed and is now
   // on, the banner reports the injection check instead (query = ensure +
   // verify); turning it off, a failed save, or an unchanged save stays quiet.
   const handleSave = useCallback(async () => {
+    const presetsMoved = presets.dirty
+    const failed = await presets.save()
     const before = Boolean(configForm.getSnapshot().value?.rmSafe ?? true)
     const saved = await form.save()
+    if (failed.length > 0) {
+      showToast(failed.map(({ preset, reason }) => presetFailureText(t, preset, reason)).join('\n'), false)
+      return
+    }
     if (!saved) return
     const after = Boolean(configForm.getSnapshot().value?.rmSafe ?? true)
     if (before !== after && after) {
@@ -801,8 +755,8 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
         // RPC unavailable (non-web deployment): fall through to the save notice.
       }
     }
-    showToast(t('saved'), true)
-  }, [configForm, form, t, showToast])
+    showToast(t(presetsMoved ? 'presetSaved' : 'saved'), true)
+  }, [configForm, form, presets, t, showToast])
 
   // A draft parked against an older document cannot be replayed safely; say so
   // once instead of restoring text that would overwrite newer values.
@@ -901,7 +855,8 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   }, [])
 
   const writable = form.shell.writable
-  const blocked = !form.shell.dirty || form.shell.invalid || form.shell.saving
+  const dirty = form.shell.dirty || presets.dirty
+  const saving = form.shell.saving || presets.busy
 
   // Loading and unavailable get a real state instead of an empty page: a blank
   // section reads as "nothing to configure", which is not what happened.
@@ -1006,6 +961,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
               exiting
               t={t}
               form={form}
+              presets={presets}
               writable={writable}
               openSelect={openSelect}
               onOpenChange={setOpenSelect}
@@ -1014,6 +970,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
               runAction={runAction}
               bashSubtab={bashSubtab}
               onOpenCommands={() => setCommandDialogOpen(true)}
+              onNotice={showToast}
               scrollMemory={panelScroll}
             />
           )
@@ -1027,6 +984,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
               exiting={false}
               t={t}
               form={form}
+              presets={presets}
               writable={writable}
               openSelect={openSelect}
               onOpenChange={setOpenSelect}
@@ -1035,6 +993,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
               runAction={runAction}
               bashSubtab={bashSubtab}
               onOpenCommands={() => setCommandDialogOpen(true)}
+              onNotice={showToast}
               scrollMemory={panelScroll}
             />
           )
@@ -1050,12 +1009,12 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
         {form.shell.failed
           ? <p className="tps-failed" role="status">{t('saveFailed')}</p>
           : <span className="tps-applies">{t('appliesTo')}</span>}
-        {!form.shell.failed && form.shell.dirty
+        {!form.shell.failed && dirty
           ? <span role="status"><Tag tone="info">{t('unsaved')}</Tag></span>
           : null}
-        <ControlButton disabled={!form.shell.dirty || form.shell.saving} onClick={form.discard}>{t('discard')}</ControlButton>
-        <ControlButton tone="primary" className="tps-save" disabled={blocked} onClick={() => void handleSave()}>
-          {form.shell.saving ? t('saving') : t('save')}
+        <ControlButton disabled={!dirty || saving} onClick={() => { form.discard(); presets.discard() }}>{t('discard')}</ControlButton>
+        <ControlButton tone="primary" className="tps-save" disabled={!dirty || form.shell.invalid || saving} onClick={() => void handleSave()}>
+          {saving && dirty ? t('saving') : t('save')}
         </ControlButton>
       </div>
       {commandDialogOpen
