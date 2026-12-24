@@ -153,7 +153,9 @@ const FIELDS = [
   { name: 'rmSafe', kind: 'boolean', default: true, labelKey: 'rmSafe', hintKey: 'rmSafeHint', group: 'behavior', tool: 'bash' },
   { name: 'useShellCommandWrapper', kind: 'boolean', default: false, labelKey: 'useShellCommandWrapper', hintKey: 'useShellCommandWrapperHint', group: 'behavior', tool: 'bash' },
   // Bash: timing & backgrounding
-  { name: 'autoBackgroundMs', kind: 'number', default: 60_000, labelKey: 'autoBackgroundMs', hintKey: 'autoBackgroundMsHint', group: 'timing', tool: 'bash' },
+  // Upstream waits 60s. Stay well below 120s: that is run_code's default limit, and a command still in the
+  // foreground when it is reached is killed instead of moved to the background.
+  { name: 'autoBackgroundMs', kind: 'number', default: 90_000, labelKey: 'autoBackgroundMs', hintKey: 'autoBackgroundMsHint', group: 'timing', tool: 'bash' },
   { name: 'defaultTimeoutMs', kind: 'number', default: 3_600_000, labelKey: 'defaultTimeoutMs', hintKey: 'defaultTimeoutMsHint', group: 'timing', tool: 'bash' },
   { name: 'maxTimeoutMs', kind: 'number', default: 3_600_000, labelKey: 'maxTimeoutMs', hintKey: 'maxTimeoutMsHint', group: 'timing', tool: 'bash' },
   { name: 'maxBackgroundJobs', kind: 'number', default: 15, labelKey: 'maxBackgroundJobs', hintKey: 'maxBackgroundJobsHint', group: 'timing', tool: 'bash' },
