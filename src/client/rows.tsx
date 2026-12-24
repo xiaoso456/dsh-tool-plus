@@ -1,14 +1,14 @@
 /**
- * Shared settings-row controls for the tool-plus settings surfaces: number
- * input, select pill, and toggle switch rows, styled against the app's
- * `--dsw-alias-*` design tokens. Extracted from the Bash card so the Plugins
- * card and the Tool Plus settings section render identical controls.
+ * The rows of the settings page: a title and a hint on the left, one control
+ * (switch, number, select, ordered list or button) on the right.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useId, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { ToolPlusComparison, ToolPlusSelectOption } from '../config/fields.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
+import { ControlButton, CONTROLS_CSS, ERROR_TEXT, HINT_TEXT } from './controls.tsx'
+import { useInputModality, useStylesheet } from './dom.ts'
 import { ClippedText, InfoTip, type TipTable } from './tooltip.tsx'
 import {
   IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconDragHandleOutlineRegular, Menu, type MenuEntry,
@@ -66,7 +66,7 @@ export interface ActionControl {
 }
 
 /**
- * Shared row control CSS, keyed by `data-plugin-css` and injected once.
+ * Row styles.
  *
  * Geometry: a row is two lines of text and one control, and it keeps that
  * height. The hint stays on one line and shows the rest on hover; "已覆盖 /
@@ -78,11 +78,9 @@ export interface ActionControl {
  * there by the shared `:last-child` rule.
  *
  * Sizes and colors follow the host's own settings pages: 14px titles, 12px
- * hints, its switch (36x20) and the borders of its text box. Hints sit halfway
- * between label-secondary and label-tertiary, clear of the title in the dark
- * theme and still above 4.5:1 in the light one. Error text mixes in
- * label-primary for the same reason (the host's error token alone reaches only
- * 3.68:1 in the dark).
+ * hints and its switch (36x20); the other controls are in `controls.tsx`. Hints
+ * sit halfway between label-secondary and label-tertiary, clear of the title in
+ * the dark theme and still above 4.5:1 in the light one.
  *
  * Motion discipline: every moving control animates transform/opacity only
  * (GPU-composited); color transitions fire on hover/focus state changes
@@ -90,7 +88,7 @@ export interface ActionControl {
  * `--dsw-alias-*` host tokens (or color-mix of them), so light/dark themes
  * adapt automatically.
  */
-export const SETTINGS_ROWS_CSS = `
+const ROWS_CSS = `
 .tp-row{display:flex;align-items:center;gap:16px;padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l1);transition:background .16s ease}
 .tp-row:last-child{border-bottom:none}
 .tp-rowText{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -100,38 +98,21 @@ export const SETTINGS_ROWS_CSS = `
 .tp-infoBtn{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:0;background:none;color:var(--dsw-alias-label-tertiary);cursor:help;border-radius:50%;flex:none;transition:color .16s ease}
 .tp-infoBtn:hover,.tp-infoBtn:focus-visible{color:var(--dsw-alias-label-primary)}
 .tp-infoBtn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
-.tp-rowDesc{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:400;line-height:18px;color:color-mix(in srgb,var(--dsw-alias-label-secondary),var(--dsw-alias-label-tertiary))}
+.tp-rowDesc{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:400;line-height:18px;color:${HINT_TEXT}}
 html:not([data-tp-pointer]) :is(.tp-row,.tp-orderItem,.tp-actionField):focus-within .tp-rowDesc{white-space:normal}
 @media (hover: none){.tp-rowDesc{white-space:normal}}
 .tp-srOnly{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .tp-badges{flex:none;display:inline-flex;align-items:center;gap:8px;margin-left:4px;white-space:nowrap}
 .tp-badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.tp-badge::before{content:'';flex:none;width:5px;height:5px;border-radius:999px;background:var(--dsw-alias-state-business-primary)}
 .tp-reset{position:relative;border:none;background:none;padding:1px 0;font:inherit;font-size:11px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:color .16s ease}
 .tp-reset::after{content:'';position:absolute;left:0;right:0;bottom:0;height:1px;border-radius:1px;background:currentColor;opacity:0;transform:scaleX(.6);transform-origin:left center;transition:opacity .16s ease,transform .2s cubic-bezier(.22,1,.36,1)}
 .tp-reset:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
 .tp-reset:hover:not(:disabled)::after{opacity:.6;transform:scaleX(1)}
 .tp-reset:disabled{cursor:default}
 .tp-reset:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:2px}
-.tp-input{flex:none;width:104px;height:30px;padding:0 10px;border:1px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-1);font:inherit;font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);box-sizing:border-box;transition:border-color .16s ease}
-.tp-input::placeholder{color:var(--dsw-alias-label-secondary);opacity:1}
-.tp-input:hover:not(:disabled):not(:focus-visible){border-color:var(--dsw-alias-label-tertiary)}
-.tp-input:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px;border-color:var(--dsw-alias-label-secondary)}
-/* 文本框在 Chrome 里始终算 :focus-visible（因为它能打字），所以鼠标点进来也会
-   画上键盘用的外圈。按最后一次输入方式区分：鼠标进来的只留边框，键盘 Tab 进来
-   的照旧给完整焦点环。 */
-html[data-tp-pointer] .tp-input:focus-visible,
-html[data-tp-pointer] .tp-input.tp-invalid:focus-visible{outline:none}
-.tp-input:disabled{color:var(--dsw-alias-label-secondary);cursor:default}
-.tp-input.tp-invalid{border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary))}
-.tp-input.tp-invalid:focus-visible{outline-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary))}
-.tp-invalidText{color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary));animation:tp-soft-in .18s ease both}
-.tp-selectAnchor{display:inline-flex;flex-shrink:0}
-.tp-selectTrigger{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 10px 0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-module-platform);font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer;flex-shrink:0;transition:background .16s ease,border-color .16s ease,transform .1s ease}
-.tp-selectTrigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l4)}
-.tp-selectTrigger:active:not(:disabled){transform:scale(.97)}
-.tp-selectTrigger:disabled{opacity:.55;cursor:default}
-.tp-selectTrigger:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.tp-numberField{flex:none;width:104px;font-variant-numeric:tabular-nums}
+.tp-rowDesc.tp-problem{color:${ERROR_TEXT};animation:tp-soft-in .18s ease both}
+.tp-selectAnchor{display:inline-flex;flex:none}
 .tp-selectValue{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tp-selectChevron{flex:none;color:var(--dsw-alias-label-tertiary);display:inline-flex;transition:transform .2s cubic-bezier(.22,1,.36,1)}
 .tp-selectTrigger[aria-expanded="true"] .tp-selectChevron{transform:rotate(180deg)}
@@ -139,7 +120,7 @@ html[data-tp-pointer] .tp-input.tp-invalid:focus-visible{outline:none}
 .tp-orderList{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-direction:column}
 /* The options sit straight in the settings card: indented under their title,
    their switches in the same column as every other switch of the card. */
-.tp-orderItem{display:flex;align-items:center;gap:12px;margin:0 -4px;padding:6px 4px;border-radius:6px}
+.tp-orderItem{display:flex;align-items:center;gap:12px;margin:0 -4px;padding:6px 4px;border-radius:8px}
 .tp-orderItem[data-active="false"] .tp-rowText{opacity:.6}
 .tp-orderItem[data-dragged="true"]{background:var(--dsw-alias-interactive-bg-hover)}
 /* One slot for the position and the grip that replaces it under the pointer. */
@@ -151,10 +132,6 @@ html[data-tp-pointer] .tp-input.tp-invalid:focus-visible{outline:none}
 .tp-orderItem[draggable="true"]:hover .tp-orderHandle,.tp-orderItem[data-dragged="true"] .tp-orderHandle{opacity:1}
 .tp-orderItem[draggable="true"]:hover .tp-orderIndex,.tp-orderItem[data-dragged="true"] .tp-orderIndex{opacity:0}
 .tp-orderMoves{flex:none;display:inline-flex}
-.tp-orderMove{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background .16s ease,color .16s ease}
-.tp-orderMove:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.tp-orderMove:disabled{opacity:.3;cursor:default}
-.tp-orderMove:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 .tp-switch{position:relative;width:36px;height:20px;flex:none}
 .tp-switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
 .tp-switchTrack{position:absolute;inset:0;border-radius:999px;background:var(--dsw-alias-border-l3);transition:background .18s ease;pointer-events:none}
@@ -171,78 +148,29 @@ html[data-tp-pointer] .tp-input.tp-invalid:focus-visible{outline:none}
 .tp-actionField{display:flex;flex-direction:column;gap:6px;padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .tp-actionField:last-child{border-bottom:none}
 .tp-actionHead{display:flex;align-items:center;gap:16px}
-.tp-actionButton{appearance:none;flex:none;border:.5px solid var(--dsw-alias-border-l3);border-radius:8px;background:transparent;padding:4px 12px;font:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;transition:background .16s ease,border-color .16s ease,transform .1s ease}
-.tp-actionButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
-.tp-actionButton:active:not(:disabled){transform:scale(.97)}
-.tp-actionButton:disabled{opacity:.55;cursor:default}
-.tp-actionButton:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 .tp-actionResult{margin:0;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;animation:tp-soft-in .22s cubic-bezier(.22,1,.36,1) both}
 .tp-actionResult[data-state="ok"]{color:var(--dsw-alias-label-secondary)}
-.tp-actionResult[data-state="error"]{color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary))}
+.tp-actionResult[data-state="error"]{color:${ERROR_TEXT}}
 .tp-nativeSummary{appearance:none;flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:0;border:0;background:transparent;font:inherit;color:inherit;text-align:left;cursor:pointer;border-radius:4px}
 .tp-nativeSummary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .tp-nativeState{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary)}
 .tp-nativeState[data-state="pending"]{color:var(--dsw-alias-label-secondary)}
-.tp-nativeState[data-state="error"]{color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary))}
+.tp-nativeState[data-state="error"]{color:${ERROR_TEXT}}
 .tp-nativeChevron{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary);transition:transform .2s cubic-bezier(.22,1,.36,1)}
 .tp-nativeSummary[aria-expanded="true"] .tp-nativeChevron{transform:rotate(180deg)}
 .tp-nativeDetail{display:flex;flex-direction:column;gap:4px}
 @keyframes tp-soft-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){
-  .tp-row,.tp-reset,.tp-reset::after,.tp-input,.tp-selectTrigger,.tp-selectChevron,.tp-nativeChevron,.tp-switchTrack,.tp-thumb,.tp-actionButton,.tp-infoBtn,.tp-orderMove,.tp-orderLead>*{transition:none}
-  .tp-invalidText,.tp-actionResult{animation:none}
+  .tp-row,.tp-reset,.tp-reset::after,.tp-selectChevron,.tp-nativeChevron,.tp-switchTrack,.tp-thumb,.tp-infoBtn,.tp-orderLead>*{transition:none}
+  .tp-rowDesc.tp-problem,.tp-actionResult{animation:none}
 }
 `
 
-/** Inject the shared row stylesheet once per page. */
-let rowsCssInjected = false
-/**
- * 记住最后一次是鼠标还是键盘在操作，挂在 `<html data-tp-pointer>` 上。
- *
- * 光靠 `:focus-visible` 区分不了：文本框在 Chrome 里永远算 focus-visible，
- * 鼠标点进去也会画键盘用的焦点环（蓝圈套灰边那种双层框）。这里只记意图，样式
- * 仍在 CSS 里决定，键位用户拿到的焦点环不变。
- */
-/**
- * 把 `inert` 当 DOM 属性写进去。
- *
- * React 19 才认识 `inert` 属性；18 上给布尔值会被静默丢弃，于是折叠起来的行、
- * 收起的面板仍然能用 Tab 走进去。写属性对两个版本都一样。
- */
-export function useInert(ref: RefObject<HTMLElement | null>, inert: boolean): void {
-  useLayoutEffect(() => {
-    if (ref.current !== null) ref.current.inert = inert
-  }, [ref, inert])
-}
-
-export function installFocusModality(): void {
-  if (typeof document === 'undefined' || focusModalityInstalled) return
-  focusModalityInstalled = true
-  const root = document.documentElement
-  const onPointer = (): void => { root.dataset.tpPointer = '' }
-  const onKey = (event: KeyboardEvent): void => {
-    // 只有能移动焦点的键才算「切回键盘」；在框里打字、用方向键挪光标都不算。
-    const inText = event.target instanceof HTMLTextAreaElement || (event.target instanceof HTMLInputElement && event.target.type === 'text')
-    if (event.key === 'Tab' || event.key === 'Escape' || (event.key.startsWith('Arrow') && !inText)) delete root.dataset.tpPointer
-  }
-  document.addEventListener('pointerdown', onPointer, true)
-  document.addEventListener('keydown', onKey, true)
-}
-
-/** 输入方式监听只装一次（多个注入点都会调）。 */
-let focusModalityInstalled = false
-
-export function injectSettingsRowsCss(): void {
-  if (rowsCssInjected || typeof document === 'undefined') return
-  rowsCssInjected = true
-  installFocusModality()
-  const id = 'tool-plus-rows'
-  if (document.querySelector('style[data-plugin-css="' + id + '"]') !== null) return
-  const tag = document.createElement('style')
-  tag.dataset.plugin = '@xiaoso/dsh-tool-plus'
-  tag.dataset.pluginCss = id
-  tag.textContent = SETTINGS_ROWS_CSS
-  document.head.appendChild(tag)
+/** The styles of rows and controls; the settings page puts them in place for everything on it. */
+export function useRowStyles(): void {
+  useStylesheet('tool-plus-controls', CONTROLS_CSS)
+  useStylesheet('tool-plus-rows', ROWS_CSS)
+  useInputModality()
 }
 
 /**
@@ -262,7 +190,7 @@ export function RowText(props: {
   return (
     <div className="tp-rowText">
       <span className="tp-rowTitleLine">{children}</span>
-      {hint === undefined ? null : <ClippedText id={hintId} className={'tp-rowDesc' + (problem ? ' tp-invalidText' : '')} text={hint} />}
+      {hint === undefined ? null : <ClippedText id={hintId} className={'tp-rowDesc' + (problem ? ' tp-problem' : '')} text={hint} />}
     </div>
   )
 }
@@ -278,7 +206,7 @@ function RowBadges(props: {
   if (!overridden) return null
   return (
     <span className="tp-badges">
-      <span className="tp-badge">{t('overridden')}</span>
+      <span className="tp-badge"><span className="tp-dot" data-tone="info" />{t('overridden')}</span>
       <button type="button" className="tp-reset" disabled={disabled} onClick={onReset}>
         {t('reset')}
       </button>
@@ -348,7 +276,7 @@ export function NumberRow(props: {
         inputMode="decimal"
         autoComplete="off"
         spellCheck={false}
-        className={'tp-input' + (control.invalid ? ' tp-invalid' : '')}
+        className="tp-field tp-numberField"
         disabled={disabled}
         value={control.text}
         placeholder={control.placeholder}
@@ -368,7 +296,7 @@ export type SelectItem =
 /** A selector with more entries than this gets a search box. */
 const SEARCH_FROM_ITEMS = 12
 
-/** Select row: Title + desc stacked on left, selector pill on right. */
+/** Select row: Title + desc stacked on left, selector on right. */
 export function SelectRow(props: {
   t: (key: BashPlusLocaleKey) => string
   control: SelectControl
@@ -505,10 +433,10 @@ export function OrderRow(props: {
                 <span className="tp-rowTitle" id={`${baseId}-${option.value}`}>{label}</span>
               </RowText>
               <span className="tp-orderMoves">
-                <button type="button" className="tp-orderMove" disabled={disabled || position <= 0} aria-label={`${t('orderMoveUp')} ${label}`} onClick={() => move(option.value, position - 1)}>
+                <button type="button" className="tp-iconButton" disabled={disabled || position <= 0} aria-label={`${t('orderMoveUp')} ${label}`} onClick={() => move(option.value, position - 1)}>
                   <IconChevronUpOutlineRegular />
                 </button>
-                <button type="button" className="tp-orderMove" disabled={disabled || !active || position === on.length - 1} aria-label={`${t('orderMoveDown')} ${label}`} onClick={() => move(option.value, position + 1)}>
+                <button type="button" className="tp-iconButton" disabled={disabled || !active || position === on.length - 1} aria-label={`${t('orderMoveDown')} ${label}`} onClick={() => move(option.value, position + 1)}>
                   <IconChevronDownOutlineRegular />
                 </button>
               </span>
@@ -583,14 +511,9 @@ export function ActionRow(props: {
     <div className="tp-actionField">
       <div className="tp-actionHead">
         <RowText hint={t(control.hintKey)}><span className="tp-rowTitle">{t(control.labelKey)}</span></RowText>
-        <button
-          type="button"
-          className="tp-actionButton"
-          disabled={disabled || running}
-          onClick={() => onRun(control.actionKey)}
-        >
+        <ControlButton disabled={disabled || running} onClick={() => onRun(control.actionKey)}>
           {running ? t('browserProbeRunning') : t(control.labelKey)}
-        </button>
+        </ControlButton>
       </div>
       {result !== null
         ? (

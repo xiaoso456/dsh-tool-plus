@@ -10,8 +10,9 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useEffect, useId, useInsertionEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useStylesheet } from './dom.ts'
 
 const CSS = `
 .tpt-tip{position:fixed;z-index:1400;box-sizing:border-box;max-width:min(360px,calc(100vw - 16px));padding:6px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;white-space:normal;overflow-wrap:anywhere;pointer-events:none;animation:tpt-in .12s ease both}
@@ -22,23 +23,11 @@ const CSS = `
 .tpt-table thead th{padding-top:0;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .tpt-table tbody th{white-space:nowrap}
 @media (min-width: 520px){.tpt-table td{white-space:nowrap}}
+.tpt-glyph{flex:none}
 .tpt-note{display:block;margin-top:6px;color:var(--dsw-alias-label-secondary)}
 @keyframes tpt-in{from{opacity:0}}
 @media (prefers-reduced-motion: reduce){.tpt-tip{animation:none}}
 `
-
-let cssInjected = false
-function injectCss(): void {
-  if (cssInjected || typeof document === 'undefined') return
-  cssInjected = true
-  const id = 'tool-plus-tooltip'
-  if (document.querySelector('style[data-plugin-css="' + id + '"]') !== null) return
-  const tag = document.createElement('style')
-  tag.dataset.plugin = '@xiaoso/dsh-tool-plus'
-  tag.dataset.pluginCss = id
-  tag.textContent = CSS
-  document.head.appendChild(tag)
-}
 
 /** 悬停后多久出提示，跟系统 tooltip 的节奏对齐，但不至于要等一秒。 */
 const SHOW_DELAY_MS = 320
@@ -69,7 +58,7 @@ type TipMeasure = () => DOMRect | null
 function useTip(): { target: DOMRect | null; schedule: (measure: TipMeasure) => void; hide: () => void } {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [target, setTarget] = useState<DOMRect | null>(null)
-  useInsertionEffect(injectCss, [])
+  useStylesheet('tool-plus-tooltip', CSS)
 
   const clearTimer = (): void => {
     if (timer.current !== null) {
@@ -101,7 +90,7 @@ function useTip(): { target: DOMRect | null; schedule: (measure: TipMeasure) => 
   return { target, schedule, hide }
 }
 
-function TipCard(props: { target: DOMRect; content: string | TipTable; id?: string }): ReactNode {
+function TipCard(props: { target: DOMRect; content: string | TipTable; id: string }): ReactNode {
   const { target, content, id } = props
   const ref = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
@@ -136,38 +125,61 @@ function TipCard(props: { target: DOMRect; content: string | TipTable; id?: stri
   )
 }
 
+/** 信息图标：表示「停在这里有说明」。 */
+export function InfoGlyph(): ReactNode {
+  return (
+    <svg className="tpt-glyph" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M8 7.1v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="8" cy="4.6" r="0.9" fill="currentColor" />
+    </svg>
+  )
+}
+
+/**
+ * 给一个元素挂上说明：把 `anchor` 展开到元素上，`card` 放在它旁边渲染。
+ *
+ * @param content - 说明内容。
+ * @param shows - 该不该出（例如「没被截断就不出」），不给就总是出。
+ */
+export function useHint(content: string | TipTable, shows: (element: HTMLElement) => boolean = () => true): {
+  anchor: {
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => void
+    onPointerLeave: () => void
+    onFocus: (event: FocusEvent<HTMLElement>) => void
+    onBlur: () => void
+    'aria-describedby': string | undefined
+  }
+  card: ReactNode
+} {
+  const id = useId()
+  const { target, schedule, hide } = useTip()
+  const show = (event: { currentTarget: HTMLElement }): void => {
+    const element = event.currentTarget
+    schedule(() => element.isConnected && shows(element) ? element.getBoundingClientRect() : null)
+  }
+  return {
+    anchor: {
+      onPointerEnter: show,
+      onPointerLeave: hide,
+      onFocus: show,
+      onBlur: hide,
+      'aria-describedby': target === null ? undefined : id,
+    },
+    card: target === null ? null : <TipCard id={id} target={target} content={content} />,
+  }
+}
+
 /**
  * 设置页选项后的信息图标：悬停或键盘聚焦时显示完整说明。
  * 真实 button，Tab 可达；图标本身 aria-hidden，可读文本由 aria-label 提供。
  */
 export function InfoTip(props: { content: string | TipTable; label: string }): ReactNode {
-  const { content, label } = props
-  const tipId = useId()
-  const ref = useRef<HTMLButtonElement | null>(null)
-  const { target, schedule, hide } = useTip()
-  const show = (): void => {
-    schedule(() => ref.current?.getBoundingClientRect() ?? null)
-  }
+  const { anchor, card } = useHint(props.content)
   return (
     <>
-      <button
-        ref={ref}
-        type="button"
-        className="tp-infoBtn"
-        aria-label={label}
-        aria-describedby={target === null ? undefined : tipId}
-        onPointerEnter={show}
-        onPointerLeave={hide}
-        onFocus={show}
-        onBlur={hide}
-      >
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.2" />
-          <path d="M8 7.1v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          <circle cx="8" cy="4.6" r="0.9" fill="currentColor" />
-        </svg>
-      </button>
-      {target === null ? null : <TipCard id={tipId} target={target} content={content} />}
+      <button type="button" className="tp-infoBtn" aria-label={props.label} {...anchor}><InfoGlyph /></button>
+      {card}
     </>
   )
 }
@@ -184,31 +196,11 @@ export function InfoTip(props: { content: string | TipTable; label: string }): R
  */
 export function ClippedText(props: { text: string; id?: string; className?: string; always?: boolean; children?: ReactNode }): ReactNode {
   const { text, id, className, always = false, children } = props
-  const ref = useRef<HTMLSpanElement | null>(null)
-  const { target, schedule: scheduleTip, hide } = useTip()
-  const schedule = (): void => {
-    scheduleTip(() => {
-      const element = ref.current
-      if (element === null) return null
-      if (!always && element.scrollWidth <= element.clientWidth + 1) return null
-      return element.getBoundingClientRect()
-    })
-  }
-
+  const { anchor, card } = useHint(text, element => always || element.scrollWidth > element.clientWidth + 1)
   return (
     <>
-      <span
-        ref={ref}
-        id={id}
-        className={className}
-        onPointerEnter={schedule}
-        onPointerLeave={hide}
-        onFocus={schedule}
-        onBlur={hide}
-      >
-        {children ?? text}
-      </span>
-      {target === null ? null : <TipCard target={target} content={text} />}
+      <span id={id} className={className} {...anchor}>{children ?? text}</span>
+      {card}
     </>
   )
 }

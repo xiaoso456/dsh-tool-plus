@@ -132,6 +132,7 @@ e2e/tsconfig.json            独立配置，不进主 tsconfig 的 include（主
 - **压缩行为以上游为准**：`src/compaction/` 的触发、切点、回退、后台写摘要都照 OMP 19.6.0，**不要加自己的规则**；想改的做成设置，默认值和上游不同要写进 `docs/reference/compaction.md`。`core/` 不认识宿主，`dsh/` 不含上游规则。引擎继承官方的 `BasicCompactionEngine`，锁、提交、超长重试和 `/compact` 都是官方代码；开关每次用到时现读。宿主通过 cordis 代理调用引擎，类里不能用 `#private` 字段。
 - **`@oh-my-pi/pi-agent-core` 只在构建时用**：它是 devDependency，`shake`/`pruning` 两个模块打进产物，运行时不解析它。不要引用它的 `compaction.ts`，会把整个模型供应商目录带进来（6 MB 以上）。
 - **加一个设置**：在 `src/config/fields.ts` 加一条，再在 `src/client/locales.ts` 加中英文案，schema、类型、默认值、面板都会跟着有。引擎要读它，就在 `bridge/settings.ts` 的键名表里登记，引擎不直接认识我们的字段名。
+- **设置页的外观只有一份**：按钮、输入框、图标按钮、提示文字、状态点和「原位确认」都从 `src/client/controls.tsx` 取，悬浮说明用 `tooltip.tsx`；弹窗、标签、分段选择、成功提示用宿主的 `Modal`、`Tag`、`SegmentedControl`、`Toast`。不要在各面板里再写一套，也不要方框套方框：卡片里的控件只有灰底、没有边框，只有代码和终端输出才另起底色。
 - **加一个设置页接口**：契约（端点名、请求和返回类型）放 `src/rpc/<功能>.ts`，两端都从那里取；宿主侧写成端点表 `src/host/rpc/<功能>.ts`，在 `src/index.ts` 里合进同一条路由。鉴权、信封、请求体上限只在 `host/rpc/route.ts`，不要另开路由。
 - **测试写在功能上，不写在实现上**：用例走工具或接口的真实入口（`tests/support/plugin-host.ts` 起整套插件，`tool-fixtures.ts` 给单个工具），同类情况用表驱动。不要逐字钉文案、源码文本或导出个数；改坏代码时会红、换种写法时不红，才值得留。
 - **Windows 路径先看契约**：改外部命令路径归一化或 `/tmp` 映射前，先读 `docs/reference/windows-paths.md`。输入接受原生、`/c/`、`/mnt/c/`，输出保持原生。

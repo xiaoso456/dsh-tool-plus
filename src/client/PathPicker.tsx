@@ -7,9 +7,9 @@
  *
  * 壳子不再自己画：遮罩、层级、Esc、Tab 圈定、关闭后焦点归还全部交给宿主的
  * `Modal`（`useModalLayer` 那套），标题排布、面包屑加铅笔进编辑态、行高与
- * 选中态、底部开关加取消/确定，逐项对齐宿主自己的「选择工作区目录」弹窗
+ * 选中态、底部开关，逐项对齐宿主自己的「选择工作区目录」弹窗
  * （`dsh-client-ui-directory-picker-browse`）——同一套尺寸（680×500）、同一套
- * 原子（`Button`、`FileTypeIcon`、`fileSizeText`、图标）。
+ * 原子（`FileTypeIcon`、`fileSizeText`、图标）。底部按钮和其他弹窗一样用公用控件。
  *
  * 三条硬约束（改之前先看）：
  * - **高度不随内容变**。弹窗定高，列表区自己滚；加载、空、出错三种状态都画在
@@ -24,9 +24,8 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
-  Button,
   FileTypeIcon,
   IconCheckOutlineRegular,
   IconChevronRightOutlineRegular,
@@ -43,8 +42,10 @@ import {
   type CommandBrowsePayload,
   type CommandBrowseValue,
 } from '../rpc/commands.ts'
+import { ControlButton } from './controls.tsx'
+import { useStylesheet } from './dom.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
-import type { BashPlusLocaleKey } from './locales.ts'
+import { fill, type BashPlusLocaleKey } from './locales.ts'
 import { crumbsOf, dirOfPath, firstMatchIndex, parentOfPath } from './path-text.ts'
 
 /** Locale lookup the section passes down. */
@@ -64,13 +65,10 @@ const ROW_HEIGHT = 28
  * 头部 16/14/8/24、内容 16/16/16/24、底栏 16/24、行高 28、间距 2。
  */
 const CSS = `
-/* Modal 的遮罩层是 1000，命令面板是 1300：不抬的话弹窗会被面板整个盖住。
-   只能抬外层（z-index 会在遮罩那层生成新层叠上下文，抬卡片本身无效）。 */
-div:has(> .tpx-dialog){z-index:1400}
 .tpx-dialog.tpx-dialog{width:min(680px,100%);height:min(500px,calc(100dvh - 32px));padding:0;gap:0}
 .tpx-scope{display:contents}
 .tpx-head{display:flex;flex-direction:column;gap:8px;flex:none;padding:16px 14px 8px 24px;border-bottom:.5px solid var(--dsw-alias-border-l3)}
-.tpx-title{display:flex;align-items:flex-end;min-height:28px;margin:0;font-size:16px;line-height:24px;font-weight:510;color:var(--dsw-alias-label-primary)}
+.tpx-title{display:flex;align-items:flex-end;min-height:28px;margin:0;font-size:16px;line-height:24px;font-weight:500;color:var(--dsw-alias-label-primary)}
 /* 整条 bar 就是编辑框：边框和内边距挂在它身上，面包屑与输入框坐进去，
    悬停时亮的是整行，而不是「面包屑右边那一截」。负左距把边框和内边距还回去，
    文字才和标题同一条竖线。 */
@@ -115,40 +113,16 @@ div:has(> .tpx-dialog){z-index:1400}
 /* 读取慢的提示浮在右下角，不占一行：等它出现时列表里还是旧内容，
    占一行会让行位置在读完的一瞬间跳一下。 */
 .tpx-loading{position:absolute;right:16px;bottom:8px;padding:2px 8px;background:var(--dsw-alias-bg-layer-2);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.tpx-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:none;padding:16px 24px;border-top:.5px solid var(--dsw-alias-border-l3)}
+.tpx-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:none;padding:14px 24px;border-top:.5px solid var(--dsw-alias-border-l3)}
 /* 开关是文字按钮：按下时在标签后面补一个勾（取 Menu 的选中词汇），
    文案本身不换，按下去时字不会跳。 */
 .tpx-toggle{display:inline-flex;align-items:center;gap:4px;border:none;background:transparent;padding:0;font-size:13px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}
 .tpx-toggle:hover{color:var(--dsw-alias-label-primary)}
 .tpx-toggle[aria-pressed='true']{color:var(--dsw-alias-label-primary)}
 .tpx-gap{flex:1 1 0}
-.tpx-action{min-width:72px}
+.tpx-foot .tpx-action{min-width:72px}
 @media (prefers-reduced-motion: reduce){.tpx-crumb,.tpx-row,.tpx-toggle,.tpx-link{transition:none}}
 `
-
-/**
- * 注入样式。重复调用用最新一份覆盖旧标签：热更新时旧的样式表不能被「见过就跳过」
- * 留在页面里，否则改了半天看到的是上一版。
- */
-function injectCss(): void {
-  if (typeof document === 'undefined') return
-  const id = 'tool-plus-path-picker'
-  const existing = document.querySelector('style[data-plugin-css="' + id + '"]')
-  if (existing !== null) {
-    if (existing.textContent !== CSS) existing.textContent = CSS
-    return
-  }
-  const tag = document.createElement('style')
-  tag.dataset.plugin = '@xiaoso/dsh-tool-plus'
-  tag.dataset.pluginCss = id
-  tag.textContent = CSS
-  document.head.appendChild(tag)
-}
-
-/** 截断提示里只有数量会变，自己拼，别为一句模板多开一个占位符工具。 */
-function withCount(template: string, count: number): string {
-  return template.replace('{count}', String(count))
-}
 
 /**
  * 一层目录的读取状态。
@@ -221,8 +195,7 @@ export interface PathPickerProps {
  */
 export function PathPicker(props: PathPickerProps): ReactNode {
   const { t, open, startAt, onPick, onRequestClose } = props
-  // 绘制前注入：放在渲染体里会让首帧先按未定位的样式画一遍。
-  useInsertionEffect(() => { injectCss() }, [])
+  useStylesheet('tool-plus-path-picker', CSS)
 
   /** null = 没指定，由宿主给主目录。 */
   const [dir, setDir] = useState<string | null>(null)
@@ -241,9 +214,7 @@ export function PathPicker(props: PathPickerProps): ReactNode {
   /**
    * Esc 归这一层：编辑路径时先退出编辑态，再按一次才关弹窗。
    *
-   * 注册在 document 的 capture 上并 stopPropagation：Modal 自己的 Esc 是
-   * document 的冒泡监听，下面设置抽屉的也是；让事件继续走，两者都会跟着收掉
-   * 整页。命令面板在浏览弹窗开着时已经让路（它只在没弹窗时才接管 Esc）。
+   * 注册在 document 的 capture 上，赶在 Modal 自己的 Esc（冒泡监听）之前。
    */
   useEffect(() => {
     if (!open) return
@@ -519,7 +490,7 @@ export function PathPicker(props: PathPickerProps): ReactNode {
 
           {busy && <div className="tpx-loading" role="status" aria-live="polite">{t('cmdBrowseLoading')}</div>}
           {value?.truncated === true && (
-            <div className="tpx-status" role="status">{withCount(t('cmdBrowseTruncated'), entries.length)}</div>
+            <div className="tpx-status" role="status">{fill(t('cmdBrowseTruncated'), { count: entries.length })}</div>
           )}
           {error !== null && (
             <div className="tpx-error" role="alert">
@@ -546,15 +517,15 @@ export function PathPicker(props: PathPickerProps): ReactNode {
             {showAll && <IconCheckOutlineRegular size={14} />}
           </button>
           <span className="tpx-gap" />
-          <Button variant="outline" className="tpx-action" onClick={onRequestClose}>{t('cmdAddCancel')}</Button>
-          <Button
-            variant="primary"
+          <ControlButton className="tpx-action" onClick={onRequestClose}>{t('cmdAddCancel')}</ControlButton>
+          <ControlButton
+            tone="primary"
             className="tpx-action"
             disabled={activeEntry === null || stale || error !== null}
             onClick={() => { if (activeEntry !== null) enter(activeEntry) }}
           >
             {activeEntry !== null && activeEntry.kind === 'dir' ? t('cmdBrowseEnter') : t('cmdBrowsePick')}
-          </Button>
+          </ControlButton>
         </div>
       </div>
     </Modal>

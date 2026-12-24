@@ -32,7 +32,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { IconChevronDownOutlineRegular, IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular, IconWarningOutlineRegular, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   BASH_SUBTABS,
   bashSubtabOf,
@@ -55,12 +55,14 @@ import {
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { CompactionPresetNote, ModelRow } from './CompactionPanel.tsx'
 import { useToolForm, type ToolForm, type ToolSettingsValue } from './forms.ts'
-import { useInert, injectSettingsRowsCss, NumberRow, OrderRow, RowText, SelectRow, ToggleRow, ActionRow, type FieldControl } from './rows.tsx'
+import { ControlButton, ERROR_TEXT } from './controls.tsx'
+import { prefersReducedMotion, useInert, useStylesheet } from './dom.ts'
+import { useRowStyles, NumberRow, OrderRow, RowText, SelectRow, ToggleRow, ActionRow, type FieldControl } from './rows.tsx'
 import { rmSafeStatusText } from './rm-safe-status-text.ts'
 import { nativeStatusShort, nativeStatusText } from './native-status-text.ts'
 import { PresetPanel } from './PresetPanel.tsx'
 import { BashInitPanel } from './BashInitPanel.tsx'
-import { CommandDialog } from './CommandDialog.tsx'
+import { CommandPanel } from './CommandPanel.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
 
 /** Registration-side face: the `tool-plus` entry's shared configuration form. */
@@ -75,22 +77,22 @@ export type ToolPlusSectionProps =
   & InjectFace<ToolPlusSectionInjected>
 
 /**
- * Page CSS, keyed by `data-plugin-css` and injected once.
+ * Page CSS.
  *
- * Design language: official settings-section look (18/600 heading, 12px
- * intro, its card fill) on the host's `--dsw-alias-*`
- * tokens, set tighter than the host's own pages because this one has many rows; so both themes adapt automatically. Tab chrome is the official
+ * Design language: the host's own settings sections (18/500 heading, 13/500
+ * group titles, 12px intro, its card fill) on its `--dsw-alias-*` tokens, so
+ * both themes adapt by themselves, but set tighter because this page has many
+ * rows. Controls come from `controls.tsx`. Tab chrome is the official
  * underline tablist (like the Plugins section), upgraded with a single
  * sliding brand-blue underline. No backdrop-filter anywhere — solid token colors only.
  * All motion is transform/opacity only (GPU-composited): the underline
  * FLIP is driven from JS, entrance stagger and panel fades are CSS
- * keyframes, and the unsaved dot pulses opacity/scale. Everything shuts
- * off under prefers-reduced-motion (CSS here, matchMedia for the
+ * keyframes. Everything shuts off under prefers-reduced-motion (CSS here, matchMedia for the
  * JS-driven underline).
  */
 const CSS = `
 .tps-section{box-sizing:border-box;display:flex;flex-direction:column;gap:10px;--tps-gutter:10px}
-.tps-heading{margin:0;font-size:18px;font-weight:600;line-height:24px;color:var(--dsw-alias-label-primary);animation:tps-rise .38s cubic-bezier(.22,1,.36,1) both}
+.tps-heading{margin:0;font-size:18px;font-weight:500;line-height:24px;color:var(--dsw-alias-label-primary);animation:tps-rise .38s cubic-bezier(.22,1,.36,1) both}
 .tps-intro{margin:-6px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);max-width:64ch;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .05s both}
 /* The strip scrolls when the window is too narrow for it. Its line is an inset
    shadow because a scroller clips the underline that sits on a real border. */
@@ -122,23 +124,21 @@ const CSS = `
 .tps-rowSlot[data-last="true"]>.tps-rowSlotInner{border-bottom:none}
 .tps-subpanel{display:flex;flex-direction:column;gap:12px;min-width:0}
 .tps-group{display:flex;flex-direction:column}
-.tps-groupTitle{font-size:12px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-secondary);margin:0 0 4px;padding:0 2px}
+.tps-groupTitle{font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary);margin:0 0 4px}
 .tps-groupToggle{appearance:none;display:inline-flex;align-items:center;gap:6px;margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer;border-radius:4px}
 .tps-groupToggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .tps-groupChevron{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .2s cubic-bezier(.22,1,.36,1)}
 .tps-groupToggle[aria-expanded="false"] .tps-groupChevron{transform:rotate(-90deg)}
 .tps-groupChanged{margin-left:8px;font-size:12px;font-weight:400;color:var(--dsw-alias-label-secondary)}
 .tps-card{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-settings-card-fill);padding:0 14px}
-.tps-empty{border:1px dashed var(--dsw-alias-border-l3);border-radius:12px;padding:24px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}
-.tps-emptyTitle{margin:0;font-size:14px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary)}
+.tps-empty{padding:24px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}
+.tps-emptyTitle{margin:0;font-size:14px;font-weight:500;line-height:22px;color:var(--dsw-alias-label-primary)}
 .tps-emptyHint{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.tps-readOnly{margin:0;padding:6px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-settings-card-fill);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.tps-readOnly{margin:0;padding:8px 12px;border-radius:10px;background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .tps-footer{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:10px 0 4px;margin-right:var(--tps-gutter);border-top:1px solid var(--dsw-alias-border-l2)}
-.tps-failed{flex:1;min-width:0;margin:0;font-size:12px;line-height:1.5;color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary))}
+.tps-failed{flex:1;min-width:0;margin:0;font-size:12px;line-height:1.5;color:${ERROR_TEXT}}
 .tps-applies{flex:1;min-width:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
 .tps-pageNote{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.tps-unsaved{display:inline-flex;align-items:center;gap:6px;flex:none;border-radius:999px;padding:2px 10px;font-size:11px;line-height:17px;font-weight:500;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-state-business-tertiary)}
-.tps-unsavedDot{flex:none;width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary);animation:tps-pulse 1.8s ease-in-out infinite}
 /* 二级页签：和主页签同一套下划线语言，靠字号小一号、位置低一层表明层级。
    胶囊版的问题是三条 1px 边框在暗色下发灰、选中只换底色没有位置感。 */
 .tps-subtabs{position:relative;display:flex;flex:none;gap:22px;flex-wrap:wrap;margin:-2px var(--tps-gutter) 0 0}
@@ -151,43 +151,21 @@ const CSS = `
 .tps-skeletonLabel{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .tps-skeletonCard{flex:none;height:96px;border-radius:12px;background:var(--dsw-alias-bg-skeleton);animation:tps-breathe 1.4s ease-in-out infinite}
 .tps-skeletonCard[data-tall="true"]{height:168px}
-.tps-discard,.tps-save{appearance:none;border:1px solid transparent;border-radius:8px;padding:4px 14px;font:inherit;font-size:13px;line-height:1.5;cursor:pointer;transition:transform .1s ease,background .16s ease,border-color .16s ease,color .16s ease}
-.tps-discard:active:not(:disabled),.tps-save:active:not(:disabled){transform:scale(.97)}
-.tps-discard{border-color:var(--dsw-alias-border-l2);background:none;color:var(--dsw-alias-label-secondary)}
-.tps-discard:hover:not(:disabled){color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l4)}
 /* Reserved for the widest label ("Save" vs "Saving…"), so the button pair
    does not shift left while a save is running. */
-.tps-save{min-width:84px;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}
-.tps-save:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
-.tps-discard:disabled,.tps-save:disabled{opacity:.4;cursor:default}
-.tps-discard:focus-visible,.tps-save:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.tps-footer .tps-save{min-width:84px}
 @keyframes tps-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes tps-panel-in{from{opacity:.6;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes tps-panel-out{from{opacity:1}to{opacity:0}}
-@keyframes tps-pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}
 @keyframes tps-breathe{0%,100%{opacity:.55}50%{opacity:1}}
 @media (prefers-reduced-motion: reduce){
   /* The exit-state rules below are more specific than a bare class, so they
      have to be named here too or reduce-motion keeps animating the panel. */
-  .tps-heading,.tps-intro,.tps-tabs,.tps-unsavedDot,.tps-skeletonCard,
+  .tps-heading,.tps-intro,.tps-tabs,.tps-skeletonCard,
   .tps-panel,.tps-panel[data-exit="false"],.tps-panel[data-exit="true"]{animation:none}
-  .tps-tab,.tps-subtab,.tps-discard,.tps-save,.tps-rowSlot{transition:none}
+  .tps-tab,.tps-subtab,.tps-rowSlot{transition:none}
 }
 `
-
-/** Inject the section stylesheet once per page. */
-let cssInjected = false
-function injectSectionCss(): void {
-  if (cssInjected || typeof document === 'undefined') return
-  cssInjected = true
-  const id = 'tool-plus-section'
-  if (document.querySelector('style[data-plugin-css="' + id + '"]') !== null) return
-  const tag = document.createElement('style')
-  tag.dataset.plugin = '@xiaoso/dsh-tool-plus'
-  tag.dataset.pluginCss = id
-  tag.textContent = CSS
-  document.head.appendChild(tag)
-}
 
 /** Tool tabs with their owned fields, derived from the single-source table. */
 const TOOL_TABS = TOOL_PLUS_TABS
@@ -210,13 +188,6 @@ const PANEL_FADE_MS = 150
 
 /** sessionStorage slot for the page's unsaved draft (one page, one draft). */
 const DRAFT_KEY = 'dsh-tool-plus:settings-draft'
-
-/** Whether the user asked the system to skip non-essential motion. */
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
 
 /**
  * 一条 2px 下划线跟着选中的页签滑动。
@@ -498,7 +469,7 @@ function ToolTabPanel(props: {
               <div className="tp-actionField">
                 <div className="tp-actionHead">
                   <RowText hint={t('cmdIntro')}><span className="tp-rowTitle">{t('cmdPanelTitle')}</span></RowText>
-                  <button type="button" className="tp-actionButton" disabled={!writable} onClick={onOpenCommands}>{t('cmdOpenPanel')}</button>
+                  <ControlButton disabled={!writable} onClick={onOpenCommands}>{t('cmdOpenPanel')}</ControlButton>
                 </div>
               </div>
             </div>
@@ -703,15 +674,7 @@ function NativeStatusPanel(props: { t: (key: BashPlusLocaleKey) => string }): Re
                 : null}
               <IconChevronDownOutlineRegular className="tp-nativeChevron" />
             </button>
-            <button
-              type="button"
-              className="tp-actionButton"
-              onClick={() => {
-                void refresh()
-              }}
-            >
-              {t('nativeStatusRefresh')}
-            </button>
+            <ControlButton onClick={() => { void refresh() }}>{t('nativeStatusRefresh')}</ControlButton>
           </div>
           {open
             ? (
@@ -877,8 +840,8 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
     })()
   }, [t])
 
-  // Before the layout effects below: they measure the page, which has to be styled by then.
-  useLayoutEffect(() => { injectSectionCss(); injectSettingsRowsCss() }, [])
+  useRowStyles()
+  useStylesheet('tool-plus-section', CSS)
 
   const active = TOOL_TABS.find(row => row.id === activeId)?.id ?? TOOL_TABS[0]?.id
 
@@ -1088,27 +1051,15 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
           ? <p className="tps-failed" role="status">{t('saveFailed')}</p>
           : <span className="tps-applies">{t('appliesTo')}</span>}
         {!form.shell.failed && form.shell.dirty
-          ? <span className="tps-unsaved" role="status"><span className="tps-unsavedDot" aria-hidden="true" />{t('unsaved')}</span>
+          ? <span role="status"><Tag tone="info">{t('unsaved')}</Tag></span>
           : null}
-        <button
-          type="button"
-          className="tps-discard"
-          disabled={!form.shell.dirty || form.shell.saving}
-          onClick={form.discard}
-        >
-          {t('discard')}
-        </button>
-        <button
-          type="button"
-          className="tps-save"
-          disabled={blocked}
-          onClick={() => void handleSave()}
-        >
+        <ControlButton disabled={!form.shell.dirty || form.shell.saving} onClick={form.discard}>{t('discard')}</ControlButton>
+        <ControlButton tone="primary" className="tps-save" disabled={blocked} onClick={() => void handleSave()}>
           {form.shell.saving ? t('saving') : t('save')}
-        </button>
+        </ControlButton>
       </div>
       {commandDialogOpen
-        ? <CommandDialog t={t} writable={writable} onClose={() => setCommandDialogOpen(false)} />
+        ? <CommandPanel t={t} writable={writable} onClose={() => setCommandDialogOpen(false)} />
         : null}
       {toast !== null && (
         <Toast
