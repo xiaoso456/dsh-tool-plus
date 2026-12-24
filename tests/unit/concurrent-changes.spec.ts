@@ -114,6 +114,18 @@ describe('the queue', () => {
     await busy.release()
   })
 
+  it('holding a folder holds what is in it, and nothing beside it', async () => {
+    const dir = tempDir({ 'src/deep/a.txt': 'old', 'src-gen/b.txt': 'old' })
+    const busy = occupy(dir, 'src')
+    await busy.holding
+    const inside = replace(dir, 'src/deep/a.txt', 'old', 'new')
+    await replace(dir, 'src-gen/b.txt', 'old', 'new') // `inside` would have finished by now, had it not waited
+    expect([at(dir, 'src/deep/a.txt'), at(dir, 'src-gen/b.txt')]).toEqual(['old', 'new'])
+    await busy.release()
+    await inside
+    expect(at(dir, 'src/deep/a.txt')).toBe('new')
+  })
+
   it('a cancelled wait changes nothing, and nobody overtakes the change still running', async () => {
     const dir = tempDir({ 'a.txt': 'old', 'b.txt': 'old' })
     const busy = occupy(dir, 'a.txt')
