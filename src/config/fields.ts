@@ -256,23 +256,23 @@ const FIELDS = [
   { name: 'astEditEnabled', kind: 'boolean', default: false, labelKey: 'astEditEnabled', hintKey: 'astEditEnabledHint', group: 'ast', tool: 'search' },
 
   // 压缩 tab：只管本插件的两个预设（src/compaction/）。默认关：关着时走的就是官方代码。
-  // 分组照用户会问的问题排：什么时候压缩、怎么压缩、保留哪些内容；平时不用动的收进「高级设置」。
+  // 分组照用户会问的问题排：什么时候压缩（触发条件）、怎么压缩（压缩策略）、保留什么（内容保留）；平时不用动的收进「高级设置」。
   { name: 'compactionEnabled', kind: 'boolean', default: false, labelKey: 'compactionEnabled', hintKey: 'compactionEnabledHint', group: 'compaction', tool: 'compaction' },
   // 上游是两个互相覆盖的数字（thresholdPercent / thresholdTokens）；这里先选一种，再填那一个数。
-  { name: 'compactionTrigger', kind: 'select', default: 'preset', labelKey: 'compactionTrigger', hintKey: 'compactionTriggerHint', tipKey: 'compactionTriggerTip', group: 'compactionWhen', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' }, options: [
+  { name: 'compactionTrigger', kind: 'select', default: 'tokens', labelKey: 'compactionTrigger', hintKey: 'compactionTriggerHint', tipKey: 'compactionTriggerTip', group: 'compactionWhen', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' }, options: [
     { value: 'preset', labelKey: 'optTriggerPreset' },
     { value: 'percent', labelKey: 'optTriggerPercent' },
     { value: 'tokens', labelKey: 'optTriggerTokens' },
   ] },
   { name: 'compactionTriggerPercent', kind: 'number', default: 80, labelKey: 'compactionTriggerPercent', hintKey: 'compactionTriggerPercentHint', group: 'compactionWhen', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresSelect: { field: 'compactionTrigger', value: 'percent' } } },
-  { name: 'compactionTriggerTokens', kind: 'number', default: 100_000, labelKey: 'compactionTriggerTokens', hintKey: 'compactionTriggerTokensHint', group: 'compactionWhen', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresSelect: { field: 'compactionTrigger', value: 'tokens' } } },
+  { name: 'compactionTriggerTokens', kind: 'number', default: 420_000, labelKey: 'compactionTriggerTokens', hintKey: 'compactionTriggerTokensHint', group: 'compactionWhen', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresSelect: { field: 'compactionTrigger', value: 'tokens' } } },
   { name: 'compactionWriteAhead', kind: 'boolean', default: true, labelKey: 'compactionWriteAhead', hintKey: 'compactionWriteAheadHint', tipKey: 'compactionWriteAheadTip', group: 'compactionWhen', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },
   { name: 'compactionMethods', kind: 'order', default: ['handoff', 'soft', 'shake'], labelKey: 'compactionMethods', hintKey: 'compactionMethodsHint', group: 'compactionHow', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' },
-    // 数字来自 docs/reference/compaction.md 的实测；重测后两处一起改。
-    comparison: { points: ['compactPointModel', 'compactPointTime', 'compactPointSize', 'compactPointDetail'], noteKey: 'compactComparisonNote' }, options: [
-    { value: 'handoff', labelKey: 'optCompactHandoff', hintKey: 'optCompactHandoffHint', traits: ['compactHandoffModel', 'compactHandoffTime', 'compactSummarySize', 'compactHandoffDetail'] },
-    { value: 'soft', labelKey: 'optCompactSoft', hintKey: 'optCompactSoftHint', traits: ['compactSoftModel', 'compactSoftTime', 'compactSummarySize', 'compactSoftDetail'] },
-    { value: 'shake', labelKey: 'optCompactShake', hintKey: 'optCompactShakeHint', traits: ['compactShakeModel', 'compactShakeTime', 'compactShakeSize', 'compactShakeDetail'] },
+    // 快慢和多少的依据是 docs/reference/compaction.md 的实测；重测后次序变了，两处一起改。
+    comparison: { points: ['compactPointModel', 'compactPointSpeed', 'compactPointRoom', 'compactPointDetail'], noteKey: 'compactComparisonNote' }, options: [
+    { value: 'handoff', labelKey: 'optCompactHandoff', hintKey: 'optCompactHandoffHint', traits: ['compactHandoffModel', 'compactHandoffSpeed', 'compactSummaryRoom', 'compactHandoffDetail'] },
+    { value: 'soft', labelKey: 'optCompactSoft', hintKey: 'optCompactSoftHint', traits: ['compactSoftModel', 'compactSoftSpeed', 'compactSummaryRoom', 'compactSoftDetail'] },
+    { value: 'shake', labelKey: 'optCompactShake', hintKey: 'optCompactShakeHint', traits: ['compactShakeModel', 'compactShakeSpeed', 'compactShakeRoom', 'compactShakeDetail'] },
   ] },
   { name: 'compactionSoftModel', kind: 'model', default: '', labelKey: 'compactionSoftModel', hintKey: 'compactionSoftModelHint', group: 'compactionHow', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresOption: { field: 'compactionMethods', value: 'soft' } } },
   { name: 'compactionKeepTokens', kind: 'number', default: 20_000, labelKey: 'compactionKeepTokens', hintKey: 'compactionKeepTokensHint', tipKey: 'compactionKeepTokensTip', group: 'compactionKeep', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },

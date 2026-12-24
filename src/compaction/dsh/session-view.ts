@@ -10,6 +10,7 @@ import type { ContentBlock, Message } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { narrowReadCardMeta } from '../../web/contract.ts'
 import type { FileCall } from '../core/file-list.ts'
+import { withoutIntroduction } from '../core/handoff.ts'
 import { isElided } from '../core/shake.ts'
 import { countMessages, countText } from '../core/tokens.ts'
 import type { AgentMessage, SessionMessageEntry, ToolResultMessage } from '../core/upstream.ts'
@@ -69,10 +70,14 @@ function parseArguments(text: string): Record<string, unknown> {
   return { arguments: text }
 }
 
-/** The text between the tags the official engine puts around a summary. */
+function checkpointText(content: readonly ContentBlock[]): string {
+  return content.map(block => block.type === 'text' ? block.text : '').join('\n')
+}
+
+/** The summary alone, without what the official engine and a handoff put around it for the model. */
 function summaryText(content: readonly ContentBlock[]): string {
-  const text = content.map(block => block.type === 'text' ? block.text : '').join('\n')
-  return /<compacted-summary>\n?([\s\S]*?)\n?<\/compacted-summary>/.exec(text)?.[1] ?? text
+  const text = checkpointText(content)
+  return withoutIntroduction(/<compacted-summary>\n?([\s\S]*?)\n?<\/compacted-summary>/.exec(text)?.[1] ?? text)
 }
 
 function isWholeFile(meta: unknown, content: readonly ContentBlock[]): boolean {
@@ -167,7 +172,7 @@ export function viewSession(session: Session): SessionView {
     + (tools.length === 0 ? 0 : countText(JSON.stringify(tools)))
   return {
     entries, messages, previousSummary, start, fixedTokens, billedPromptTokens,
-    storedTokens: fixedTokens + countText(previousSummary ?? '') + countMessages(messages),
+    storedTokens: fixedTokens + (checkpoint === undefined ? 0 : countText(checkpointText(checkpoint.message.content))) + countMessages(messages),
   }
 }
 

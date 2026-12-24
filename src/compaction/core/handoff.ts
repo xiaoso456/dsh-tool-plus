@@ -1,5 +1,5 @@
 /*
- * Ported from oh-my-pi (packages/agent/src/compaction/compaction.ts and
+ * Ported from oh-my-pi (packages/agent/src/compaction/{compaction,messages}.ts and
  * packages/coding-agent/src/session/compaction/handoff.ts) — MIT.
  *   Copyright (c) 2025 Mario Zechner
  *   Copyright (c) 2025-2026 Can Bölük
@@ -15,10 +15,29 @@ import { renderOmpPrompt } from '../../tools/shared/omp-prompt.ts'
 import { MAX_SUMMARY_TOKENS } from './limits.ts'
 import thresholdFocus from './prompts/auto-handoff-threshold-focus.md' with { type: 'text' }
 import handoffDocument from './prompts/handoff-document.md' with { type: 'text' }
+import handoffContext from './prompts/handoff-summary-context.md' with { type: 'text' }
 import { PromptTooLong, type LiveConversation } from './summary-model.ts'
 import { countText } from './tokens.ts'
 
 const INSTRUCTION = renderOmpPrompt(handoffDocument, { vars: { additionalFocus: renderOmpPrompt(thresholdFocus) } })
+
+// Split around the document, so rendering the prompt never reformats what the model wrote.
+const SLOT = '{document}'
+const [INTRODUCTION, CLOSING] = renderOmpPrompt(handoffContext, { vars: { summary: SLOT } }).split(SLOT) as [string, string]
+
+/**
+ * The document as its successor gets it. It is written as instructions, so
+ * without the introduction the successor takes its next steps for something the
+ * user just asked for.
+ */
+export function introduceHandoff(document: string): string {
+  return INTRODUCTION + document + CLOSING
+}
+
+/** The document again, for the summary that updates it. A summary of another kind stays as it is. */
+export function withoutIntroduction(summary: string): string {
+  return /<handoff>\n([\s\S]*)\n<\/handoff>\s*$/.exec(summary)?.[1] ?? summary
+}
 
 /** Left free in the window: our count and the provider's differ a little. */
 const HEADWAY_TOKENS = 64

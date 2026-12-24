@@ -10,7 +10,7 @@ import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { CompactionConfig } from '../../config/settings.ts'
 import type { CompactionMethodId } from '../../config/fields.ts'
 import { withFileList } from '../core/file-list.ts'
-import { writeHandoff } from '../core/handoff.ts'
+import { introduceHandoff, writeHandoff } from '../core/handoff.ts'
 import { renderOriginals } from '../core/originals.ts'
 import type { Preparation } from '../core/prepare.ts'
 import { summarize, type Summary } from '../core/soft.ts'
@@ -66,8 +66,8 @@ async function writeSoft(job: CheckpointJob, calls: CheckpointCalls, signal: Abo
 export async function writeCheckpoint(method: WritingMethodId, job: CheckpointJob, signal: AbortSignal): Promise<Checkpoint> {
   const { ctx, session, settings, live, conversation, promptTokens, firstKept } = job
   const calls = new CheckpointCalls(ctx, session)
-  const text = method === 'handoff'
-    ? await writeHandoff(await calls.conversation(live, conversation, promptTokens, signal), settings.handoffTimeoutSeconds, signal)
-    : await writeSoft(job, calls, signal)
-  return calls.checkpoint(withFileList(text, callsBefore(session, firstKept)))
+  const complete = (text: string): string => withFileList(text, callsBefore(session, firstKept))
+  if (method === 'soft') return calls.checkpoint(complete(await writeSoft(job, calls, signal)))
+  const document = await writeHandoff(await calls.conversation(live, conversation, promptTokens, signal), settings.handoffTimeoutSeconds, signal)
+  return calls.checkpoint(introduceHandoff(complete(document)))
 }

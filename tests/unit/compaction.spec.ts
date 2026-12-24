@@ -16,7 +16,7 @@ const FILE_TOKENS = countText(files('f0.txt'))
 /** The window leaves 16 000 tokens before the official threshold. */
 const WINDOW = 20_000
 const THRESHOLD = 16_000
-const ON: Partial<ToolPlusSettings> = { compactionEnabled: true, compactionKeepTokens: 4_000, compactionWriteAhead: false }
+const ON: Partial<ToolPlusSettings> = { compactionEnabled: true, compactionTrigger: 'preset', compactionKeepTokens: 4_000, compactionWriteAhead: false }
 
 const hosts: Awaited<ReturnType<typeof mountCompaction>>[] = []
 async function mount(settings: Partial<ToolPlusSettings> = ON, options: Omit<CompactionHostOptions, 'settings'> = {}) {
@@ -57,10 +57,19 @@ describe('switched on', () => {
     expect(handoff!.text.startsWith(before!.text)).toBe(true)
     expect(handoff!.options.tools).toEqual(before!.options.tools)
 
-    expect(after!.text).toContain('handoff summary 1')
+    // The successor has to know who wrote it; the file list belongs to the document.
+    expect(after!.text).toMatch(/<handoff>\n## Goal\nhandoff summary 1[^]*f0\.txt \(Read\)[^]*<\/handoff>/)
     expect(after!.text).toContain(files(`f${at - 1}.txt`))
     expect(after!.text).not.toContain(files('f0.txt'))
-    expect(after!.text).toContain('f0.txt (Read)')
+  })
+
+  it('updates a handoff document as it was written, without its introduction', async () => {
+    const { requests, chat } = await mount()
+    await chat.say('go', paths(20))
+    await chat.compact()
+    const update = requests.find(({ kind, text }) => kind === 'soft' && text.includes('handoff summary'))
+    expect(update!.text).toMatch(/<previous-summary>\n## Goal\nhandoff summary/)
+    expect(update!.text).not.toContain('</handoff>')
   })
 
   it('uses a separate summary for /compact whatever the order says, and updates it the second time', async () => {
