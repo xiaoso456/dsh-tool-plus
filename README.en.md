@@ -18,7 +18,9 @@
 
 </div>
 
-Essential tools enhancement for DeepSeek Harness: bash takes over the shell work PowerShell used to do, alongside structured read, multi-mode edit, write, full-text search and direct image reading. It can also take over conversation compaction, writing summaries in the background so that long conversations rarely have to wait. The core is ported from [Oh My Pi](https://github.com/can1357/oh-my-pi); once installed it takes over the official bash / pwsh / file / search tools.
+Enhanced base tools for DeepSeek Harness, ported from [Oh My Pi](https://github.com/can1357/oh-my-pi). A built-in bash replaces PowerShell, alongside structured read, multi-mode edit, write, full-text search, direct image reading and safe delete. It also supports asynchronous pre-compaction: summaries are written ahead of time in the background, so long conversations rarely have to wait.
+
+Once installed, pick one of its [two presets](#presets) to swap the official bash / pwsh / file / search tools for this plugin's.
 
 > ⚠️ **DSH's "Read Only" and "Workspace Write" permission modes have no effect on this plugin.**
 > Its `bash`, `write`, `edit` and `ast_edit` tools can change files outside the workspace, without asking first.

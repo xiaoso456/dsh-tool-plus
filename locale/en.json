@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Oh My Pi Tools",
-    "description": "Bash, structured read, multi-mode edit, full-text search and safe delete — one plugin that takes over the stock file and shell tools, and optionally conversation compaction."
+    "description": "Bash, structured read, multi-mode edit, full-text search and safe delete — one plugin that takes over the stock file and shell tools, with asynchronous pre-compaction and more."
   }
 }

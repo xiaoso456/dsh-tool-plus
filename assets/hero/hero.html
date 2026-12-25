@@ -25,6 +25,7 @@
     --amber: #f0ac2e;
     --teal: #3cc8b4;
     --pink: #f0668c;
+    --violet: #a58bff;
     --ok: #5fd08a;
     --bad: #ff6f6f;
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, "Display SC", monospace;
@@ -80,15 +81,16 @@
   h1 .hl { color: var(--blue-hi); }
   .lede { margin-top: 12px; font-size: 15px; line-height: 1.7; color: var(--text-2); }
 
-  .feats { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
+  .feats { display: flex; flex-direction: column; gap: 4px; align-self: stretch; }
   .feat {
     --c: var(--blue);
     display: grid; grid-template-columns: 34px var(--feat-title) 1fr; align-items: center;
-    column-gap: 14px; height: 46px;
+    column-gap: 14px; height: 40px;
   }
   .feat.amber { --c: var(--amber); }
   .feat.teal  { --c: var(--teal); }
   .feat.pink  { --c: var(--pink); }
+  .feat.violet { --c: var(--violet); }
   .feat .ico {
     width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
     background: color-mix(in oklab, var(--c), transparent 74%);
@@ -189,6 +191,10 @@
         <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg></div>
         <h2 data-t="f4.title"></h2><p data-t="f4.body"></p>
       </div>
+      <div class="feat violet">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 22v-6"/><path d="M12 8V2"/><path d="M4 12H2"/><path d="M10 12H8"/><path d="M16 12h-2"/><path d="M22 12h-2"/><path d="m15 19-3-3-3 3"/><path d="m15 5-3 3-3-3"/></svg></div>
+        <h2 data-t="f5.title"></h2><p data-t="f5.body"></p>
+      </div>
     </div>
     <code class="install"><span class="p">$</span>dsh plugin --profile web add @xiaoso/dsh-tool-plus</code>
   </section>
@@ -208,6 +214,7 @@
       "f2.title": "命令可换", "f2.body": "每条命令可选插件内建、系统程序或自选程序",
       "f3.title": "文件工具", "f3.body": "<code>read</code> 先看代码结构再展开细节，PDF、Office、SQLite 直接读",
       "f4.title": "安全 rm", "f4.body": "删除的文件进回收站，误删能恢复，<code>command rm</code> 才真删",
+      "f5.title": "对话压缩", "f5.body": "可选开启，摘要在后台提前写好，长对话接着聊",
       rmNote: "# 进回收站",
     },
     en: {
@@ -219,6 +226,7 @@
       "f2.title": "Swap commands", "f2.body": "Per command: built-in, system program, or your own",
       "f3.title": "File tools", "f3.body": "<code>read</code> outlines code first; reads PDF, Office, SQLite",
       "f4.title": "Safe rm", "f4.body": "Deletes go to the trash; <code>command rm</code> deletes for real",
+      "f5.title": "Compaction", "f5.body": "Optional; summaries are written in the background",
       rmNote: "# to trash",
     },
   };
@@ -248,7 +256,8 @@
     win("w1", "Windows PowerShell") + win("w2", "PowerShell 7") + win("w3", "PowerShell") +
     win("w4", "<b>bash</b> · Tool Plus", true);
 
-  // Names come from src/tools/bash/builtin-commands.ts (plugin built-ins only).
+  // Only names the plugin provides itself: the engine's shellBuiltins() and
+  // DSH_CMDS_COMMANDS in src/tools/bash/dsh-cmds.ts.
   const NAMES = `cat grep head tail sed sort uniq wc jq cut tr find xargs diff tee cp mv rm mkdir
     touch ls du df stat rg fd base64 sha256sum tree zip gzip xz zstd bc uuidgen hexdump strings
     envsubst timeout pkill which date seq realpath basename dirname sponge nproc uname paste comm`

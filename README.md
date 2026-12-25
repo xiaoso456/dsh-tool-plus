@@ -18,7 +18,9 @@
 
 </div>
 
-DeepSeek Harness 基础工具增强：用 bash 取代 PowerShell 承担 shell 场景，并提供结构化 read、多模式 edit、write、全文搜索与图像直读；还能接管对话压缩，在后台提前写好摘要，长对话一般不用停下来等。内核移植自 [Oh My Pi](https://github.com/can1357/oh-my-pi)，安装后自动接管官方的 bash / pwsh / 文件 / 搜索工具。
+DeepSeek Harness 基础工具增强，内核移植自 [Oh My Pi](https://github.com/can1357/oh-my-pi)。用内置的 bash 取代 PowerShell，并提供结构化 read、多模式 edit、write、全文搜索、图像直读和安全删除；还支持异步预压缩：摘要在后台提前写好，长对话一般不用停下来等。
+
+装好后选用它带的[两个预设](#预设)，官方的 bash / pwsh / 文件 / 搜索工具就换成本插件的。
 
 > ⚠️ **DSH 的「仅可查看」和「工作区内修改」对本插件不生效。**
 > 本插件的 `bash`、`write`、`edit`、`ast_edit` 都能修改工作区以外的文件，也不会先弹出确认。
