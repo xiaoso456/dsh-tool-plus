@@ -30,6 +30,7 @@ import { registerAstEdit } from './tools/ast-edit/adapter/index.ts'
 import { registerAstEditSettling } from './tools/ast-edit/adapter/settle.ts'
 import { registerAstGrep } from './tools/ast-grep/adapter/index.ts'
 import { installBashLifecycle, registerBash } from './tools/bash/adapter/index.ts'
+import { sweepStaleSnapshots } from './tools/bash/shell-snapshot.ts'
 import { sweepStaleSpillFiles } from './tools/bash/spill.ts'
 import { runtimeLogger, setRuntimeLogger } from './tools/shared/logger.ts'
 import { installPendingGate } from './tools/bridge/pending-gate.ts'
@@ -63,7 +64,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     runtimeLogger().debug('host console', { outcome: hostConsole })
   }
 
-  // Best-effort sweep of orphaned spill/artifact files (>24h old).
+  // What hosts that were killed left in the temp directory.
+  sweepStaleSnapshots()
   sweepStaleSpillFiles()
   sweepStaleArtifacts()
 

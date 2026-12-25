@@ -9,13 +9,18 @@ import * as http from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll } from 'vitest'
+import { defaultInitScriptPath, initLogPath } from '../../src/tools/bash/init-script.ts'
 import { listen } from './listen.ts'
 
 const directories: string[] = []
 const servers: http.Server[] = []
 
 afterAll(async () => {
-  for (const dir of directories.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of directories.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true })
+    // Written by a shell whose $DSH_HOME was this directory.
+    fs.rmSync(initLogPath(defaultInitScriptPath({ DSH_HOME: dir })), { force: true })
+  }
   await Promise.all(servers.splice(0).map(server => new Promise(resolve => {
     server.close(resolve)
     server.closeAllConnections()

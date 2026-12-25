@@ -17,6 +17,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { sweepStaleTree } from './temp-sweep.ts'
 
 /** Shared artifacts root (one directory per session lives beneath it). */
 export function artifactsRoot(): string {
@@ -50,49 +51,7 @@ function sanitizeSessionId(sessionId: string): string {
   return cleaned.length > 0 ? cleaned : 'anonymous'
 }
 
-/** Age after which an artifact is considered orphaned. */
-const STALE_MS = 24 * 60 * 60 * 1000
-
-/**
- * Best-effort sweep of artifacts older than 24h (matches the bash spill sweep).
- * Never throws; returns the number of files removed.
- */
-export function sweepStaleArtifacts(now: number = Date.now()): number {
-  const root = artifactsRoot()
-  let removed = 0
-  const sweepDir = (dir: string): void => {
-    let entries: fs.Dirent[]
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) {
-        sweepDir(full)
-        // A session directory that lost all its files is residue — but only once
-        // it has been empty for a full stale window. A just-created directory is
-        // empty too, and a concurrent plugin apply() must not delete the
-        // directory a live session is about to write into (the artifacts-seam
-        // spec covers exactly that race).
-        try {
-          if (full !== root && fs.readdirSync(full).length === 0 && now - fs.statSync(full).mtimeMs > STALE_MS) fs.rmdirSync(full)
-        } catch {
-          /* ignore */
-        }
-        continue
-      }
-      try {
-        if (now - fs.statSync(full).mtimeMs > STALE_MS) {
-          fs.unlinkSync(full)
-          removed++
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  sweepDir(root)
-  return removed
+/** Remove what sessions of earlier days fetched. */
+export function sweepStaleArtifacts(): void {
+  sweepStaleTree(artifactsRoot())
 }

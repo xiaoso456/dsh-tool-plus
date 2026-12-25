@@ -17,6 +17,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runtimeLogger } from "../shared/logger.ts";
+import { sweepStaleTree } from "../shared/temp-sweep.ts";
 
 // Read the shell helper script at module load.
 // In dev the file sits next to this source file; in the bundled lib/ layout
@@ -232,6 +233,35 @@ fi
 `.trim();
 }
 
+/**
+ * Not upstream's `omp-shell-snapshots`: {@link sweepStaleSnapshots} must not
+ * reach the files of an Oh My Pi on the same machine.
+ *
+ * Per-uid: `os.tmpdir()` is shared between accounts on Linux and this dir is
+ * 0700 because the script may inline env-var values referenced by captured
+ * functions, so a single shared name would lock every other account out.
+ */
+function snapshotDir(): string {
+	const uid = process.getuid?.();
+	return path.join(os.tmpdir(), uid === undefined ? "dsh-tool-plus-snapshots" : `dsh-tool-plus-snapshots-${uid}`);
+}
+
+/** Keep a snapshot out of the sweep of another host starting now; false when it is gone. */
+function markInUse(snapshotPath: string): boolean {
+	const now = new Date();
+	try {
+		fs.utimesSync(snapshotPath, now, now);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Remove the snapshots of hosts that did not get to {@link cleanupSnapshots}. */
+export function sweepStaleSnapshots(): void {
+	sweepStaleTree(snapshotDir());
+}
+
 export interface SnapshotOptions {
 	/** Capture functions, aliases and options from the user's rc file (bash only). */
 	captureUserRc: boolean
@@ -260,19 +290,15 @@ export async function getOrCreateSnapshot(
 	const capture = captureUserRc && platform !== "win32";
 	const cacheKey = JSON.stringify([shell, capture, additions]);
 	const cached = cachedSnapshotPaths.get(cacheKey);
-	if (cached && fs.existsSync(cached)) return cached;
+	if (cached && markInUse(cached)) return cached;
 
-	// Per-uid: `os.tmpdir()` is shared between accounts on Linux and this dir is
-	// 0700 because the script may inline env-var values referenced by captured
-	// functions, so a single shared name would lock every other account out.
-	const uid = process.getuid?.();
-	const snapshotDir = path.join(os.tmpdir(), uid === undefined ? "omp-shell-snapshots" : `omp-shell-snapshots-${uid}`);
-	const snapshotPath = path.join(snapshotDir, `snapshot-${crypto.randomUUID()}.sh`);
+	const dir = snapshotDir();
+	const snapshotPath = path.join(dir, `snapshot-${crypto.randomUUID()}.sh`);
 	try {
-		fs.mkdirSync(snapshotDir, { recursive: true, mode: 0o700 });
+		fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 		// `mode` only applies to a fresh mkdir; EPERM (foreign owner) surfaces on the write below.
 		try {
-			fs.chmodSync(snapshotDir, 0o700);
+			fs.chmodSync(dir, 0o700);
 		} catch {
 			// best-effort
 		}
@@ -286,7 +312,7 @@ export async function getOrCreateSnapshot(
 		}
 		if (additions.length > 0) fs.appendFileSync(snapshotPath, `\n${additions.join("\n")}\n`);
 	} catch (err) {
-		runtimeLogger().warn("shell-snapshot: cannot write the snapshot", { dir: snapshotDir, err: String(err) });
+		runtimeLogger().warn("shell-snapshot: cannot write the snapshot", { dir, err: String(err) });
 		return null;
 	}
 	cachedSnapshotPaths.set(cacheKey, snapshotPath);

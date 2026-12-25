@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { OutputTruncateConfig } from '../../src/config/settings.ts'
+import { getOrCreateSnapshot, sweepStaleSnapshots } from '../../src/tools/bash/shell-snapshot.ts'
 import { allocateSpillFile, saveOriginalText, sweepStaleSpillFiles } from '../../src/tools/bash/spill.ts'
 import { applyConfiguredTruncation } from '../../src/tools/bash/truncate.ts'
 import { OutputSink } from '../../src/tools/omp/session/streaming-output.ts'
@@ -94,6 +95,18 @@ describe('files left behind', () => {
     expect([stale, legacy, fresh].map(file => fs.existsSync(file))).toEqual([false, false, true])
     expect(fs.readFileSync(fresh, 'utf8')).toBe('original\n')
     fs.rmSync(fresh)
+  })
+
+  it('so do shell snapshots, unless a shell has just started from one', async () => {
+    const make = async (line: string) => (await getOrCreateSnapshot('bash', {}, { captureUserRc: false, additions: [line] }))!
+    const [idle, used] = [await make('IDLE=1'), await make('USED=1')]
+    for (const file of [idle, used]) age(file)
+    expect(await make('USED=1')).toBe(used)
+    sweepStaleSnapshots()
+    expect([idle, used].map(file => fs.existsSync(file))).toEqual([false, true])
+    const again = await make('IDLE=1')
+    expect(fs.readFileSync(again, 'utf8')).toContain('IDLE=1')
+    for (const file of [again, used]) fs.rmSync(file)
   })
 
   it('so do artifacts, but never a directory a live session was just given', () => {
