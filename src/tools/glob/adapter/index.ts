@@ -111,6 +111,8 @@ export function registerGlob(ctx: Context, getConfig: () => RuntimeConfig): void
     async execute(args: any, exec: any) {
       return executeGlobTool(exec, getConfig(), args)
     },
+    // 只读，和官方的搜索工具一样可以并行；不声明的话宿主会让同一批调用排队。
+    isConcurrencySafe: () => true,
     presentCall: (args: any) => {
       const target = globSearchPath(args) ?? '*'
       return { card: 'generic', title: `Glob ${target.slice(0, 80)}`, kind: 'execute', rawInput: target }

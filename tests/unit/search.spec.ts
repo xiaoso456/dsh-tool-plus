@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { resolveConfig, type Config } from '../../src/config/settings.ts'
 import { executeGlobTool } from '../../src/tools/glob/adapter/index.ts'
 import { executeGrepTool } from '../../src/tools/grep/adapter/index.ts'
-import { execFor, tempDir } from '../support/tool-fixtures.ts'
+import { pluginHost } from '../support/plugin-host.ts'
+import { execFor, serve, tempDir } from '../support/tool-fixtures.ts'
 
 const grep = async (dir: string, args: Record<string, unknown>, config: Config = {}) => {
   const { files = [], text } = await executeGrepTool(execFor(dir), resolveConfig(config), { pattern: 'needle', ...args })
@@ -157,3 +158,17 @@ describe('nothing is left out silently', () => {
     expect(text.includes(`Requested limit ${limit} clamped to the max of ${count}`)).toBe(clamped)
   })
 })
+
+it('searches sent in one step run side by side, also over the same page', async () => {
+  // The page is held back until both greps ask for it: had any of the four to wait for the one before, the second never would.
+  const waiting: Array<() => void> = []
+  const origin = await serve((_req, res) => {
+    waiting.push(() => res.writeHead(200, { 'content-type': 'text/plain' }).end('needle in the page\n'))
+    if (waiting.length === 2) for (const answer of waiting) answer()
+  })
+  const { callTogether } = (await pluginHost({ astGrepEnabled: true })).conversation(tempDir({ 'needle.ts': 'find(1)\n' }))
+  const page = { pattern: 'needle', path: `${origin}/page.txt` }
+  const results = await callTogether(['grep', page], ['glob', { path: '*.ts' }], ['ast_grep', { pat: 'find($A)', path: '.' }], ['grep', page])
+  expect(results.map(({ text }) => text)).toEqual(
+    ['needle in the page', 'needle.ts', 'find(1)', 'needle in the page'].map(found => expect.stringContaining(found)))
+}, 10_000)

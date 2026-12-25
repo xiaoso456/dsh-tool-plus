@@ -133,6 +133,8 @@ export function registerGrep(ctx: Context, getConfig: () => RuntimeConfig): void
     async execute(args: any, exec: any) {
       return executeGrepTool(exec, getConfig(), args)
     },
+    // 只读，和官方的搜索工具一样可以并行；不声明的话宿主会让同一批调用排队。
+    isConcurrencySafe: () => true,
     presentCall: (args: any) => ({
       card: 'generic',
       title: `Grep ${String(args.pattern ?? '').slice(0, 60)}`,

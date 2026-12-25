@@ -33,6 +33,8 @@ export interface CallResult {
 export interface Conversation {
   agent: Agent
   call: (tool: string, args: Record<string, unknown>) => Promise<CallResult>
+  /** Several calls of one model step; the host decides which of them may overlap. */
+  callTogether: (...calls: Array<[tool: string, args: Record<string, unknown>]>) => Promise<CallResult[]>
   bash: (command: string, args?: Record<string, unknown>) => Promise<CallResult>
   /** Wait for a background job and return everything it wrote for the model. */
   jobOutput: (started: CallResult) => Promise<string>
@@ -71,19 +73,21 @@ export async function mountPlugin(config: Config = {}): Promise<PluginHost> {
     const agent = { id, ctx: scope.ctx, inject: () => {}, session: { id, header } } as unknown as Agent
     ctx.agents.register(agent)
 
-    const call = async (tool: string, args: Record<string, unknown>): Promise<CallResult> => {
+    const callTogether: Conversation['callTogether'] = async (...calls) => {
       const batch = await ctx.tools.execute({
         signal,
-        calls: [{ type: 'tool-call', id: ToolCallId(`call-${++nextId}`), name: tool, arguments: JSON.stringify(args) }],
+        calls: calls.map(([tool, args]) => ({ type: 'tool-call', id: ToolCallId(`call-${++nextId}`), name: tool, arguments: JSON.stringify(args) })),
         agent,
       })
-      const { content, isError } = batch.results[0]!.result
-      return { text: content.map(block => block.type === 'text' ? block.text : '').join(''), isError: isError === true }
+      return batch.results.map(({ result: { content, isError } }) =>
+        ({ text: content.map(block => block.type === 'text' ? block.text : '').join(''), isError: isError === true }))
     }
+    const call: Conversation['call'] = async (tool, args) => (await callTogether([tool, args]))[0]!
 
     return {
       agent,
       call,
+      callTogether,
       bash: (command, args = {}) => call('bash', { command, ...args }),
       jobOutput: async (started) => {
         const job = started.text.match(/job (bash-[0-9a-z]+)/)?.[1] as JobId | undefined

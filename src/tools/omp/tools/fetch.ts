@@ -9,6 +9,8 @@
  * `./url-payload`. This module picks the reader options from the settings and
  * shapes the text the model sees.
  */
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ReaderRemoteBackend } from "@oh-my-pi/pi-natives";
@@ -184,10 +186,18 @@ export async function materializeUrlTarget(
 	}
 	const dir = path.join(root, "url-search");
 	await fs.mkdir(dir, { recursive: true });
-	const hash = Bun.hash(`${raw ? "raw" : "rendered"}:${details.finalUrl}`).toString(36);
+	const hash = Bun.hash(`${details.finalUrl}\n${content}`).toString(36);
 	const extension = urlExtension(details.finalUrl);
 	const file = path.join(dir, `${hash}${/^\.[a-z0-9][a-z0-9+.-]{0,15}$/.test(extension) ? extension : ".txt"}`);
-	await fs.writeFile(file, content);
+	// Searches that run side by side share this file. It is named by its content and
+	// moved into place whole, so none of them can find it empty or half written.
+	const partial = `${file}.${randomUUID()}`;
+	await fs.writeFile(partial, content);
+	await fs.rename(partial, file).catch(async error => {
+		await fs.rm(partial, { force: true });
+		// Windows refuses to replace a file another search has open; that one has the same content.
+		if (!existsSync(file)) throw error;
+	});
 	return file;
 }
 
