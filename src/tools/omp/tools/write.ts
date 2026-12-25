@@ -1,5 +1,4 @@
 import { type ArchiveMemberContent, archiveFormatFromPath, parseArchivePathCandidates } from "@oh-my-pi/pi-utils/ar";
-import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
@@ -16,7 +15,9 @@ import { type ConflictEntry, conflictRegionPresent, conflictRegionsEqual, expand
 import type { OutputMeta } from "../../omp/tools/output-meta.ts";
 import { formatPathRelativeToCwd, probeLiteralPathExists, resolveToCwd, splitPathAndSel } from "../../omp/tools/path-utils.ts";
 import { shortenPath } from "../../omp/tools/render-utils.ts";
-import { deleteRowByKey, deleteRowByRowId, insertRow, isSqliteFile, parseSqlitePathCandidates, resolveTableRowLookup, updateRowByKey, updateRowByRowId } from "../../omp/tools/sqlite-reader.ts";
+import { runSqlite } from "./sqlite-client.ts";
+import type { SqliteOperation } from "./sqlite-operations.ts";
+import { isSqliteFile, parseSqlitePathCandidates } from "../../omp/tools/sqlite-reader.ts";
 import { ToolError } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
 import type { AgentToolResult } from "./tool-types.ts";
@@ -394,6 +395,48 @@ function parseSqliteWriteTarget(subPath: string, queryString: string): { table: 
 	return { table, key };
 }
 
+type SqliteRowWrite = Extract<SqliteOperation, { kind: "insert" | "update" | "delete" }>;
+
+/** What `content` asks of a table: nothing deletes the row, a JSON object of columns sets or adds one. */
+function parseSqliteRowWrite(content: string, table: string, key: string | undefined): SqliteRowWrite {
+	if (content.trim().length === 0) {
+		if (!key) {
+			throw new ToolError("SQLite deletes require a row key in the path");
+		}
+		return { kind: "delete", table, key };
+	}
+
+	let data: unknown;
+	try {
+		data = Bun.JSON5.parse(content);
+	} catch (error) {
+		throw new ToolError(
+			`SQLite write content must be valid JSON5: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	if (!isRecord(data)) {
+		throw new ToolError("SQLite write content must be a JSON object");
+	}
+	return key ? { kind: "update", table, key, data } : { kind: "insert", table, data };
+}
+
+/** Write the row and say what became of it. */
+async function writeSqliteRow(file: string, write: SqliteRowWrite): Promise<string> {
+	switch (write.kind) {
+		case "insert":
+			await runSqlite(file, write);
+			return `Inserted row into ${write.table}`;
+		case "update":
+			return (await runSqlite(file, write)) > 0
+				? `Updated row '${write.key}' in ${write.table}`
+				: `No row updated in ${write.table} for key '${write.key}'`;
+		case "delete":
+			return (await runSqlite(file, write)) > 0
+				? `Deleted row '${write.key}' from ${write.table}`
+				: `No row deleted from ${write.table} for key '${write.key}'`;
+	}
+}
+
 /**
  * Write tool implementation.
  *
@@ -575,80 +618,18 @@ export class WriteTool {
 	async #writeSqliteRow(
 		displayPath: string,
 		content: string,
-		resolvedSqlitePath: ResolvedSqliteWritePath,
+		{ absolutePath, exists, table, key }: ResolvedSqliteWritePath,
 		files: HeldFiles,
 	): Promise<AgentToolResult<WriteToolDetails>> {
-		let db: Database | null = null;
-		try {
-			if (!resolvedSqlitePath.exists) {
-				throw new ToolError(`SQLite database '${displayPath}' not found`);
-			}
-
-			await files.admitInPlace(resolvedSqlitePath.absolutePath);
-			db = new Database(resolvedSqlitePath.absolutePath, { create: false, strict: true });
-			db.run("PRAGMA busy_timeout = 3000");
-
-			const trimmedContent = content.trim();
-			let resultText: string;
-			if (trimmedContent.length === 0) {
-				if (!resolvedSqlitePath.key) {
-					throw new ToolError("SQLite deletes require a row key in the path");
-				}
-
-				const lookup = resolveTableRowLookup(db, resolvedSqlitePath.table);
-				const deleted =
-					lookup.kind === "pk"
-						? deleteRowByKey(db, resolvedSqlitePath.table, lookup, resolvedSqlitePath.key)
-						: deleteRowByRowId(db, resolvedSqlitePath.table, resolvedSqlitePath.key);
-				resultText =
-					deleted > 0
-						? `Deleted row '${resolvedSqlitePath.key}' from ${resolvedSqlitePath.table}`
-						: `No row deleted from ${resolvedSqlitePath.table} for key '${resolvedSqlitePath.key}'`;
-			} else {
-				let parsedContent: unknown;
-				try {
-					parsedContent = Bun.JSON5.parse(content);
-				} catch (error) {
-					throw new ToolError(
-						`SQLite write content must be valid JSON5: ${error instanceof Error ? error.message : String(error)}`,
-					);
-				}
-
-				if (!isRecord(parsedContent)) {
-					throw new ToolError("SQLite write content must be a JSON object");
-				}
-
-				if (resolvedSqlitePath.key) {
-					const lookup = resolveTableRowLookup(db, resolvedSqlitePath.table);
-					const updated =
-						lookup.kind === "pk"
-							? updateRowByKey(db, resolvedSqlitePath.table, lookup, resolvedSqlitePath.key, parsedContent)
-							: updateRowByRowId(db, resolvedSqlitePath.table, resolvedSqlitePath.key, parsedContent);
-					resultText =
-						updated > 0
-							? `Updated row '${resolvedSqlitePath.key}' in ${resolvedSqlitePath.table}`
-							: `No row updated in ${resolvedSqlitePath.table} for key '${resolvedSqlitePath.key}'`;
-				} else {
-					insertRow(db, resolvedSqlitePath.table, parsedContent);
-					resultText = `Inserted row into ${resolvedSqlitePath.table}`;
-				}
-			}
-
-			return toolResult<WriteToolDetails>({ resolvedPath: resolvedSqlitePath.absolutePath })
-				.text(resultText)
-				.sourcePath(resolvedSqlitePath.absolutePath)
-				.done();
-		} catch (error) {
-			if (isEnoent(error)) {
-				throw new ToolError(`SQLite database '${displayPath}' not found`);
-			}
-			if (error instanceof ToolError) {
-				throw error;
-			}
-			throw new ToolError(error instanceof Error ? error.message : String(error));
-		} finally {
-			db?.close();
+		if (!exists) {
+			throw new ToolError(`SQLite database '${displayPath}' not found`);
 		}
+		const write = parseSqliteRowWrite(content, table, key);
+		await files.admitInPlace(absolutePath);
+		return toolResult<WriteToolDetails>({ resolvedPath: absolutePath })
+			.text(await writeSqliteRow(absolutePath, write))
+			.sourcePath(absolutePath)
+			.done();
 	}
 
 	/**

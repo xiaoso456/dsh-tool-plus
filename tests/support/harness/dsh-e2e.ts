@@ -56,7 +56,9 @@ const EXPECTATIONS: ReadonlyArray<{ turn: string; tool: string; expect?: RegExp 
   { turn: '09-ast-edit', tool: 'ast_edit', expect: /NOT modified yet/ },
   { turn: '10-ast-edit-apply', tool: 'ast_edit_apply', expect: /Applied 1 replacement/ },
   { turn: '11-read-after-apply', tool: 'read', expect: /name \+ GREETING/ },
-  { turn: '12-final', tool: '(final)' },
+  { turn: '12-bash-make-database', tool: 'bash', expect: /MOCK_E2E_DB_OK/ },
+  { turn: '13-read-sqlite', tool: 'read', expect: /\| 42 / },
+  { turn: '14-final', tool: '(final)' },
 ]
 
 interface ChatBody {

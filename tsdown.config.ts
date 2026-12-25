@@ -119,6 +119,17 @@ export default defineConfig([
     },
   },
   {
+    // One SQLite operation, run outside the host (src/tools/omp/tools/sqlite-client.ts).
+    // Standalone like the one above: node builtins only.
+    entry: { 'sqlite-main': 'src/tools/omp/tools/sqlite-main.ts' },
+    outDir: 'lib',
+    format: ['esm'],
+    platform: 'node',
+    target: 'es2024',
+    dts: false,
+    clean: true,
+  },
+  {
     // Browser half: the settings card, emitted as the closure-factory bundle
     // the module loader expects (`window.__ModuleLoader__.load({id, factory})`).
     // It lands next to the node half as exactly lib/client.js.

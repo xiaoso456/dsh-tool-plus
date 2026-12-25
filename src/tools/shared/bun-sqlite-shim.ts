@@ -1,8 +1,7 @@
 /**
  * DSH bun:sqlite shim (node:sqlite implementation).
  *
- * OMP tool code (ported into tools/omp) imports `bun:sqlite` and
- * relies on Bun's synchronous SQLite API. Node 22 exposes the same SQLite
+ * OMP tool code (ported into tools/omp) relies on Bun's synchronous SQLite API. Node 22 exposes the same SQLite
  * engine through `node:sqlite` (`DatabaseSync` / `StatementSync`, experimental
  * but flag-free since 22.13); this module re-implements the Bun API subset the
  * ported code actually uses so the OMP sources type-check and run unchanged.
@@ -25,8 +24,7 @@
  *   database, so `finalize()` is a safe no-op.
  * - bun `db.transaction(fn)` → BEGIN/COMMIT/ROLLBACK wrapper.
  *
- * Bindings: bun accepts booleans; node:sqlite rejects them (see the note in
- * `src/tools/shared/sqlite-reader.ts`). `SQLQueryBindings` therefore includes
+ * Bindings: bun accepts booleans; node:sqlite rejects them. `SQLQueryBindings` therefore includes
  * `boolean` to match the unmodified OMP write code, and the shim coerces
  * booleans to `1`/`0` before handing values to node:sqlite.
  *

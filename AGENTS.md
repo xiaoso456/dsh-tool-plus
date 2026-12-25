@@ -20,6 +20,7 @@ pnpm presets:check && pnpm typecheck && pnpm build && pnpm test
 - **会话状态按引用持有**（`bridge/session.ts`），不要每次调用拷进拷出。
 - **改用户文件只走 `FileMutations`**：直接写磁盘，不走 `ctx.fs`。从读原内容到写完都放在 `mutations.hold(文件, …)` 里。引擎原地改写的（`ast_edit`、SQLite）动手前先过 `admitInPlace`。
 - **引擎给的内容逐字落盘**。notebook 解码只用引擎的 `notebookToEditableText`，不要再写渲染器或编码器。
+- **SQLite 只在独立进程里跑**，走 `runSqlite`，不要在宿主里打开数据库：查询会占住线程，也无法中断。
 - **不支持内部协议**（`artifact://`、`local://` 等），由 `assertFilesystemPath` 统一拒绝。
 - **网页读取由原生 `Reader` 驱动**，不要加 TS 站点抓取器。内网和本机地址（包括跳转后的）不得发给第三方读取服务，用 `isPublicUrl` 判断。
 - **bash 只有一条运行路径** `runBash`。影响 shell 的设置只从 `shellOptions(config)` 取，命令面板和状态探测也用它。

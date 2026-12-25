@@ -9,7 +9,6 @@
  * notebook, a SQLite table list, an archive listing, or else a one-line notice.
  */
 import { type ArchiveFormat, listArchiveRoot, sniffArchiveFormat } from "@oh-my-pi/pi-utils/ar";
-import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -28,7 +27,8 @@ import { formatDimensionNote, type ResizedImage, resizeImage } from "../utils/im
 import { CONVERTIBLE_EXTENSIONS, convertBufferWithMarkit } from "../utils/markit";
 import { applyListLimit } from "./list-limit";
 import { formatBytes } from "./render-utils";
-import { listTables, looksLikeSqlite, renderTableList } from "./sqlite-reader";
+import { runSqlite } from "./sqlite-client.ts";
+import { looksLikeSqlite, renderTableList } from "./sqlite-reader";
 
 // One MIME per markit converter (pdf, docx, pptx, xlsx, epub). Legacy `application/msword`,
 // `application/vnd.ms-*` and `application/rtf` are intentionally absent: markit has no converter for them.
@@ -183,14 +183,11 @@ function containerRenderer(
 
 async function renderSqlite(bytes: Uint8Array): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tool-plus-url-sqlite-"));
-	let db: Database | undefined;
 	try {
 		const file = path.join(dir, "payload.sqlite");
 		await fs.writeFile(file, bytes);
-		db = new Database(file, { readonly: true, strict: true });
-		return renderTableList(applyListLimit(listTables(db), { limit: LIST_LIMIT }).items);
+		return renderTableList(applyListLimit(await runSqlite(file, { kind: "list" }), { limit: LIST_LIMIT }).items);
 	} finally {
-		db?.close();
 		await fs.rm(dir, { recursive: true, force: true });
 	}
 }

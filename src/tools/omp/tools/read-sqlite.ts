@@ -1,6 +1,5 @@
-import { Database } from "bun:sqlite";
 import type { ToolSession } from "../../omp/sdk.ts";
-import { DEFAULT_MAX_LINES, truncateHead } from "../../omp/session/streaming-output.ts";
+import { truncateHead } from "../../omp/session/streaming-output.ts";
 import { applyListLimit } from "../../omp/tools/list-limit.ts";
 import { resolveReadPath } from "../../omp/tools/path-utils.ts";
 import type { ReadToolDetails } from "./read";
@@ -11,24 +10,18 @@ import {
 	isRemoteMountPath,
 	type SuffixMatchCache,
 } from "./read-path-resolution";
+import { runSqlite } from "./sqlite-client.ts";
+import type { SqliteSelector } from "./sqlite-operations.ts";
 import {
-	executeReadQuery,
-	getRowByKey,
-	getRowByRowId,
-	getTableSchema,
 	isSqliteFile,
-	listTables,
-	MAX_RAW_QUERY_ROWS,
 	parseSqlitePathCandidates,
 	parseSqliteSelector,
-	queryRows,
+	renderPage,
+	renderQueryResult,
 	renderRow,
 	renderSchema,
-	renderTable,
 	renderTableList,
-	resolveTableRowLookup,
 } from "../../omp/tools/sqlite-reader.ts";
-import { ToolError, throwIfAborted } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
 import type { AgentToolResult } from "./tool-types.ts";
 
@@ -90,126 +83,49 @@ export async function resolveSqliteReadPath(
 	return null;
 }
 export async function readSqlite(
-	resolvedSqlitePath: ResolvedSqliteReadPath,
+	{ absolutePath, sqliteSubPath, queryString, suffixResolution }: ResolvedSqliteReadPath,
 	signal?: AbortSignal,
 ): Promise<AgentToolResult<ReadToolDetails>> {
-	throwIfAborted(signal);
+	const selector = parseSqliteSelector(sqliteSubPath, queryString);
+	const details: ReadToolDetails = { resolvedPath: absolutePath, suffixResolution };
 
-	const selectorInput = {
-		subPath: resolvedSqlitePath.sqliteSubPath,
-		queryString: resolvedSqlitePath.queryString,
-	};
-	const selector = parseSqliteSelector(selectorInput.subPath, selectorInput.queryString);
-	const details: ReadToolDetails = {
-		resolvedPath: resolvedSqlitePath.absolutePath,
-		suffixResolution: resolvedSqlitePath.suffixResolution,
-	};
-
-	let db: Database | null = null;
-	try {
-		db = new Database(resolvedSqlitePath.absolutePath, { readonly: true, strict: true });
-		db.run("PRAGMA busy_timeout = 3000");
-		throwIfAborted(signal);
-
-		switch (selector.kind) {
-			case "list": {
-				const listLimit = applyListLimit(listTables(db), { limit: 500 });
-				const output = prependSuffixResolutionNotice(
-					renderTableList(listLimit.items),
-					resolvedSqlitePath.suffixResolution,
-				);
-				const truncation = truncateHead(output, { maxLines: Number.MAX_SAFE_INTEGER });
-				details.truncation = truncation.truncated ? truncation : undefined;
-				const resultBuilder = toolResult<ReadToolDetails>(details)
-					.text(truncation.content)
-					.sourcePath(resolvedSqlitePath.absolutePath)
-					.limits({ resultLimit: listLimit.meta.resultLimit?.reached });
-				if (truncation.truncated) {
-					resultBuilder.truncation(truncation, { direction: "head" });
-				}
-				return resultBuilder.done();
-			}
-			case "schema": {
-				const sampleRows = queryRows(db, selector.table, { limit: selector.sampleLimit, offset: 0 });
-				let output = renderSchema(getTableSchema(db, selector.table), {
-					columns: sampleRows.columns,
-					rows: sampleRows.rows,
-				});
-				if (sampleRows.rows.length < sampleRows.totalCount) {
-					const remaining = sampleRows.totalCount - sampleRows.rows.length;
-					output += `\n[${remaining} more rows; append :${selector.table}?limit=20&offset=${sampleRows.rows.length} to the database path to continue]`;
-				}
-				return toolResult<ReadToolDetails>(details)
-					.text(prependSuffixResolutionNotice(output, resolvedSqlitePath.suffixResolution))
-					.sourcePath(resolvedSqlitePath.absolutePath)
-					.done();
-			}
-			case "row": {
-				const lookup = resolveTableRowLookup(db, selector.table);
-				const row =
-					lookup.kind === "pk"
-						? getRowByKey(db, selector.table, lookup, selector.key)
-						: getRowByRowId(db, selector.table, selector.key);
-				if (!row) {
-					return toolResult<ReadToolDetails>(details)
-						.text(
-							prependSuffixResolutionNotice(
-								`No row found in table '${selector.table}' for key '${selector.key}'.`,
-								resolvedSqlitePath.suffixResolution,
-							),
-						)
-						.sourcePath(resolvedSqlitePath.absolutePath)
-						.done();
-				}
-				return toolResult<ReadToolDetails>(details)
-					.text(prependSuffixResolutionNotice(renderRow(row), resolvedSqlitePath.suffixResolution))
-					.sourcePath(resolvedSqlitePath.absolutePath)
-					.done();
-			}
-			case "query": {
-				const page = queryRows(db, selector.table, selector);
-				return toolResult<ReadToolDetails>(details)
-					.text(
-						prependSuffixResolutionNotice(
-							renderTable(page.columns, page.rows, {
-								totalCount: page.totalCount,
-								offset: selector.offset,
-								limit: selector.limit,
-								table: selector.table,
-								dbPath: resolvedSqlitePath.absolutePath,
-							}),
-							resolvedSqlitePath.suffixResolution,
-						),
-					)
-					.sourcePath(resolvedSqlitePath.absolutePath)
-					.done();
-			}
-			case "raw": {
-				const result = executeReadQuery(db, selector.sql);
-				let output = renderTable(result.columns, result.rows, {
-					totalCount: result.rows.length,
-					offset: 0,
-					limit: result.rows.length || DEFAULT_MAX_LINES,
-					table: "query",
-					dbPath: resolvedSqlitePath.absolutePath,
-				});
-				if (result.truncated) {
-					output += `\n[Output capped at ${MAX_RAW_QUERY_ROWS} rows; add a LIMIT/OFFSET clause to the query to page through more]`;
-				}
-				return toolResult<ReadToolDetails>(details)
-					.text(prependSuffixResolutionNotice(output, resolvedSqlitePath.suffixResolution))
-					.sourcePath(resolvedSqlitePath.absolutePath)
-					.done();
-			}
+	if (selector.kind === "list") {
+		const listLimit = applyListLimit(await runSqlite(absolutePath, selector, signal), { limit: 500 });
+		const output = prependSuffixResolutionNotice(renderTableList(listLimit.items), suffixResolution);
+		const truncation = truncateHead(output, { maxLines: Number.MAX_SAFE_INTEGER });
+		details.truncation = truncation.truncated ? truncation : undefined;
+		const resultBuilder = toolResult<ReadToolDetails>(details)
+			.text(truncation.content)
+			.sourcePath(absolutePath)
+			.limits({ resultLimit: listLimit.meta.resultLimit?.reached });
+		if (truncation.truncated) {
+			resultBuilder.truncation(truncation, { direction: "head" });
 		}
+		return resultBuilder.done();
+	}
+	return toolResult<ReadToolDetails>(details)
+		.text(prependSuffixResolutionNotice(await readSelection(absolutePath, selector, signal), suffixResolution))
+		.sourcePath(absolutePath)
+		.done();
+}
 
-		throw new ToolError("Unsupported SQLite selector");
-	} catch (error) {
-		if (error instanceof ToolError) {
-			throw error;
+async function readSelection(
+	file: string,
+	selector: Exclude<SqliteSelector, { kind: "list" }>,
+	signal?: AbortSignal,
+): Promise<string> {
+	switch (selector.kind) {
+		case "schema": {
+			const { sql, sample } = await runSqlite(file, selector, signal);
+			return renderSchema(sql, selector.table, sample);
 		}
-		throw new ToolError(error instanceof Error ? error.message : String(error));
-	} finally {
-		db?.close();
+		case "row": {
+			const row = await runSqlite(file, selector, signal);
+			return row ? renderRow(row) : `No row found in table '${selector.table}' for key '${selector.key}'.`;
+		}
+		case "query":
+			return renderPage(await runSqlite(file, selector, signal), selector);
+		case "raw":
+			return renderQueryResult(await runSqlite(file, selector, signal));
 	}
 }

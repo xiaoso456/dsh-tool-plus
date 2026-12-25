@@ -119,9 +119,29 @@
       ]
     },
     {
-      "name": "12-final",
+      "name": "12-bash-make-database",
       "match": { "requestIndex": 11, "firstUserMessageContains": "E2E-RUN", "toolResultContains": "name + GREETING" },
-      "reasoning": "每条路都走完了，而且读回的文件里确实是改写后的写法，收尾。",
+      "reasoning": "建一个小数据库，下一步读它。",
+      "toolCalls": [
+        {
+          "id": "call_bash_db",
+          "name": "bash",
+          "arguments": "{\"command\":\"node -e \\\"new (require('node:sqlite').DatabaseSync)(process.argv[1]).exec('CREATE TABLE IF NOT EXISTS greetings (text); INSERT INTO greetings VALUES (42)')\\\" '<scratch>/data.db' && echo MOCK_E2E_DB_OK\",\"description\":\"Create a small SQLite database\"}"
+        }
+      ]
+    },
+    {
+      "name": "13-read-sqlite",
+      "match": { "requestIndex": 12, "firstUserMessageContains": "E2E-RUN" },
+      "reasoning": "SQLite 由构建产物里的独立进程来读，单元测试跑的是源码，只有这里走得到它。",
+      "toolCalls": [
+        { "id": "call_read_db", "name": "read", "arguments": "{\"path\":\"<scratch>/data.db:greetings\"}" }
+      ]
+    },
+    {
+      "name": "14-final",
+      "match": { "requestIndex": 13, "firstUserMessageContains": "E2E-RUN" },
+      "reasoning": "每条路都走完了，收尾。",
       "text": "MOCK_E2E_FINAL"
     },
     {

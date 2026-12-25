@@ -1,5 +1,9 @@
-import type { Database, SQLQueryBindings } from "bun:sqlite";
+/**
+ * How a database is addressed (`data.db:users?limit=5`) and how its rows read as text.
+ * The queries themselves are in `sqlite-operations.ts`.
+ */
 import { formatBytes, replaceTabs, truncateToWidth } from "./render-utils";
+import type { SqliteCell, SqlitePage, SqliteRows, SqliteSelector, SqliteTableSummary, TableRowCount } from "./sqlite-operations.ts";
 import { ToolError } from "./tool-errors";
 
 const SQLITE_MAGIC = new Uint8Array([
@@ -17,8 +21,6 @@ const SQLITE_PATH_PATTERN = /\.(?:sqlite3?|db3?)(?=(?::|\?|$))/gi;
 const DEFAULT_QUERY_LIMIT = 20;
 const DEFAULT_SCHEMA_SAMPLE_LIMIT = 5;
 const MAX_QUERY_LIMIT = 500;
-/** Row cap for raw `?q=` SQL — protects against `SELECT *` on multi-million-row tables. */
-export const MAX_RAW_QUERY_ROWS = 1000;
 const MAX_RENDER_WIDTH = 120;
 const MAX_COLUMN_WIDTH = 40;
 /**
@@ -34,73 +36,10 @@ const MIN_COLUMN_WIDTH = 3;
 const COLUMN_SEPARATOR_WIDTH = 3;
 /** Constant frame overhead added once to every row (leading `"|"` + trailing `" |"` after the per-column accounting). */
 const TABLE_FRAME_WIDTH = 1;
-/**
- * Upper bound on rows scanned when counting a table for the listing. SQLite has
- * no stored row count, so `COUNT(*)` is a full b-tree scan — multi-second on a
- * multi-GB database, and `bun:sqlite` runs it synchronously on the JS thread
- * that also drives the TUI, freezing rendering and input. The listing instead
- * trusts the planner's `sqlite_stat1` estimate for large tables and only counts
- * exactly when a table is provably small, reading at most this many rows.
- */
-const ROW_COUNT_PROBE_CAP = 50_000;
-
-type SqliteBinding = Exclude<SQLQueryBindings, Record<string, unknown>>;
-
-type SqliteRow = Record<string, unknown>;
-
-interface SqliteMasterRow {
-	name: string;
-	sql: string | null;
-}
-
-interface SqliteCountRow {
-	count: number;
-}
-
-interface SqliteStat1Row {
-	tbl: string;
-	stat: string | null;
-}
-
-interface SqliteTableInfoRow {
-	cid: number;
-	name: string;
-	type: string;
-	notnull: number;
-	dflt_value: unknown;
-	pk: number;
-}
-
 export interface SqlitePathCandidate {
 	sqlitePath: string;
 	subPath: string;
 	queryString: string;
-}
-
-export type SqliteSelector =
-	| { kind: "list" }
-	| { kind: "schema"; table: string; sampleLimit: number }
-	| { kind: "row"; table: string; key: string }
-	| { kind: "query"; table: string; limit: number; offset: number; order?: string; where?: string }
-	| { kind: "raw"; sql: string };
-
-export type SqliteRowLookup = { kind: "pk"; column: string; type: string } | { kind: "rowid" };
-
-/**
- * Row count for a table in the listing.
- * - `exact`: counted in full (the table is small enough to count cheaply).
- * - `estimate`: the planner's `sqlite_stat1` figure; the table is too large to
- *   scan, so this may be stale.
- * - `atLeast`: a lower bound; counting was capped before reaching the end.
- */
-export type TableRowCount =
-	| { kind: "exact"; rows: number }
-	| { kind: "estimate"; rows: number }
-	| { kind: "atLeast"; rows: number };
-
-export interface SqliteTableSummary {
-	name: string;
-	count: TableRowCount;
 }
 
 function splitSqliteRemainder(remainder: string): { subPath: string; queryString: string } {
@@ -118,31 +57,13 @@ function splitSqliteRemainder(remainder: string): { subPath: string; queryString
 	};
 }
 
-function quoteSqliteIdentifier(identifier: string): string {
-	return `"${identifier.replaceAll('"', '""')}"`;
-}
-
 function sanitizeCell(value: string): string {
 	return replaceTabs(value).replaceAll(/\r?\n/g, "\\n");
 }
 
-function stringifySqliteValue(value: unknown): string {
-	if (value === null) return "NULL";
-	if (value === undefined) return "";
-	if (typeof value === "string") return value;
-	if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
-		return String(value);
-	}
-	if (value instanceof Uint8Array) {
-		return `<BLOB ${formatBytes(value.byteLength)}>`;
-	}
-
-	try {
-		const json = JSON.stringify(value);
-		return json ?? String(value);
-	} catch {
-		return String(value);
-	}
+function cellText(cell: SqliteCell | undefined): string {
+	if (cell === undefined) return "";
+	return typeof cell === "string" ? cell : `<BLOB ${formatBytes(cell.blobBytes)}>`;
 }
 
 function padCell(value: string, width: number): string {
@@ -172,7 +93,7 @@ function tableFitsAtMinimum(columnCount: number): boolean {
  * names are right-padded so colons align; the value is left raw and the whole
  * line is truncated at `MAX_RENDER_WIDTH`.
  */
-function buildVerticalBlocks(columns: string[], rows: SqliteRow[]): string {
+function buildVerticalBlocks({ columns, rows }: SqliteRows): string {
 	if (rows.length === 0) {
 		return "(no rows)";
 	}
@@ -184,9 +105,9 @@ function buildVerticalBlocks(columns: string[], rows: SqliteRow[]): string {
 	return rows
 		.map((row, index) => {
 			const block = [`── Row ${index + 1} ──`];
-			for (const column of columns) {
+			for (const [index, column] of columns.entries()) {
 				const name = padCell(column, nameWidth);
-				const value = sanitizeCell(stringifySqliteValue(row[column]));
+				const value = sanitizeCell(cellText(row[index]));
 				block.push(truncateToWidth(`${name}: ${value}`, MAX_RENDER_WIDTH));
 			}
 			return block.join("\n");
@@ -194,21 +115,21 @@ function buildVerticalBlocks(columns: string[], rows: SqliteRow[]): string {
 		.join("\n\n");
 }
 
-function buildAsciiTable(columns: string[], rows: SqliteRow[]): string {
+function buildAsciiTable({ columns, rows }: SqliteRows): string {
 	if (columns.length === 0) {
 		return rows.length === 0 ? "(no rows)" : "(rows returned without named columns)";
 	}
 	if (!tableFitsAtMinimum(columns.length)) {
-		return buildVerticalBlocks(columns, rows);
+		return buildVerticalBlocks({ columns, rows });
 	}
 
 	const widths = columns.map(column =>
 		Math.max(MIN_COLUMN_WIDTH, Math.min(MAX_COLUMN_WIDTH, Bun.stringWidth(sanitizeCell(column)))),
 	);
 	for (const row of rows) {
-		for (const [index, column] of columns.entries()) {
-			const cellWidth = Bun.stringWidth(sanitizeCell(stringifySqliteValue(row[column])));
-			widths[index] = Math.max(widths[index] ?? MIN_COLUMN_WIDTH, Math.min(MAX_COLUMN_WIDTH, cellWidth));
+		for (const [index, width] of widths.entries()) {
+			const cellWidth = Bun.stringWidth(sanitizeCell(cellText(row[index])));
+			widths[index] = Math.max(width, Math.min(MAX_COLUMN_WIDTH, cellWidth));
 		}
 	}
 
@@ -238,9 +159,7 @@ function buildAsciiTable(columns: string[], rows: SqliteRow[]): string {
 	}
 
 	for (const row of rows) {
-		const cells = columns.map((column, index) =>
-			padCell(stringifySqliteValue(row[column]), widths[index] ?? MIN_COLUMN_WIDTH),
-		);
+		const cells = widths.map((width, index) => padCell(cellText(row[index]), width));
 		lines.push(`| ${cells.join(" | ")} |`);
 	}
 
@@ -271,82 +190,37 @@ function parseOffset(value: string | null): number {
 	return parsed;
 }
 
-function getTableMasterRow(db: Database, table: string): SqliteMasterRow {
-	const row =
-		db
-			.prepare<SqliteMasterRow, [string]>(
-				"SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name = ?",
-			)
-			.get(table) ?? null;
-	if (!row) {
-		throw new ToolError(`SQLite table '${table}' not found`);
-	}
-	return row;
-}
+export function parseSqlitePathCandidates(filePath: string): SqlitePathCandidate[] {
+	const normalized = filePath.replace(/\\/g, "/");
+	const seen = new Set<string>();
+	const candidates: SqlitePathCandidate[] = [];
 
-function getTableInfoRows(db: Database, table: string): SqliteTableInfoRow[] {
-	getTableMasterRow(db, table);
-	return db.prepare<SqliteTableInfoRow, []>(`PRAGMA table_info(${quoteSqliteIdentifier(table)})`).all();
-}
-
-function getTableColumns(db: Database, table: string): string[] {
-	return getTableInfoRows(db, table).map(column => column.name);
-}
-
-function getPrimaryKeyColumns(db: Database, table: string): SqliteTableInfoRow[] {
-	return getTableInfoRows(db, table)
-		.filter(column => column.pk > 0)
-		.sort((left, right) => left.pk - right.pk);
-}
-
-function coerceIntegerKey(key: string, label: string): number | bigint {
-	const trimmed = key.trim();
-	if (!/^-?\d+$/.test(trimmed)) {
-		throw new ToolError(`${label} must be an integer; got '${key}'`);
-	}
-
-	const asNumber = Number.parseInt(trimmed, 10);
-	if (Number.isSafeInteger(asNumber)) {
-		return asNumber;
-	}
-	return BigInt(trimmed);
-}
-
-function coerceLookupValue(key: string, type: string): SqliteBinding {
-	const normalizedType = type.trim().toUpperCase();
-	if (normalizedType.includes("INT")) {
-		return coerceIntegerKey(key, `Primary key '${key}'`);
-	}
-	if (normalizedType.includes("REAL") || normalizedType.includes("FLOA") || normalizedType.includes("DOUB")) {
-		const parsed = Number(key);
-		if (Number.isFinite(parsed)) {
-			return parsed;
+	let match: RegExpExecArray | null;
+	while (true) {
+		match = SQLITE_PATH_PATTERN.exec(normalized);
+		if (match === null) {
+			break;
 		}
+
+		const end = match.index + match[0].length;
+		const sqlitePath = filePath.slice(0, end);
+		const remainder = normalized.slice(end);
+		const { subPath, queryString } = splitSqliteRemainder(remainder);
+		const key = `${sqlitePath}\0${subPath}\0${queryString}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		candidates.push({ sqlitePath, subPath, queryString });
 	}
-	return key;
+
+	return candidates.sort((left, right) => right.sqlitePath.length - left.sqlitePath.length);
 }
 
-function resolveOrderClause(order: string | undefined, columns: string[]): string {
-	if (!order) return "";
-	const trimmed = order.trim();
-	if (!trimmed) return "";
-
-	const separatorIndex = trimmed.lastIndexOf(":");
-	const column = separatorIndex === -1 ? trimmed : trimmed.slice(0, separatorIndex);
-	const direction =
-		separatorIndex === -1
-			? "asc"
-			: trimmed
-					.slice(separatorIndex + 1)
-					.trim()
-					.toLowerCase();
-	if (!columns.includes(column)) {
-		throw new ToolError(`SQLite order column '${column}' not found in table schema`);
+export async function isSqliteFile(absolutePath: string): Promise<boolean> {
+	try {
+		return looksLikeSqlite(await Bun.file(absolutePath).slice(0, SQLITE_MAGIC.byteLength).bytes());
+	} catch {
+		return false;
 	}
-	if (direction !== "asc" && direction !== "desc") {
-		throw new ToolError(`SQLite order direction must be 'asc' or 'desc'; got '${direction}'`);
-	}
-	return ` ORDER BY ${quoteSqliteIdentifier(column)} ${direction.toUpperCase()}`;
 }
 
 const FORBIDDEN_WHERE_KEYWORDS = new Set([
@@ -455,66 +329,6 @@ function validateWhereClause(where: string | undefined): string | undefined {
 	return trimmed;
 }
 
-function normalizeWriteValue(value: unknown, column: string): SqliteBinding {
-	if (value === null) return null;
-	if (
-		typeof value === "string" ||
-		typeof value === "number" ||
-		typeof value === "boolean" ||
-		typeof value === "bigint"
-	) {
-		return value;
-	}
-	throw new ToolError(`SQLite column '${column}' only accepts JSON scalar values or null`);
-}
-
-function validateWriteColumns(
-	db: Database,
-	table: string,
-	data: Record<string, unknown>,
-): Array<[string, SqliteBinding]> {
-	const columns = new Set(getTableColumns(db, table));
-	return Object.entries(data).map(([column, value]) => {
-		if (!columns.has(column)) {
-			throw new ToolError(`SQLite table '${table}' has no column named '${column}'`);
-		}
-		return [column, normalizeWriteValue(value, column)];
-	});
-}
-
-export function parseSqlitePathCandidates(filePath: string): SqlitePathCandidate[] {
-	const normalized = filePath.replace(/\\/g, "/");
-	const seen = new Set<string>();
-	const candidates: SqlitePathCandidate[] = [];
-
-	let match: RegExpExecArray | null;
-	while (true) {
-		match = SQLITE_PATH_PATTERN.exec(normalized);
-		if (match === null) {
-			break;
-		}
-
-		const end = match.index + match[0].length;
-		const sqlitePath = filePath.slice(0, end);
-		const remainder = normalized.slice(end);
-		const { subPath, queryString } = splitSqliteRemainder(remainder);
-		const key = `${sqlitePath}\0${subPath}\0${queryString}`;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		candidates.push({ sqlitePath, subPath, queryString });
-	}
-
-	return candidates.sort((left, right) => right.sqlitePath.length - left.sqlitePath.length);
-}
-
-export async function isSqliteFile(absolutePath: string): Promise<boolean> {
-	try {
-		return looksLikeSqlite(await Bun.file(absolutePath).slice(0, SQLITE_MAGIC.byteLength).bytes());
-	} catch {
-		return false;
-	}
-}
-
 export function parseSqliteSelector(subPath: string, queryString: string): SqliteSelector {
 	const normalizedSubPath = subPath.replace(/^:+/, "").trim();
 	const params = new URLSearchParams(queryString);
@@ -581,231 +395,6 @@ export function parseSqliteSelector(subPath: string, queryString: string): Sqlit
 	return { kind: "schema", table, sampleLimit: DEFAULT_SCHEMA_SAMPLE_LIMIT };
 }
 
-/**
- * Reads the planner's per-table row estimate from `sqlite_stat1` (populated by
- * `ANALYZE`). The first integer of each `stat` string is the number of rows in
- * that index; for a full (non-partial) index it equals the table's row count,
- * so the max across a table's entries is the table estimate. Returns an empty
- * map when the database was never analyzed. One small indexed read — no scan.
- */
-function loadRowEstimates(db: Database): Map<string, number> {
-	const estimates = new Map<string, number>();
-	const hasStat1 = db
-		.prepare<Pick<SqliteMasterRow, "name">, []>(
-			"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'",
-		)
-		.get();
-	if (!hasStat1) return estimates;
-
-	for (const { tbl, stat } of db.prepare<SqliteStat1Row, []>("SELECT tbl, stat FROM sqlite_stat1").all()) {
-		if (!stat) continue;
-		const rows = Number.parseInt(stat, 10);
-		if (!Number.isFinite(rows)) continue;
-		const prev = estimates.get(tbl);
-		if (prev === undefined || rows > prev) estimates.set(tbl, rows);
-	}
-	return estimates;
-}
-
-/**
- * Counts a table while reading at most `cap + 1` rows. Returns an exact count
- * when the table holds `cap` rows or fewer, otherwise a lower bound of `cap`.
- * Bounds the worst-case scan so a stale or missing estimate can never trigger a
- * full-table scan on the JS thread.
- */
-function probeRowCount(db: Database, table: string, cap: number): TableRowCount {
-	const sql = `SELECT COUNT(*) AS count FROM (SELECT 1 FROM ${quoteSqliteIdentifier(table)} LIMIT ${cap + 1})`;
-	const counted = db.prepare<SqliteCountRow, []>(sql).get()?.count ?? 0;
-	return counted > cap ? { kind: "atLeast", rows: cap } : { kind: "exact", rows: counted };
-}
-
-export function listTables(db: Database, options: { probeCap?: number } = {}): SqliteTableSummary[] {
-	const cap = options.probeCap ?? ROW_COUNT_PROBE_CAP;
-	const names = db
-		.prepare<Pick<SqliteMasterRow, "name">, []>(
-			"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name COLLATE NOCASE",
-		)
-		.all();
-	const estimates = loadRowEstimates(db);
-
-	return names.map(({ name }) => {
-		const estimate = estimates.get(name);
-		// Trust the planner only when it says the table is too large to count
-		// cheaply; otherwise count exactly (bounded), which also corrects a
-		// stale-low estimate without ever scanning more than `cap` rows.
-		const count: TableRowCount =
-			estimate !== undefined && estimate > cap ? { kind: "estimate", rows: estimate } : probeRowCount(db, name, cap);
-		return { name, count };
-	});
-}
-
-export function getTableSchema(db: Database, table: string): string {
-	const row = getTableMasterRow(db, table);
-	if (!row.sql) {
-		throw new ToolError(`SQLite schema for table '${table}' is unavailable`);
-	}
-	return row.sql;
-}
-
-export function resolveTableRowLookup(db: Database, table: string): SqliteRowLookup {
-	const primaryKeyColumns = getPrimaryKeyColumns(db, table);
-	if (primaryKeyColumns.length === 1) {
-		const column = primaryKeyColumns[0]!;
-		return { kind: "pk", column: column.name, type: column.type };
-	}
-	if (primaryKeyColumns.length > 1) {
-		throw new ToolError(`SQLite table '${table}' has a composite primary key; use '?where=' instead`);
-	}
-
-	const schema = getTableSchema(db, table);
-	if (/\bWITHOUT\s+ROWID\b/i.test(schema)) {
-		throw new ToolError(`SQLite table '${table}' does not expose ROWID; use '?where=' instead`);
-	}
-
-	return { kind: "rowid" };
-}
-
-export function queryRows(
-	db: Database,
-	table: string,
-	opts: { limit: number; offset: number; order?: string; where?: string },
-): { columns: string[]; rows: Record<string, unknown>[]; totalCount: number } {
-	const columns = getTableColumns(db, table);
-	const validatedWhere = validateWhereClause(opts.where);
-	const whereClause = validatedWhere ? ` WHERE ${validatedWhere}` : "";
-	const orderClause = resolveOrderClause(opts.order, columns);
-	const countSql = `SELECT COUNT(*) AS count FROM ${quoteSqliteIdentifier(table)}${whereClause}`;
-	const selectSql = `SELECT * FROM ${quoteSqliteIdentifier(table)}${whereClause}${orderClause} LIMIT ? OFFSET ?`;
-	const totalCount = db.prepare<SqliteCountRow, []>(countSql).get()?.count ?? 0;
-	const statement = db.prepare<SqliteRow, SQLQueryBindings[]>(selectSql);
-	if (statement.paramsCount !== 2) {
-		throw new ToolError(
-			"SQLite where clause changed the expected pagination parameters; use q=SELECT ... for raw SQL",
-		);
-	}
-	const rows = statement.all(opts.limit, opts.offset);
-	return { columns, rows, totalCount };
-}
-
-export function getRowByKey(
-	db: Database,
-	table: string,
-	pk: { column: string; type?: string },
-	key: string,
-): Record<string, unknown> | null {
-	getTableMasterRow(db, table);
-	const sql = `SELECT * FROM ${quoteSqliteIdentifier(table)} WHERE ${quoteSqliteIdentifier(pk.column)} = ? LIMIT 1`;
-	const binding = coerceLookupValue(key, pk.type ?? "");
-	return db.prepare<SqliteRow, SQLQueryBindings[]>(sql).get(binding);
-}
-
-export function getRowByRowId(db: Database, table: string, key: string): Record<string, unknown> | null {
-	getTableMasterRow(db, table);
-	const binding = coerceIntegerKey(key, "SQLite ROWID");
-	return db
-		.prepare<SqliteRow, SQLQueryBindings[]>(`SELECT * FROM ${quoteSqliteIdentifier(table)} WHERE rowid = ? LIMIT 1`)
-		.get(binding);
-}
-
-export function executeReadQuery(
-	db: Database,
-	sql: string,
-): { columns: string[]; rows: Record<string, unknown>[]; truncated: boolean } {
-	const statement = db.prepare<SqliteRow, []>(sql);
-	if (statement.paramsCount > 0) {
-		throw new ToolError("SQLite raw queries do not support bound parameters");
-	}
-	const columns = [...statement.columnNames];
-	const rows: SqliteRow[] = [];
-	let truncated = false;
-	for (const row of statement.iterate()) {
-		if (rows.length >= MAX_RAW_QUERY_ROWS) {
-			truncated = true;
-			break;
-		}
-		rows.push(row);
-	}
-	return { columns, rows, truncated };
-}
-
-export function insertRow(db: Database, table: string, data: Record<string, unknown>): void {
-	getTableMasterRow(db, table);
-	const entries = validateWriteColumns(db, table, data);
-	if (entries.length === 0) {
-		db.run(`INSERT INTO ${quoteSqliteIdentifier(table)} DEFAULT VALUES`);
-		return;
-	}
-
-	const columns = entries.map(([column]) => quoteSqliteIdentifier(column)).join(", ");
-	const placeholders = entries.map(() => "?").join(", ");
-	const bindings = entries.map(([, value]) => value);
-	const statement = db.prepare<SqliteRow, SQLQueryBindings[]>(
-		`INSERT INTO ${quoteSqliteIdentifier(table)} (${columns}) VALUES (${placeholders})`,
-	);
-	statement.run(...bindings);
-}
-
-export function updateRowByKey(
-	db: Database,
-	table: string,
-	pk: { column: string; type?: string },
-	key: string,
-	data: Record<string, unknown>,
-): number {
-	getTableMasterRow(db, table);
-	const entries = validateWriteColumns(db, table, data);
-	if (entries.length === 0) {
-		throw new ToolError("SQLite updates require at least one column value");
-	}
-
-	const assignments = entries.map(([column]) => `${quoteSqliteIdentifier(column)} = ?`).join(", ");
-	const bindings = entries.map(([, value]) => value);
-	bindings.push(coerceLookupValue(key, pk.type ?? ""));
-	const statement = db.prepare<SqliteRow, SQLQueryBindings[]>(
-		`UPDATE ${quoteSqliteIdentifier(table)} SET ${assignments} WHERE ${quoteSqliteIdentifier(pk.column)} = ?`,
-	);
-	return statement.run(...bindings).changes;
-}
-
-export function updateRowByRowId(db: Database, table: string, key: string, data: Record<string, unknown>): number {
-	getTableMasterRow(db, table);
-	const entries = validateWriteColumns(db, table, data);
-	if (entries.length === 0) {
-		throw new ToolError("SQLite updates require at least one column value");
-	}
-
-	const assignments = entries.map(([column]) => `${quoteSqliteIdentifier(column)} = ?`).join(", ");
-	const bindings = entries.map(([, value]) => value);
-	bindings.push(coerceIntegerKey(key, "SQLite ROWID"));
-	const statement = db.prepare<SqliteRow, SQLQueryBindings[]>(
-		`UPDATE ${quoteSqliteIdentifier(table)} SET ${assignments} WHERE rowid = ?`,
-	);
-	return statement.run(...bindings).changes;
-}
-
-export function deleteRowByKey(
-	db: Database,
-	table: string,
-	pk: { column: string; type?: string },
-	key: string,
-): number {
-	getTableMasterRow(db, table);
-	const binding = coerceLookupValue(key, pk.type ?? "");
-	const statement = db.prepare<SqliteRow, SQLQueryBindings[]>(
-		`DELETE FROM ${quoteSqliteIdentifier(table)} WHERE ${quoteSqliteIdentifier(pk.column)} = ?`,
-	);
-	return statement.run(binding).changes;
-}
-
-export function deleteRowByRowId(db: Database, table: string, key: string): number {
-	getTableMasterRow(db, table);
-	const binding = coerceIntegerKey(key, "SQLite ROWID");
-	const statement = db.prepare<SqliteRow, SQLQueryBindings[]>(
-		`DELETE FROM ${quoteSqliteIdentifier(table)} WHERE rowid = ?`,
-	);
-	return statement.run(binding).changes;
-}
-
 function formatRowCount(count: TableRowCount): string {
 	switch (count.kind) {
 		case "exact":
@@ -827,48 +416,48 @@ export function renderTableList(tables: SqliteTableSummary[]): string {
 		.join("\n");
 }
 
-export function renderSchema(
-	createSql: string,
-	sampleRows: { columns: string[]; rows: Record<string, unknown>[] },
-): string {
+/** "N more rows" for the rows behind `shown`: `N+` for a lower bound, `~N` for an estimate; null when none remain. */
+function remainingRows(count: TableRowCount, shown: number): string | null {
+	const remaining = count.rows - shown;
+	if (remaining <= 0) return null;
+	return `${count.kind === "estimate" ? "~" : ""}${remaining}${count.kind === "atLeast" ? "+" : ""} more rows`;
+}
+
+export function renderSchema(createSql: string, table: string, sample: SqlitePage): string {
 	const schemaLines = replaceTabs(createSql)
 		.split("\n")
 		.map(line => truncateToWidth(line, MAX_RENDER_WIDTH));
-	const parts = [schemaLines.join("\n"), "", "Sample rows:", buildAsciiTable(sampleRows.columns, sampleRows.rows)];
+	const parts = [schemaLines.join("\n"), "", "Sample rows:", buildAsciiTable(sample)];
+	const remaining = remainingRows(sample.totalCount, sample.rows.length);
+	if (remaining) {
+		parts.push(`[${remaining}; append :${table}?limit=20&offset=${sample.rows.length} to the database path to continue]`);
+	}
 	return parts.join("\n");
 }
 
-export function renderRow(row: Record<string, unknown>): string {
-	const entries = Object.entries(row);
-	if (entries.length === 0) {
-		return "(no columns)";
-	}
-
-	return entries
-		.map(([column, value]) =>
-			truncateToWidth(replaceTabs(`${column}: ${stringifySqliteValue(value)}`), MAX_RENDER_WIDTH),
-		)
+export function renderRow({ columns, rows }: SqliteRows): string {
+	if (columns.length === 0) return "(no columns)";
+	return columns
+		.map((column, index) => truncateToWidth(replaceTabs(`${column}: ${cellText(rows[0]?.[index])}`), MAX_RENDER_WIDTH))
 		.join("\n");
 }
 
-export function renderTable(
-	columns: string[],
-	rows: Record<string, unknown>[],
-	meta: { totalCount: number; offset: number; limit: number; table: string; dbPath: string },
-): string {
-	const parts = [buildAsciiTable(columns, rows)];
-	const shown = Math.min(meta.totalCount, meta.offset + rows.length);
-	if (shown < meta.totalCount) {
-		const remaining = meta.totalCount - shown;
-		const nextOffset = meta.offset + rows.length;
-		parts.push(
-			truncateToWidth(
-				replaceTabs(
-					`[${remaining} more rows; append :${meta.table}?limit=${meta.limit}&offset=${nextOffset} to the database path to continue]`,
-				),
-				MAX_RENDER_WIDTH,
-			),
-		);
+/** A page of a table, and how to ask for the next one with the same filter and order. */
+export function renderPage(page: SqlitePage, request: Extract<SqliteSelector, { kind: "query" }>): string {
+	const parts = [buildAsciiTable(page)];
+	const nextOffset = request.offset + page.rows.length;
+	const remaining = remainingRows(page.totalCount, nextOffset);
+	if (remaining) {
+		const params = new URLSearchParams({ limit: String(request.limit), offset: String(nextOffset) });
+		if (request.where !== undefined) params.set("where", request.where);
+		if (request.order !== undefined) params.set("order", request.order);
+		parts.push(replaceTabs(`[${remaining}; append :${request.table}?${params} to the database path to continue]`));
 	}
 	return parts.join("\n");
+}
+
+export function renderQueryResult(result: SqliteRows & { truncated: boolean }): string {
+	const table = buildAsciiTable(result);
+	if (!result.truncated) return table;
+	return `${table}\n[Output capped at ${result.rows.length} rows; add a LIMIT/OFFSET clause to the query to page through more]`;
 }
