@@ -3,13 +3,15 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { en, zh } from '../../src/client/locales.ts'
+import { bundledCommandsView } from '../../src/client/native-status-text.ts'
 import { resolveConfig } from '../../src/config/settings.ts'
 import { browseDirectory } from '../../src/host/command-browse.ts'
 import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
 import { buildCatalog, debugCommand, inspectShellEnv, probeCommand, scanCommands, splitPathEntries } from '../../src/tools/bash/command-catalog.ts'
 import { DOUBLE_SLASH_FUNCTIONS } from '../../src/tools/bash/double-slash.ts'
 import { buildCommandScript, parseCommandSettings, writeCommandSettings, type CommandOverride } from '../../src/tools/bash/command-config.ts'
-import { renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
+import { bundledCommandsStatus, bundledCommandsStatusFromFacts, renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
 
 const windows = process.platform === 'win32'
@@ -169,6 +171,24 @@ describe('the bundled commands', () => {
     expect(at(file)).toBe(file)
     expect(at('')).toBeUndefined()
     expect(at(`${file}-missing`)).toBeUndefined()
+  })
+
+  it.each([
+    ['the program of the package', { inUse: '/pkg/dsh-cmds', shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'active', version: '0.1.1' }],
+    ['another program than the one of the package', { inUse: '/mine/dsh-cmds', shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'active', version: 'local' }],
+    ['a package that was never installed', { inUse: undefined, shipped: undefined, version: undefined }, { status: 'failed', reason: 'package-missing' }],
+    ['a package without a program for this system', { inUse: undefined, shipped: undefined, version: '0.1.1' }, { status: 'failed', reason: 'binary-missing' }],
+    ['a package installed after the first shell', { inUse: undefined, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'failed', reason: 'not-loaded' }],
+  ])('the settings page on %s', (_case, facts, status) => {
+    const actual = bundledCommandsStatusFromFacts(facts)
+    expect(actual).toEqual(status)
+    for (const locale of [zh, en]) {
+      expect(bundledCommandsView(key => locale[key], actual).problem !== undefined).toBe(status.status === 'failed')
+    }
+  })
+
+  it('are reported as working where they are', () => {
+    expect(bundledCommandsStatus().status).toBe(resolveDshCmdsBinary() === undefined ? 'failed' : 'active')
   })
 
   it('stand in for a missing command only', async () => {

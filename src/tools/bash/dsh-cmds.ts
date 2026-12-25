@@ -23,6 +23,7 @@ import * as fs from 'node:fs'
 import { createRequire } from 'node:module'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { BundledCommandsStatusValue } from '../../rpc/runtime-status.ts'
 import { quoteShellArg } from './shell-quote.ts'
 
 /** All 18 commands provided by the `dsh-cmds` multi-call binary (sorted). */
@@ -73,12 +74,26 @@ function binaryFilename(platform: NodeJS.Platform): string {
 /** Single cross-platform npm package bundling all 6 `dsh-cmds` binaries. */
 const DSH_CMDS_PACKAGE = '@xiaoso/dsh-tool-plus-cmds'
 
-function resolveFromBundledPackage(platform: NodeJS.Platform, arch: string): string | undefined {
+/** Path of the installed package's manifest, or undefined when the package is not installed. */
+function bundledManifest(): string | undefined {
   try {
-    const req = createRequire(import.meta.url)
-    const pkgJsonPath = req.resolve(`${DSH_CMDS_PACKAGE}/package.json`)
-    const candidate = path.join(path.dirname(pkgJsonPath), 'bin', `${platform}-${arch}`, binaryFilename(platform))
-    return isRegularFile(candidate) ? candidate : undefined
+    return createRequire(import.meta.url).resolve(`${DSH_CMDS_PACKAGE}/package.json`)
+  } catch {
+    return undefined
+  }
+}
+
+function resolveFromBundledPackage(platform: NodeJS.Platform, arch: string): string | undefined {
+  const manifest = bundledManifest()
+  if (manifest === undefined) return undefined
+  const candidate = path.join(path.dirname(manifest), 'bin', `${platform}-${arch}`, binaryFilename(platform))
+  return isRegularFile(candidate) ? candidate : undefined
+}
+
+function bundledVersion(): string | undefined {
+  const manifest = bundledManifest()
+  try {
+    return manifest === undefined ? undefined : (JSON.parse(fs.readFileSync(manifest, 'utf8')) as { version?: string }).version
   } catch {
     return undefined
   }
@@ -173,4 +188,29 @@ export function renderDshCmdsFallbackSnippet(
 export function dshCmdsFallbackSnippet(): string | undefined {
   const bin = resolveDshCmdsBinary()
   return bin === undefined ? undefined : renderDshCmdsFallbackSnippet(bin)
+}
+
+/** Decide the status from what shells use and what is installed. */
+export function bundledCommandsStatusFromFacts(facts: {
+  /** The program shells call, undefined when they call none. */
+  inUse: string | undefined
+  /** The package's program for this system, undefined when it is not there. */
+  shipped: string | undefined
+  /** Installed version of the package, undefined when it is not installed. */
+  version: string | undefined
+}): BundledCommandsStatusValue {
+  const { inUse, shipped, version } = facts
+  if (inUse !== undefined) return { status: 'active', version: inUse === shipped && version !== undefined ? version : 'local' }
+  if (version === undefined) return { status: 'failed', reason: 'package-missing' }
+  return { status: 'failed', reason: shipped === undefined ? 'binary-missing' : 'not-loaded' }
+}
+
+/** Shells look the program up once per process, so one that was deleted since does not count as in use. */
+export function bundledCommandsStatus(): BundledCommandsStatusValue {
+  const inUse = resolveDshCmdsBinary()
+  return bundledCommandsStatusFromFacts({
+    inUse: inUse !== undefined && isRegularFile(inUse) ? inUse : undefined,
+    shipped: resolveFromBundledPackage(process.platform, process.arch),
+    version: bundledVersion(),
+  })
 }

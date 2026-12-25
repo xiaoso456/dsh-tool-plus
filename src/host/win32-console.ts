@@ -15,9 +15,13 @@
  * @module @xiaoso/dsh-tool-plus/host/win32-console
  */
 
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import type { HiddenConsoleStatusValue } from '../rpc/runtime-status.ts'
 
-/** 一次安装的结果；调用方只用来记日志。 */
+const PACKAGE = '@xiaoso/win32-hidden-console'
+
+/** 一次安装的结果；调用方用来记日志，并交给设置页的状态检测。 */
 export type HiddenConsoleOutcome =
   | 'not-windows'
   | 'native-unavailable'
@@ -70,7 +74,7 @@ export function loadHostConsoleCall(
   requireModule: (id: string) => unknown = createRequire(import.meta.url),
 ): (() => string) | undefined {
   try {
-    const bindings = requireModule('@xiaoso/win32-hidden-console') as HostConsoleNative | undefined
+    const bindings = requireModule(PACKAGE) as HostConsoleNative | undefined
     const fn = bindings?.hideHostConsole
     return typeof fn === 'function' ? () => fn() : undefined
   } catch {
@@ -79,9 +83,32 @@ export function loadHostConsoleCall(
 }
 
 /**
- * 插件入口调用：win32 且 addon 带该导出时才安装，结果只用于日志。
+ * 插件入口调用：win32 且 addon 带该导出时才安装。
  * @returns 本次安装的结果。
  */
 export function ensureInheritableHiddenConsole(): HiddenConsoleOutcome {
   return installHiddenHostConsole(process.platform, loadHostConsoleCall())
+}
+
+/** 磁盘上现在装着的版本；没装时为 null。每次重读，插件启动后才装上或删掉的也看得见。 */
+export function installedConsoleVersion(): string | null {
+  try {
+    const manifest = createRequire(import.meta.url).resolve(`${PACKAGE}/package.json`)
+    return (JSON.parse(readFileSync(manifest, 'utf8')) as { version?: string }).version ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 设置页显示的状态。只看启动时的结果和磁盘上的包，不重新安装控制台：检测不该有副作用。
+ * @param outcome - 插件启动时那次安装的结果。
+ * @param version - 磁盘上现在装着的版本，没装时为 null。
+ */
+export function hiddenConsoleStatus(outcome: HiddenConsoleOutcome, version: string | null): HiddenConsoleStatusValue {
+  if (outcome === 'not-windows') return { status: 'not-needed' }
+  if (version === null) return { status: 'failed', reason: 'package-missing' }
+  if (outcome === 'native-unavailable') return { status: 'failed', reason: 'not-loaded' }
+  if (outcome === 'alloc-failed') return { status: 'failed', reason: 'alloc-failed' }
+  return { status: 'active', version }
 }

@@ -3,16 +3,16 @@
  * registered into the `settings.section` slot (nav id `tool-plus`). The page
  * renders one tab per tool or family of tools (Bash / Read / Write & Edit /
  * Search / …) plus a leading 全局 / Global tab — the plugin-level
- * container, holding 对话卡片 (the plugin-wide browser-card switch) and the
- * presets (`PresetPanel`); switching a tab shows that tool's configurable
- * fields, while tools without global settings show a placeholder. The
+ * container, holding 对话卡片 (the plugin-wide browser-card switch), the state
+ * of the native packages (`NativeStatusPanel`) and the presets
+ * (`PresetPanel`); switching a tab shows that tool's configurable fields,
+ * while tools without global settings show a placeholder. The
  * shared staged form over the `tool-plus` namespace lives at the page level,
  * so drafts survive switching without keeping hidden panels mounted — the
  * same flat schema the Bash card edits, from the same single-source field
- * table. The panel a switch replaces stays mounted for one 150ms fade, so the
- * two panels crossfade instead of the old one vanishing into a blank frame;
- * its unsaved draft is also parked in sessionStorage, so hopping to another
- * settings section and back restores it while the document baseline stands.
+ * table. The page's unsaved draft is also parked in sessionStorage, so hopping
+ * to another settings section and back restores it while the document baseline
+ * stands.
  *
  * `action`-kind fields (e.g. 探测浏览器) are not part of the staged form:
  * they run a host RPC endpoint over the official Connection channel
@@ -28,10 +28,10 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { IconChevronDownOutlineRegular, IconWarningOutlineRegular, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconWarningOutlineRegular, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   BASH_SUBTABS,
   bashSubtabOf,
@@ -45,21 +45,17 @@ import {
   type ToolPlusTab,
 } from '../config/fields.ts'
 import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
-import {
-  NATIVE_STATUS_ENDPOINT,
-  RM_SAFE_STATUS_ENDPOINT,
-  type NativeStatusValue,
-  type RmSafeStatusValue,
-} from '../rpc/runtime-status.ts'
+import { RM_SAFE_STATUS_ENDPOINT, type RmSafeStatusValue } from '../rpc/runtime-status.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { CompactionPresetNote, ModelRow } from './CompactionPanel.tsx'
 import { useToolForm, type ToolForm, type ToolSettingsValue } from './forms.ts'
 import { ControlButton, ERROR_TEXT } from './controls.tsx'
-import { prefersReducedMotion, useInert, useStylesheet } from './dom.ts'
+import { prefersReducedMotion, useStylesheet } from './dom.ts'
 import { RowSlot, SettingsGroup } from './group.tsx'
 import { useRowStyles, NumberRow, OrderRow, RowText, SelectRow, ToggleRow, ActionRow, type FieldControl } from './rows.tsx'
 import { rmSafeStatusText } from './rm-safe-status-text.ts'
-import { nativeStatusShort, nativeStatusText } from './native-status-text.ts'
+import { NativeStatusPanel } from './NativeStatusPanel.tsx'
+import { useNativeStatus, type NativeStatus } from './use-native-status.ts'
 import { PresetPanel } from './PresetPanel.tsx'
 import { presetFailureText } from './preset-panel.ts'
 import { usePresets, type PresetsForm } from './use-presets.ts'
@@ -77,6 +73,12 @@ export type ToolPlusSectionProps =
   PropsRuntime<'settings.section'>
   & PropsLocale<'tool-plus'>
   & InjectFace<ToolPlusSectionInjected>
+
+/** How long a tab change moves: the underline and what comes in below it. */
+const TAB_MOTION_MS = 240
+
+/** How far from its place the new panel starts, on the side of the tab it belongs to. */
+const ENTER_OFFSET_PX = 16
 
 /**
  * Page CSS.
@@ -100,16 +102,18 @@ const CSS = `
    shadow because a scroller clips the underline that sits on a real border. */
 .tps-tabs{position:relative;display:flex;flex:none;align-items:flex-end;gap:22px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;box-shadow:inset 0 -1px var(--dsw-alias-border-l2);margin:0 var(--tps-gutter) 0 0;animation:tps-rise .38s cubic-bezier(.22,1,.36,1) .1s both}
 .tps-tabs::-webkit-scrollbar{display:none}
-.tps-tab{position:relative;appearance:none;border:none;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);padding:4px 1px 8px;cursor:pointer;white-space:nowrap;transition:color .16s ease,transform .1s ease}
+.tps-tab{position:relative;appearance:none;border:none;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);padding:4px 1px 8px;cursor:pointer;white-space:nowrap;transition:transform .1s ease}
 .tps-tab:hover:not([data-active="true"]){color:var(--dsw-alias-label-primary)}
 .tps-tab[data-active="true"]{color:var(--dsw-alias-label-primary)}
 .tps-tab:active:not(:disabled){transform:scale(.97)}
 .tps-tab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;border-radius:2px}
 .tps-tabIndicator{position:absolute;bottom:0;left:0;height:2px;border-radius:2px 2px 0 0;background:var(--dsw-alias-state-business-primary);pointer-events:none;transform-origin:left center}
-.tps-panels{position:relative;display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0}
-.tps-panel{display:flex;flex:1 1 auto;flex-direction:column;gap:12px;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin}
-.tps-panel[data-exit="false"]{position:relative;z-index:1;animation:tps-panel-in .14s cubic-bezier(.22,1,.36,1) both}
-.tps-panel[data-exit="true"]{position:absolute;inset:0;z-index:0;pointer-events:none;animation:tps-panel-out .14s ease both}
+.tps-panel{position:relative;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin}
+/* What a tab brings in follows the underline: same side, same time, same curve.
+   It moves inside the scroller, so the scrollbar stands still. The old panel is
+   gone at once: cards let what is behind them through, and two of them fading
+   into each other show as a double image. */
+.tps-panelBody{display:flex;flex-direction:column;gap:12px;min-width:0;animation:tps-enter ${TAB_MOTION_MS}ms cubic-bezier(.22,1,.36,1)}
 .tps-panel::-webkit-scrollbar{width:10px}
 .tps-panel::-webkit-scrollbar-track{background:transparent}
 .tps-panel::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:999px;background-color:color-mix(in srgb, var(--dsw-alias-label-tertiary) 45%, transparent);background-clip:content-box}
@@ -125,8 +129,8 @@ const CSS = `
 .tps-pageNote{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 /* 二级页签：和主页签同一套下划线语言，靠字号小一号、位置低一层表明层级。
    胶囊版的问题是三条 1px 边框在暗色下发灰、选中只换底色没有位置感。 */
-.tps-subtabs{position:relative;display:flex;flex:none;gap:22px;flex-wrap:wrap;margin:-2px var(--tps-gutter) 0 0}
-.tps-subtab{appearance:none;border:0;background:none;padding:0 0 5px;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:color .16s ease}
+.tps-subtabs{position:relative;display:flex;flex:none;gap:22px;flex-wrap:wrap;margin:-2px var(--tps-gutter) 0 0;animation:tps-fade ${TAB_MOTION_MS}ms cubic-bezier(.22,1,.36,1)}
+.tps-subtab{appearance:none;border:0;background:none;padding:0 0 5px;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .tps-subtab:hover:not([aria-selected="true"]){color:var(--dsw-alias-label-primary)}
 .tps-subtab[aria-selected="true"]{color:var(--dsw-alias-label-primary);font-weight:500}
 .tps-subtab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px;border-radius:3px}
@@ -139,15 +143,13 @@ const CSS = `
    does not shift left while a save is running. */
 .tps-footer .tps-save{min-width:84px}
 @keyframes tps-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@keyframes tps-panel-in{from{opacity:.6;transform:translateY(4px)}to{opacity:1;transform:none}}
-@keyframes tps-panel-out{from{opacity:1}to{opacity:0}}
+/* Not from zero: with the old panel gone at once, a blank frame would blink. */
+@keyframes tps-enter{from{opacity:.4;transform:translateX(var(--tps-enter-from,0))}}
+@keyframes tps-fade{from{opacity:0}}
 @keyframes tps-breathe{0%,100%{opacity:.55}50%{opacity:1}}
 @media (prefers-reduced-motion: reduce){
-  /* The exit-state rules below are more specific than a bare class, so they
-     have to be named here too or reduce-motion keeps animating the panel. */
-  .tps-heading,.tps-intro,.tps-tabs,.tps-skeletonCard,
-  .tps-panel,.tps-panel[data-exit="false"],.tps-panel[data-exit="true"]{animation:none}
-  .tps-tab,.tps-subtab{transition:none}
+  .tps-heading,.tps-intro,.tps-tabs,.tps-subtabs,.tps-skeletonCard,.tps-panelBody{animation:none}
+  .tps-tab{transition:none}
 }
 `
 
@@ -167,9 +169,6 @@ const BASH_INIT_FIELDS = new Set(['bashInitEnabled'])
 /** Floor for the pinned page height, so an unusually short pane never collapses the panel. */
 const MIN_PAGE_HEIGHT = 240
 
-/** Outgoing panel's crossfade window; kept in step with `.tps-panel[data-exit="true"]`. */
-const PANEL_FADE_MS = 150
-
 /** sessionStorage slots for what is unsaved on the page: the settings, and the preset switches. */
 const DRAFT_KEY = 'dsh-tool-plus:settings-draft'
 const PRESET_DRAFT_KEY = 'dsh-tool-plus:preset-draft'
@@ -182,9 +181,8 @@ const PRESET_DRAFT_KEY = 'dsh-tool-plus:preset-draft'
  * 动效下直接落位。
  *
  * @param activeKey - 选中页签的 key，对应容器里的 `data-tps-tab`。
- * @param durationMs - 滑动时长。
  */
-function useSlidingUnderline(activeKey: string | undefined, durationMs: number): {
+function useSlidingUnderline(activeKey: string | undefined): {
   containerRef: RefObject<HTMLDivElement | null>
   indicatorRef: RefObject<HTMLSpanElement | null>
 } {
@@ -221,13 +219,13 @@ function useSlidingUnderline(activeKey: string | undefined, durationMs: number):
     indicator.style.transform = `translateX(${previous.left}px) scaleX(${previous.width / width})`
     // 先让反算出来的那一帧落地，再放开过渡。
     void indicator.offsetWidth
-    indicator.style.transition = `transform ${durationMs}ms cubic-bezier(.22,1,.36,1)`
+    indicator.style.transition = `transform ${TAB_MOTION_MS}ms cubic-bezier(.22,1,.36,1)`
     indicator.style.transform = `translateX(${left}px) scaleX(1)`
     indicator.addEventListener('transitionend', function settle() {
       indicator.removeEventListener('transitionend', settle)
       indicator.style.willChange = ''
     })
-  }, [activeKey, durationMs])
+  }, [activeKey])
 
   useLayoutEffect(() => { commit(true) }, [commit])
 
@@ -352,6 +350,7 @@ function ToolTabPanel(props: {
   t: (key: BashPlusLocaleKey) => string
   form: ToolForm
   presets: PresetsForm
+  nativeStatus: NativeStatus
   writable: boolean
   openSelect: string | null
   onOpenChange: (field: string | null) => void
@@ -362,7 +361,7 @@ function ToolTabPanel(props: {
   onOpenCommands: () => void
   onNotice: (text: string, ok: boolean) => void
 }): ReactNode {
-  const { tab, tabsId, t, form, presets, writable, openSelect, onOpenChange, actionState, actionResults, runAction, bashSubtab, onOpenCommands, onNotice } = props
+  const { tab, tabsId, t, form, presets, nativeStatus, writable, openSelect, onOpenChange, actionState, actionResults, runAction, bashSubtab, onOpenCommands, onNotice } = props
   // Controls stay put but stop accepting input while a save is in flight: an
   // edit made mid-save would otherwise race the write it is not part of.
   const disabled = !writable || form.shell.saving || presets.busy
@@ -472,7 +471,7 @@ function ToolTabPanel(props: {
           />
         )
         : null}
-      {tab.id === 'web' ? <NativeStatusPanel t={t} /> : null}
+      {tab.id === 'web' ? <NativeStatusPanel t={t} status={nativeStatus} onNotice={onNotice} /> : null}
       {/* 预设没有设置键，不在字段表里；它的开关由页面级的 usePresets 暂存，和表单一起保存。 */}
       {tab.id === 'web' ? <PresetPanel t={t} form={presets} disabled={disabled} onNotice={onNotice} /> : null}
     </>
@@ -510,7 +509,7 @@ function BashSubtabs(props: {
 }): ReactNode {
   const { tabsId, t, value, onChange } = props
   const refs = useRef<Array<HTMLButtonElement | null>>([])
-  const { containerRef, indicatorRef } = useSlidingUnderline(value, 180)
+  const { containerRef, indicatorRef } = useSlidingUnderline(value)
   return (
     <div ref={containerRef} className="tps-subtabs" role="tablist" aria-label={t('tabBash')}>
       <span ref={indicatorRef} className="tps-subtabIndicator" aria-hidden="true" />
@@ -552,110 +551,26 @@ function BashSubtabs(props: {
   )
 }
 
-/**
- * Which native addon this install runs. Read-only host state (`native/status`),
- * not a setting: it sits in the plugin-level tab next to the preset panel
- * because it belongs to the package as a whole rather than to one tool.
- *
- * Same shell as the other panels (group heading + bordered card), one row inside.
- * Collapsed the row is a single line that only states the result; the sentence
- * explaining what the addon buys you and which package/version was actually loaded
- * stay behind the toggle.
- */
-function NativeStatusPanel(props: { t: (key: BashPlusLocaleKey) => string }): ReactNode {
-  const { t } = props
-  // `pending` only while the first check is in flight.
-  // Collapsed, the row is one line: title + short state + chevron. The hint and
-  // the full sentence (package, loaded path, what to do) sit behind the toggle —
-  // this row is a status readout, not something to read every time.
-  const [state, setState] = useState<{
-    tone: 'ok' | 'pending' | 'error'
-    short: string
-    detail: string
-  } | null>(null)
-  const [open, setOpen] = useState(false)
-
-  const refresh = useCallback(async () => {
-    try {
-      const rpc = createWebConnectionRpc()
-      const result = await rpc.call(TOOL_PLUS_RPC_CHANNEL, NATIVE_STATUS_ENDPOINT, {})
-      if (!result.ok) {
-        const failed = t('nativeStatusCheckFailed')
-        setState({ tone: 'error', short: failed, detail: failed })
-        return
-      }
-      const value = result.value as NativeStatusValue
-      const tone = value.status === 'active' ? 'ok' : 'error'
-      setState({ tone, short: nativeStatusShort(t, value), detail: nativeStatusText(t, value) })
-    } catch {
-      // No RPC channel (CLI-only deployment): stay silent rather than guess.
-    }
-  }, [t])
-
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  const tone = state?.tone ?? 'pending'
-
-  return (
-    <SettingsGroup title={t('nativeStatus')}>
-      <div className="tp-actionField">
-        <div className="tp-actionHead">
-          <button
-            type="button"
-            className="tp-nativeSummary"
-            aria-expanded={open}
-            aria-label={state !== null ? `${t('nativeStatus')} ${state.short}` : t('nativeStatus')}
-            onClick={() => setOpen(value => !value)}
-            data-testid="native-status-toggle"
-          >
-            {state !== null
-              ? (
-                <span className="tp-nativeState" role="status" data-state={tone}>
-                  {state.short}
-                </span>
-              )
-              : null}
-            <IconChevronDownOutlineRegular className="tp-nativeChevron" />
-          </button>
-          <ControlButton onClick={() => { void refresh() }}>{t('nativeStatusRefresh')}</ControlButton>
-        </div>
-        {open
-          ? (
-            <div className="tp-nativeDetail">
-              <p className="tps-pageNote">{t('nativeStatusHint')}</p>
-              {state !== null
-                ? (
-                  <p className="tp-actionResult" data-state={tone}>
-                    {state.detail}
-                  </p>
-                )
-                : null}
-            </div>
-          )
-          : null}
-      </div>
-    </SettingsGroup>
-  )
+/** On which side of `from` the tab `to` stands: 1 right, -1 left. */
+function sideOf(tabs: readonly { id: string }[], from: string | undefined, to: string): number {
+  return Math.sign(tabs.findIndex(({ id }) => id === to) - tabs.findIndex(({ id }) => id === from))
 }
 
 /**
  * One tool tab's scrolling panel.
  *
- * The panel is keyed by tab, so demoting it to the outgoing layer for one fade
- * does not remount it: its RPC effects keep running and its scroll offset
- * survives. `scrollMemory` restores the offset when the tab comes back after
- * being unmounted (the page remembers where the user was, not where the
- * scrollbar happens to be).
+ * Keyed by view, so a switch replaces it and what comes in is animated.
+ * `scrollMemory` restores the scroll offset when the view comes back.
  */
 function ToolPanel(props: {
+  /** The tab, or the sub-tab where it has some. */
+  view: string
   tab: ToolPlusTab
   tabsId: string
-  exiting: boolean
   t: (key: BashPlusLocaleKey) => string
   form: ToolForm
   presets: PresetsForm
+  nativeStatus: NativeStatus
   writable: boolean
   openSelect: string | null
   onOpenChange: (field: string | null) => void
@@ -667,27 +582,26 @@ function ToolPanel(props: {
   onNotice: (text: string, ok: boolean) => void
   scrollMemory: { current: Record<string, number> }
 }): ReactNode {
-  const { tab, tabsId, exiting, scrollMemory, ...rest } = props
+  const { view, tab, tabsId, scrollMemory, ...rest } = props
   const panelRef = useRef<HTMLDivElement | null>(null)
-  useInert(panelRef, exiting)
   useLayoutEffect(() => {
     const element = panelRef.current
     if (element === null) return
-    element.scrollTop = scrollMemory.current[tab.id] ?? 0
-  }, [tab.id, scrollMemory])
+    element.scrollTop = scrollMemory.current[view] ?? 0
+  }, [view, scrollMemory])
   return (
     <div
       ref={panelRef}
       id={`${tabsId}-panel-${tab.id}`}
       className="tps-panel"
-      data-exit={exiting ? 'true' : 'false'}
       role="tabpanel"
       aria-labelledby={`${tabsId}-tab-${tab.id}`}
-      aria-hidden={exiting || undefined}
-      onScroll={(event) => { scrollMemory.current[tab.id] = event.currentTarget.scrollTop }}
+      onScroll={(event) => { scrollMemory.current[view] = event.currentTarget.scrollTop }}
     >
-      {!rest.writable ? <p className="tps-readOnly" role="status">{rest.t('readOnly')}</p> : null}
-      <ToolTabPanel tab={tab} tabsId={tabsId} {...rest} />
+      <div className="tps-panelBody">
+        {!rest.writable ? <p className="tps-readOnly" role="status">{rest.t('readOnly')}</p> : null}
+        <ToolTabPanel tab={tab} tabsId={tabsId} {...rest} />
+      </div>
     </div>
   )
 }
@@ -697,14 +611,12 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   const { t, form: configForm } = props
   const form = useToolForm(configForm, ALL_FIELDS, DRAFT_KEY)
   const presets = usePresets(PRESET_DRAFT_KEY)
+  const nativeStatus = useNativeStatus()
   const sectionRef = useRef<HTMLDivElement | null>(null)
   const tabsId = useRef(`tps-${Math.random().toString(36).slice(2, 8)}`)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [activeId, setActiveId] = useState<string | undefined>()
   const [openSelect, setOpenSelect] = useState<string | null>(null)
-  // The tab that is fading out while the new one fades in; null when idle.
-  const [exitingId, setExitingId] = useState<string | null>(null)
-  const exitTimer = useRef<number | null>(null)
   // Per-tab scroll offsets: panels are unmounted on a tab switch, so the
   // position has to live outside them to come back where the user left it.
   const panelScroll = useRef<Record<string, number>>({})
@@ -724,6 +636,8 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   const [commandDialogOpen, setCommandDialogOpen] = useState(false)
   // Bash 子页：行为 / 输出 / 命令。命令页是独立面板，不参与暂存表单。
   const [bashSubtab, setBashSubtab] = useState<BashSubtab>('behavior')
+  // Which side the panel comes in from: 1 right, -1 left, 0 before the first switch.
+  const [enterSide, setEnterSide] = useState(0)
 
   // Presets first: saving the settings reloads the plugin, and its endpoints with it.
   // Then announce the outcome. When the rmSafe switch actually changed and is now
@@ -800,7 +714,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   const active = TOOL_TABS.find(row => row.id === activeId)?.id ?? TOOL_TABS[0]?.id
 
   // 下划线跟着选中的工具页签滑动（实现见 useSlidingUnderline）。
-  const { containerRef: tabsRef, indicatorRef } = useSlidingUnderline(active, 240)
+  const { containerRef: tabsRef, indicatorRef } = useSlidingUnderline(active)
 
   // Pinned page: the heading/intro/tablist block and the save bar stay put and
   // the tab panel owns the scrollbar, so the scrollbar spans exactly the band
@@ -850,10 +764,6 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
     root.style.setProperty('--tps-gutter', `${Math.max(0, panel.offsetWidth - panel.clientWidth)}px`)
   }, [form.shell.available, active])
 
-  useEffect(() => () => {
-    if (exitTimer.current !== null) window.clearTimeout(exitTimer.current)
-  }, [])
-
   const writable = form.shell.writable
   const dirty = form.shell.dirty || presets.dirty
   const saving = form.shell.saving || presets.busy
@@ -881,27 +791,19 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   const selectTab = (id: string): void => {
     if (id === active) return
     setOpenSelect(null)
-    if (active !== undefined && !prefersReducedMotion()) {
-      // Keep the outgoing panel mounted for one fade so the switch crossfades:
-      // the old content leaves while the new one arrives, with no all-blank
-      // frame in between. The same element is reused (keyed by tab), so the
-      // panel's RPC effects and scroll offset survive the demotion.
-      setExitingId(active)
-      if (exitTimer.current !== null) window.clearTimeout(exitTimer.current)
-      exitTimer.current = window.setTimeout(() => {
-        exitTimer.current = null
-        setExitingId(null)
-      }, PANEL_FADE_MS)
-    }
+    setEnterSide(sideOf(TOOL_TABS, active, id))
     setActiveId(id)
   }
-  const outgoing = exitingId !== null && exitingId !== active
-    ? TOOL_TABS.find(row => row.id === exitingId)
-    : undefined
+  const selectBashSubtab = (id: BashSubtab): void => {
+    if (id === bashSubtab) return
+    setEnterSide(sideOf(BASH_SUBTABS, bashSubtab, id))
+    setBashSubtab(id)
+  }
   const activeTab = TOOL_TABS.find(row => row.id === active)
+  const view = active === 'bash' ? `bash-${bashSubtab}` : active
 
   return (
-    <div ref={sectionRef} className="tps-section">
+    <div ref={sectionRef} className="tps-section" style={{ '--tps-enter-from': `${enterSide * ENTER_OFFSET_PX}px` } as CSSProperties}>
       <h2 className="tps-heading">{t('pageTitle')}</h2>
       <p className="tps-intro">{t('pageDescription')}</p>
       <div ref={tabsRef} className="tps-tabs" role="tablist" aria-label={t('pageTitle')}>
@@ -945,60 +847,32 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
       </div>
       {/* 子页签固定在页签条下面，只让面板内容滚动。 */}
       {active === 'bash'
-        ? <BashSubtabs tabsId={tabsId.current} t={t} value={bashSubtab} onChange={setBashSubtab} />
+        ? <BashSubtabs tabsId={tabsId.current} t={t} value={bashSubtab} onChange={selectBashSubtab} />
         : null}
-      {/* The active panel plus, for the length of one fade, the panel it
-          replaced. Both are keyed by tab, so the outgoing one is the same
-          element it was a moment ago (state, scroll offset and RPC effects
-          intact), and drafts — which live at the page level — never move. */}
-      <div className="tps-panels">
-        {outgoing !== undefined
-          ? (
-            <ToolPanel
-              key={outgoing.id}
-              tab={outgoing}
-              tabsId={tabsId.current}
-              exiting
-              t={t}
-              form={form}
-              presets={presets}
-              writable={writable}
-              openSelect={openSelect}
-              onOpenChange={setOpenSelect}
-              actionState={actionState}
-              actionResults={actionResults}
-              runAction={runAction}
-              bashSubtab={bashSubtab}
-              onOpenCommands={() => setCommandDialogOpen(true)}
-              onNotice={showToast}
-              scrollMemory={panelScroll}
-            />
-          )
-          : null}
-        {activeTab !== undefined
-          ? (
-            <ToolPanel
-              key={activeTab.id}
-              tab={activeTab}
-              tabsId={tabsId.current}
-              exiting={false}
-              t={t}
-              form={form}
-              presets={presets}
-              writable={writable}
-              openSelect={openSelect}
-              onOpenChange={setOpenSelect}
-              actionState={actionState}
-              actionResults={actionResults}
-              runAction={runAction}
-              bashSubtab={bashSubtab}
-              onOpenCommands={() => setCommandDialogOpen(true)}
-              onNotice={showToast}
-              scrollMemory={panelScroll}
-            />
-          )
-          : null}
-      </div>
+      {activeTab !== undefined && view !== undefined
+        ? (
+          <ToolPanel
+            key={view}
+            view={view}
+            tab={activeTab}
+            tabsId={tabsId.current}
+            t={t}
+            form={form}
+            presets={presets}
+            nativeStatus={nativeStatus}
+            writable={writable}
+            openSelect={openSelect}
+            onOpenChange={setOpenSelect}
+            actionState={actionState}
+            actionResults={actionResults}
+            runAction={runAction}
+            bashSubtab={bashSubtab}
+            onOpenCommands={() => setCommandDialogOpen(true)}
+            onNotice={showToast}
+            scrollMemory={panelScroll}
+          />
+        )
+        : null}
       {/*
         The save bar is page furniture, not a per-sub-page control: it stays
         mounted on every tab and sub-page (so the panel height never jumps) and

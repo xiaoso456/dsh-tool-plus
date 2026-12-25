@@ -12,7 +12,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PresetStatusValue } from '../rpc/presets.ts'
-import { ConfirmSwap, ControlButton, HINT_TEXT, Switch } from './controls.tsx'
+import { ConfirmSwap, ControlButton, HINT_TEXT, StatusText, Switch } from './controls.tsx'
 import { useStylesheet } from './dom.ts'
 import { SettingsGroup } from './group.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
@@ -34,7 +34,6 @@ const CSS = `
 .tp-row.tpp-row{flex-wrap:wrap;gap:4px 16px}
 .tpp-row .tp-rowTitle{flex:1 0 auto;max-width:100%;overflow-wrap:anywhere}
 .tpp-side{flex:0 1 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 12px;margin-left:auto}
-.tpp-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .tpp-side .tp-reset{font-size:12px}
 .tpp-note{margin:0;padding:8px 0;font-size:12px;line-height:18px;color:${HINT_TEXT}}
 .tpp-note+.tp-row{border-top:1px solid var(--dsw-alias-border-l1)}
@@ -82,11 +81,10 @@ function PresetRow(props: {
           : null}
       >
         {status === undefined ? null : (
-          <span className="tpp-status">
-            {tone === undefined ? null : <span className="tp-dot" data-tone={tone} aria-hidden="true" />}
+          <StatusText tone={tone}>
             {status}
             {detail === undefined ? null : <InfoTip content={detail} label={`${status} ${t('tipLabel')}`} />}
-          </span>
+          </StatusText>
         )}
         {/* A switch that was moved decides first what the preset is; the rest can wait for the save. */}
         {on !== preset.on ? null : (

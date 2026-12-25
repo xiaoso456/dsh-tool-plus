@@ -3,7 +3,9 @@
  * The real entry point is not called: on Windows it would give the test process a console.
  */
 import { expect, it } from 'vitest'
-import { installHiddenHostConsole, loadHostConsoleCall } from '../../src/host/win32-console.ts'
+import { en, zh } from '../../src/client/locales.ts'
+import { hiddenConsoleView } from '../../src/client/native-status-text.ts'
+import { hiddenConsoleStatus, installHiddenHostConsole, loadHostConsoleCall, type HiddenConsoleOutcome } from '../../src/host/win32-console.ts'
 
 const missing = () => { throw new Error('MODULE_NOT_FOUND') }
 const returning = (outcome: string) => () => ({ hideHostConsole: () => outcome })
@@ -18,4 +20,22 @@ it.each<[string, NodeJS.Platform, () => unknown, string]>([
   ['a helper from another version', 'win32', returning('console-hidden'), 'native-unavailable'],
 ])('%s', (_case, platform, helper, outcome) => {
   expect(installHiddenHostConsole(platform, loadHostConsoleCall(helper))).toBe(outcome)
+})
+
+// A failed download of the package shows nowhere else, so the settings page must not call it fine.
+it.each<[string, HiddenConsoleOutcome, string | null, object, 'ok' | 'error' | undefined]>([
+  ['another system', 'not-windows', null, { status: 'not-needed' }, undefined],
+  ['a working helper', 'allocated', '0.1.0', { status: 'active', version: '0.1.0' }, 'ok'],
+  ['a host with its own console', 'console-present', '0.1.0', { status: 'active', version: '0.1.0' }, 'ok'],
+  ['a package that was never installed', 'native-unavailable', null, { status: 'failed', reason: 'package-missing' }, 'error'],
+  ['a package that did not load', 'native-unavailable', '0.1.0', { status: 'failed', reason: 'not-loaded' }, 'error'],
+  ['a console the system refused', 'alloc-failed', '0.1.0', { status: 'failed', reason: 'alloc-failed' }, 'error'],
+])('the settings page on %s', (_case, outcome, version, status, tone) => {
+  const actual = hiddenConsoleStatus(outcome, version)
+  expect(actual).toEqual(status)
+  for (const locale of [zh, en]) {
+    const view = hiddenConsoleView(key => locale[key], actual)
+    expect(view.tone).toBe(tone)
+    expect(view.problem !== undefined).toBe(tone === 'error')
+  }
 })

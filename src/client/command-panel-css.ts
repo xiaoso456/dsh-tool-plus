@@ -56,11 +56,7 @@ export const COMMAND_PANEL_CSS = `
 .tpc-label{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}
 .tpc-pathRow{display:flex;align-items:center;gap:8px}
 .tpc-pathRow .tp-field{flex:1}
-/* A height that is not known in advance: grid rows are the one way to animate it. */
-.tpc-collapse{display:grid;grid-template-rows:0fr;transition:grid-template-rows .16s ease}
-.tpc-collapse[data-open="true"]{grid-template-rows:1fr}
-.tpc-collapse>*{min-height:0;overflow:hidden}
-.tpc-collapse .tpc-stack{padding-bottom:16px}
+.tpc-ownPath{padding-bottom:16px}
 .tpc-facts{display:grid;grid-template-columns:72px minmax(0,1fr);gap:6px 16px;margin:0 0 6px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
 .tpc-facts dd{margin:0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .tpc-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px 16px;text-align:center}
@@ -112,5 +108,5 @@ export const COMMAND_PANEL_CSS = `
 @keyframes tpc-rows-in{from{opacity:.55}}
 @media (max-width:1000px){.tpc-surface{grid-template-columns:160px clamp(200px,32vw,300px) minmax(0,1fr)}}
 @media (max-width:900px){.tpc-env,.tpc-compare{grid-template-columns:minmax(0,1fr)}.tpc-compare>*+*{margin:8px 0 0;padding:8px 0 0;border-left:0;border-top:1px solid var(--dsw-alias-border-l1)}}
-@media (prefers-reduced-motion: reduce){.tpc-rows{animation:none}.tpc-railItem,.tpc-addRow,.tpc-row,.tpc-collapse,.tpc-termLink,.tpc-chip{transition:none}}
+@media (prefers-reduced-motion: reduce){.tpc-rows{animation:none}.tpc-railItem,.tpc-addRow,.tpc-row,.tpc-termLink,.tpc-chip{transition:none}}
 `

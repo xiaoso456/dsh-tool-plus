@@ -1,10 +1,10 @@
 /**
  * What the settings surfaces need from the page itself: their style sheets,
- * the way the user is operating it, and which parts take no input.
+ * whether to move at all, and the way the user is operating it.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useInsertionEffect, useLayoutEffect, type RefObject } from 'react'
+import { useInsertionEffect, useLayoutEffect } from 'react'
 
 /** Put a style sheet on the page; a hot reload replaces the one it finds. */
 function injectStylesheet(id: string, css: string): void {
@@ -31,18 +31,6 @@ export function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-/**
- * Keep the keyboard and screen readers out of a collapsed part.
- *
- * Written as a DOM property: React knows `inert` only from version 19 on, and
- * 18 drops the boolean without a word.
- */
-export function useInert(ref: RefObject<HTMLElement | null>, inert: boolean): void {
-  useLayoutEffect(() => {
-    if (ref.current !== null) ref.current.inert = inert
-  }, [ref, inert])
 }
 
 let pointerTracked = false

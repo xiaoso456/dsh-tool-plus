@@ -1,43 +1,75 @@
 /**
- * native/status 结果 → 本地化文案的纯映射（无 React/DOM 依赖，可单测）。
+ * native/status 结果 → 每个组件一行的本地化文案（无 React/DOM 依赖，可单测）。
  * @module @xiaoso/dsh-tool-plus/client/native-status-text
  */
-import type { NativeStatusValue } from '../rpc/runtime-status.ts'
+import type { BundledCommandsStatusValue, HiddenConsoleStatusValue, NativeComponentsValue, NativeStatusValue } from '../rpc/runtime-status.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
 
-/** Locale key of one fallback reason. */
-export function nativeFallbackReasonKey(
-  reason: Extract<NativeStatusValue, { status: 'fallback' }>['reason'],
-): BashPlusLocaleKey {
-  switch (reason) {
-    case 'platform-unsupported': return 'nativeStatusReasonPlatformUnsupported'
-    case 'package-missing': return 'nativeStatusReasonPackageMissing'
-    case 'version-mismatch': return 'nativeStatusReasonVersionMismatch'
-    case 'binary-missing': return 'nativeStatusReasonBinaryMissing'
+type Translate = (key: BashPlusLocaleKey) => string
+
+/** What one component's row says: its state in a word or two, and what is wrong when something is. */
+export interface ComponentView {
+  tone?: 'ok' | 'error'
+  status: string
+  problem?: string
+}
+
+/** For each reason: the short state, and the sentence that explains it. */
+const ENGINE_PROBLEMS: Record<Extract<NativeStatusValue, { status: 'fallback' }>['reason'], [BashPlusLocaleKey, BashPlusLocaleKey]> = {
+  'platform-unsupported': ['componentUnsupported', 'nativeEngineUnsupported'],
+  'package-missing': ['componentMissing', 'nativeEngineMissing'],
+  'version-mismatch': ['componentVersionMismatch', 'nativeEngineVersionMismatch'],
+  'binary-missing': ['componentBinaryMissing', 'nativeEngineBinaryMissing'],
+}
+
+const COMMANDS_PROBLEMS: Record<Extract<BundledCommandsStatusValue, { status: 'failed' }>['reason'], [BashPlusLocaleKey, BashPlusLocaleKey]> = {
+  'package-missing': ['componentMissing', 'bundledCommandsMissing'],
+  'binary-missing': ['componentBinaryMissing', 'bundledCommandsBinaryMissing'],
+  'not-loaded': ['componentNotLoaded', 'bundledCommandsNotLoaded'],
+}
+
+const CONSOLE_PROBLEMS: Record<Extract<HiddenConsoleStatusValue, { status: 'failed' }>['reason'], [BashPlusLocaleKey, BashPlusLocaleKey]> = {
+  'package-missing': ['componentMissing', 'hiddenConsoleMissing'],
+  'not-loaded': ['componentNotLoaded', 'hiddenConsoleNotLoaded'],
+  'alloc-failed': ['componentNotWorking', 'hiddenConsoleAllocFailed'],
+}
+
+function loaded(t: Translate, version: string): ComponentView {
+  return { tone: 'ok', status: t('componentLoaded').replace('{version}', version) }
+}
+
+function broken(t: Translate, [status, problem]: [BashPlusLocaleKey, BashPlusLocaleKey]): ComponentView {
+  return { tone: 'error', status: t(status), problem: t(problem) }
+}
+
+export function engineView(t: Translate, value: NativeStatusValue): ComponentView {
+  return value.status === 'active' ? loaded(t, value.version) : broken(t, ENGINE_PROBLEMS[value.reason])
+}
+
+export function bundledCommandsView(t: Translate, value: BundledCommandsStatusValue): ComponentView {
+  return value.status === 'active' ? loaded(t, value.version) : broken(t, COMMANDS_PROBLEMS[value.reason])
+}
+
+export function hiddenConsoleView(t: Translate, value: HiddenConsoleStatusValue): ComponentView {
+  switch (value.status) {
+    case 'active': return loaded(t, value.version)
+    case 'not-needed': return { status: t('componentNotNeeded') }
+    case 'failed': return broken(t, CONSOLE_PROBLEMS[value.reason])
   }
 }
 
-/**
- * Short label for the collapsed row: one glance, no sentence.
- *
- * The full sentence (:func:`nativeStatusText`) is what the row shows once it is
- * expanded — the hint and the reason both live there, so the resting state stays
- * one line.
- */
-export function nativeStatusShort(t: (key: BashPlusLocaleKey) => string, value: NativeStatusValue): string {
-  if (value.status === 'active') return t('nativeStatusShortActive').replace('{version}', value.version)
-  switch (value.reason) {
-    case 'platform-unsupported': return t('nativeStatusShortPlatformUnsupported')
-    case 'package-missing': return t('nativeStatusShortPackageMissing')
-    case 'version-mismatch': return t('nativeStatusShortVersionMismatch')
-    case 'binary-missing': return t('nativeStatusShortBinaryMissing')
+export function componentViews(t: Translate, value: NativeComponentsValue): Record<keyof NativeComponentsValue, ComponentView> {
+  return {
+    engine: engineView(t, value.engine),
+    bundledCommands: bundledCommandsView(t, value.bundledCommands),
+    hiddenConsole: hiddenConsoleView(t, value.hiddenConsole),
   }
 }
 
-/** Localized text of one native/status result. */
-export function nativeStatusText(t: (key: BashPlusLocaleKey) => string, value: NativeStatusValue): string {
-  if (value.status === 'active') {
-    return t('nativeStatusActive').replace('{package}', value.packageName).replace('{version}', value.version)
-  }
-  return t('nativeStatusFallback').replace('{reason}', t(nativeFallbackReasonKey(value.reason)))
+/** What to say after a check the user asked for: its rows often stay as they were. */
+export function checkNotice(t: Translate, views: Record<string, ComponentView>): { text: string; ok: boolean } {
+  const wrong = Object.values(views).filter(({ tone }) => tone === 'error').length
+  return wrong === 0
+    ? { text: t('nativeComponentsAllFine'), ok: true }
+    : { text: t('nativeComponentsSomeWrong').replace('{count}', String(wrong)), ok: false }
 }

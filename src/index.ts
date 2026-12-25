@@ -103,7 +103,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   installRpcRoute(ctx, {
-    ...runtimeStatusEndpoints(() => cfg),
+    ...runtimeStatusEndpoints(() => cfg, hostConsole),
     ...bashInitEndpoints(() => cfg.bashInitEnabled),
     ...commandEndpoints(() => cfg),
     ...compactionEndpoints(ctx),

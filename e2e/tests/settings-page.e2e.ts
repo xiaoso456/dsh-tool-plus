@@ -51,6 +51,15 @@ test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({
     }
   }
 
+  // 原生组件不是设置，不在字段表里；引擎在跑，这里就该说它已加载。
+  await screen.getByRole('tab', { name: zh.tabWeb, exact: true }).tap()
+  await expect(screen.getByTestId('component-engine')).toContainText(zh.componentLoaded.replace('{version}', ''))
+  await expect(screen.getByTestId('component-bundled-commands')).toContainText(zh.bundledCommands)
+  await expect(screen.getByTestId('component-hidden-console')).toContainText(zh.hiddenConsole)
+  // 结果多半和上次一样，所以点了要另外说一声。
+  await screen.getByRole('button', { name: zh.nativeComponentsRefresh, exact: true }).tap()
+  await expect(screen.getByText(/^检测完成/)).toBeVisible()
+
   // 说明只占一行，放不下的部分悬停看全文；拿默认可见的最长那条说明来试。
   const [longest] = TOOL_PLUS_FIELDS.filter(shownByDefault).sort((a, b) => zh[b.hintKey].length - zh[a.hintKey].length)
   await screen.getByRole('tab', { name: zh[TOOL_PLUS_TABS.find(tab => tab.id === longest?.tool)!.labelKey], exact: true }).tap()

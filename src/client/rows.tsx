@@ -91,7 +91,7 @@ export interface ActionControl {
  * adapt automatically.
  */
 const ROWS_CSS = `
-.tp-row{display:flex;align-items:center;gap:16px;padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l1);transition:background .16s ease}
+.tp-row{display:flex;align-items:center;gap:16px;padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .tp-row:last-child{border-bottom:none}
 .tp-rowText{flex:1;min-width:0;display:flex;flex-direction:column}
 .tp-rowTitle{font-size:14px;font-weight:400;line-height:20px;color:var(--dsw-alias-label-primary)}
@@ -140,17 +140,9 @@ html:not([data-tp-pointer]) :is(.tp-row,.tp-orderItem,.tp-actionField):focus-wit
 .tp-actionResult{margin:0;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;animation:tp-soft-in .22s cubic-bezier(.22,1,.36,1) both}
 .tp-actionResult[data-state="ok"]{color:var(--dsw-alias-label-secondary)}
 .tp-actionResult[data-state="error"]{color:${ERROR_TEXT}}
-.tp-nativeSummary{appearance:none;flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:0;border:0;background:transparent;font:inherit;color:inherit;text-align:left;cursor:pointer;border-radius:4px}
-.tp-nativeSummary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.tp-nativeState{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary)}
-.tp-nativeState[data-state="pending"]{color:var(--dsw-alias-label-secondary)}
-.tp-nativeState[data-state="error"]{color:${ERROR_TEXT}}
-.tp-nativeChevron{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary);transition:transform .2s cubic-bezier(.22,1,.36,1)}
-.tp-nativeSummary[aria-expanded="true"] .tp-nativeChevron{transform:rotate(180deg)}
-.tp-nativeDetail{display:flex;flex-direction:column;gap:4px}
 @keyframes tp-soft-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){
-  .tp-row,.tp-reset,.tp-reset::after,.tp-selectChevron,.tp-nativeChevron,.tp-infoBtn,.tp-orderLead>*{transition:none}
+  .tp-reset,.tp-reset::after,.tp-selectChevron,.tp-infoBtn,.tp-orderLead>*{transition:none}
   .tp-rowDesc.tp-problem,.tp-actionResult{animation:none}
 }
 `

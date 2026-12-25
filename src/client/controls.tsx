@@ -1,6 +1,6 @@
 /**
  * The one set of controls every settings surface uses: button, icon button,
- * text field, select trigger, switch, status dot, and a question asked in place.
+ * text field, select trigger, switch, status, and a question asked in place.
  *
  * They follow the host's settings pages: a control inside a card has a gray
  * fill and no border, because the card already draws one. Ours are 30px high
@@ -46,6 +46,7 @@ textarea.tp-field{height:auto;padding:8px 12px;resize:vertical}
 .tp-dot[data-tone="ok"]{background:var(--dsw-alias-state-success-primary)}
 .tp-dot[data-tone="warn"]{background:var(--dsw-alias-state-warn-primary)}
 .tp-dot[data-tone="error"]{background:var(--dsw-alias-state-error-primary)}
+.tp-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .tp-switch{position:relative;width:36px;height:20px;flex:none}
 .tp-switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
 .tp-switchTrack{position:absolute;inset:0;border-radius:999px;background:var(--dsw-alias-border-l3);transition:background .18s ease;pointer-events:none}
@@ -77,6 +78,17 @@ export function ControlButton(props: {
 } & ButtonHTMLAttributes<HTMLButtonElement>): ReactNode {
   const { tone = 'default', buttonRef, className, ...rest } = props
   return <button ref={buttonRef} type="button" className={className === undefined ? 'tp-button' : 'tp-button ' + className} data-tone={tone} {...rest} />
+}
+
+/** How something stands, in a word or two at the end of its row; the dot is left out when there is nothing to judge. */
+export function StatusText(props: { tone?: 'info' | 'ok' | 'warn' | 'error'; children: ReactNode }): ReactNode {
+  const { tone, children } = props
+  return (
+    <span className="tp-status">
+      {tone === undefined ? null : <span className="tp-dot" data-tone={tone} aria-hidden="true" />}
+      {children}
+    </span>
+  )
 }
 
 /** An on/off switch. What it switches is named by the text around it (`aria-labelledby`) or by `aria-label`. */

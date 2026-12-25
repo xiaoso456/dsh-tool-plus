@@ -32,7 +32,8 @@ import { CommandDebugger, ShellEnvView } from './CommandDebugger.tsx'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { COMMAND_PANEL_CSS } from './command-panel-css.ts'
 import { ConfirmSwap, ControlButton } from './controls.tsx'
-import { useInert, useStylesheet } from './dom.ts'
+import { useStylesheet } from './dom.ts'
+import { Reveal } from './group.tsx'
 import { fill, type BashPlusLocaleKey } from './locales.ts'
 import { ClippedText } from './tooltip.tsx'
 import { PathPicker } from './PathPicker.tsx'
@@ -83,21 +84,6 @@ const GROUP_ORDER: readonly { origin: CommandEntryValue['origin']; label: BashPl
 
 /** Rail selection: two cross-cutting filters plus each origin. */
 type Filter = 'builtin' | 'conflict' | 'all' | CommandEntryValue['origin']
-
-/**
- * 高度未知的折叠容器：外层跑 grid-template-rows，内层 overflow:hidden 让内容跟着
- * 收；收起时整棵子树 `inert`，Tab 与读屏都进不去。
- */
-function Collapse(props: { open: boolean; children: ReactNode }): ReactNode {
-  const { open, children } = props
-  const ref = useRef<HTMLDivElement | null>(null)
-  useInert(ref, !open)
-  return (
-    <div ref={ref} className="tpc-collapse" data-open={open ? 'true' : 'false'} aria-hidden={open ? undefined : true}>
-      <div>{children}</div>
-    </div>
-  )
-}
 
 /** Who answers for a command. `function` can be kept but not chosen: it is the user's own shell definition. */
 type Mode = 'builtin' | 'system' | 'custom' | 'function'
@@ -699,10 +685,8 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
           {entry.origin === 'custom' ? <p className="tp-hint">{t('cmdCustomNoBuiltin')}</p> : null}
         </div>
         <div role="tabpanel" id={`${sourceId}-${mode}-panel`} aria-labelledby={`${sourceId}-${mode}`}>
-          {/* 路径字段常驻、靠 grid-template-rows 收放：条件渲染会让下面
-              整块内容一帧跳 88px。收起时子树同时 inert，键盘走不进去。 */}
-          <Collapse open={mode === 'custom'}>
-            <div className="tpc-stack">
+          <Reveal open={mode === 'custom'}>
+            <div className="tpc-stack tpc-ownPath">
               <label className="tpc-label" htmlFor="tpc-customPath">{t('cmdPathLabel')}</label>
               <div className="tpc-pathRow">
                 <input
@@ -718,7 +702,7 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
               </div>
               <span className="tp-hint">{t('cmdPathHint')}</span>
             </div>
-          </Collapse>
+          </Reveal>
           {mode === 'system' && !hasSystem(entry) ? <p className="tp-hint">{t('cmdNoSystemTwin')}</p> : null}
           <dl className="tpc-facts">
             <dt>{t('cmdActive')}</dt>
