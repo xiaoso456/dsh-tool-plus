@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Shell } from "@oh-my-pi/pi-natives";
 import type { ReadToolDetails } from "./read";
-import { DEFAULT_MAX_LINES, truncateHead, truncateTail } from "../session/streaming-output.ts";
+import { DEFAULT_MAX_LINES, truncateHeadOrFirstLine, truncateTail } from "../session/streaming-output.ts";
 import { ToolError } from "./tool-errors.ts";
 import { isEnoent, sanitizeText } from "@oh-my-pi/pi-utils";
 import type { ToolSession } from "../sdk.ts";
@@ -425,7 +425,7 @@ export async function readJson(
 		}
 	}
 
-	const truncation = truncateHead(output, { maxLines: DEFAULT_MAX_LINES });
+	const truncation = truncateHeadOrFirstLine(output, { maxLines: DEFAULT_MAX_LINES });
 	details.truncation = truncation.truncated ? toReadTruncationStats(truncation) : undefined;
 	const resultBuilder = toolResult<ReadToolDetails>(details)
 		.text(truncation.content)

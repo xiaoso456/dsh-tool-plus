@@ -77,6 +77,35 @@ describe('what the model is told', () => {
     expect(await read(dir, 'budget.txt:raw:1-1,3-90')).toMatch(/\[Range 3-90 stopped before line \d+ at the read budget\. Use :raw:\d+-90 to continue\]/)
   })
 
+  // Above 4 MB the scan stops with the page, so the notice cannot know the line count.
+  it.each([['', ''], ['a file too big to scan', `${'tail\n'.repeat(1_000_000)}`]])('the start of a line longer than a page, and how to see more of it %s', async (_size, tail) => {
+    const dir = tempDir({ 'min.js': `one\n${'a'.repeat(200_000)}NEEDLE${'中'.repeat(100_000)}\nthree\n${tail}` })
+    const page = await read(dir, 'min.js:1-3')
+    expect(page).toMatch(/^one\na{768}…\nthree/)
+    const advice = /Use :(raw:2-2) to read line 2 uncut, byte-capped at 50\.0KB/.exec(page)![1]!
+
+    const raw = await read(dir, `min.js:${advice}`)
+    expect(raw).toMatch(/^a{51200}\n\n\[Showing line 2 \(partial, 50\.0KB of 488\.3KB\)[^\]]*\]$/)
+    expect(raw).not.toContain('to continue')
+  })
+
+  it('where to go on, so that every line is shown once and no page is oversized', async () => {
+    const dir = tempDir({ 'wide.csv': Array.from({ length: 200 }, (_, i) => `#${i + 1},${'中'.repeat(i % 3 ? 400 : 3_000)}`).join('\n') })
+    const seen: number[] = []
+    for (let next: string | undefined = 'raw:1-', pages = 0; next !== undefined && pages < 30; pages++) {
+      const page = await read(dir, `wide.csv:${next}`)
+      expect(Buffer.byteLength(page)).toBeLessThan(52_000)
+      seen.push(...[...page.matchAll(/^#(\d+),/gm)].map(match => Number(match[1])))
+      const more = /Use :(\d+) to continue/.exec(page)?.[1]
+      next = more === undefined ? undefined : `raw:${more}-`
+    }
+    expect(seen).toEqual(Array.from({ length: 200 }, (_, i) => i + 1))
+
+    const shown = await read(dir, 'wide.csv')
+    expect(Buffer.byteLength(shown)).toBeLessThan(52_000)
+    expect(shown).toMatch(/Showing lines 1-\d+ of 200 \([\d.]+KB limit\)/)
+  })
+
   it('the requested line, even when the context line above it is too long to fit', async () => {
     const dir = tempDir({ 'a.txt': `first\n${'x'.repeat(300_000)}\nthe one I asked for\nlast` })
     expect(await read(dir, 'a.txt:3-3')).toContain('the one I asked for')
@@ -133,6 +162,11 @@ describe('JSON queries', () => {
   it('pages with limit, and reports a bad filter', async () => {
     expect(await read(dir, 'rows.jsonl?q=.n&limit=2')).toMatch(/^1\n2\n[^]*offset=2 to continue/)
     await expect(read(dir, 'data.json?q=.[|')).rejects.toThrow(/jq|JSON/i)
+  })
+
+  it('shows the start of a result that is one line longer than a page', async () => {
+    const wide = tempDir({ 'a.json': JSON.stringify({ blob: 'x'.repeat(80_000) }) })
+    expect(await read(wide, 'a.json?q=.blob')).toMatch(/^"x{50000,}\n\n\[Showing line 1 \(partial, 50\.0KB of 78\.1KB\) of 1\]$/)
   })
 
   it('leaves a .json without a query to the text reader', async () => {

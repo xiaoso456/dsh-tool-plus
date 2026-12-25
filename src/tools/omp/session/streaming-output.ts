@@ -262,6 +262,25 @@ export function truncateLine(
 // Content truncation (line + byte aware, no full Buffer allocation)
 // =============================================================================
 
+/**
+ * {@link truncateHead} for text shown as it is: when the first line alone is over the
+ * budget, its head is kept as one partial line instead of nothing.
+ */
+export function truncateHeadOrFirstLine(content: string, options: TruncationOptions = {}): TruncationResult {
+	const truncation = truncateHead(content, options);
+	if (!truncation.firstLineExceedsLimit) return truncation;
+	const newline = content.indexOf(NL);
+	const firstLine = newline === -1 ? content : content.slice(0, newline);
+	const { text, bytes } = truncateHeadBytes(firstLine, options.maxBytes ?? DEFAULT_MAX_BYTES);
+	return {
+		...truncation,
+		content: text,
+		totalBytes: Buffer.byteLength(firstLine, "utf-8"),
+		outputLines: Number(bytes > 0),
+		outputBytes: bytes,
+	};
+}
+
 /** Shared helper to build a no-truncation result. */
 export function noTruncResult(content: string, totalLines?: number, totalBytes?: number): TruncationResult {
 	if (totalLines == null) totalLines = countNewlines(content) + 1;

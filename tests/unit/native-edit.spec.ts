@@ -72,6 +72,17 @@ describe('the installed engine speaks the format we describe', () => {
   })
 })
 
+describe('lines a read cut', () => {
+  it.each([[1_000], [200_000]])('one of %i characters does not count as seen, its neighbours do', async (length) => {
+    const ws = workspace({ 'a.txt': `one\n${'x'.repeat(length)}\nthree\n` }, { editEnforceSeenLines: true })
+    const tag = tagIn(await ws.read('a.txt'))
+    await expect(ws.edit(`[a.txt#${tag}]\nPUT 2-2:\n+short`)).rejects.toThrow()
+    expect(ws.text('a.txt')).toHaveLength(length + 11)
+    await ws.edit(`[a.txt#${tag}]\nPUT 3-3:\n+THREE`)
+    expect(ws.text('a.txt')).toBe(`one\n${'x'.repeat(length)}\nTHREE\n`)
+  })
+})
+
 describe('landing the changes', () => {
   it('reports every changed file, a move under its destination', async () => {
     const ws = workspace({ 'a.ts': 'A1\nA2\n', 'gone.ts': 'G\n', 'src.ts': 'S\n' })

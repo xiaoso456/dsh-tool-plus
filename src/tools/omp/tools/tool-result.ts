@@ -1,5 +1,5 @@
 import type { TruncationResult } from "../session/streaming-output";
-import type { OutputMeta, TruncationOptions } from "./output-meta";
+import type { LimitsInput, OutputMeta, TruncationOptions } from "./output-meta";
 import { outputMeta } from "./output-meta";
 import type { AgentToolResult, ImageContent, TextContent } from "./tool-types.ts";
 
@@ -31,7 +31,7 @@ export class ToolResultBuilder<TDetails extends DetailsWithMeta> {
 		return this;
 	}
 
-	limits(limits: { matchLimit?: number; resultLimit?: number; headLimit?: number; columnMax?: number }): this {
+	limits(limits: LimitsInput): this {
 		this.#meta.limits(limits);
 		return this;
 	}

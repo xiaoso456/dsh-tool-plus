@@ -30,6 +30,8 @@ export interface TruncationMeta {
 	elidedLines?: number;
 	/** Next offset for pagination (head truncation only) */
 	nextOffset?: number;
+	/** The body is a byte-capped head of one oversized line, not whole lines. */
+	partialLine?: boolean;
 }
 
 /**
@@ -39,6 +41,15 @@ export type SourceMeta =
 	| { type: "path"; value: string }
 	| { type: "url"; value: string };
 
+/** Lines cut at a column. `lines` and `rawByteCap` are known for files, which `:raw` re-reads uncut. */
+export interface ColumnTruncation {
+	maxColumn: number;
+	/** First and last cut line. */
+	lines?: { first: number; last: number };
+	/** Set when the first cut line is too long even for a raw read: the bytes one shows. */
+	rawByteCap?: number;
+}
+
 /**
  * Limit-specific notices.
  */
@@ -46,7 +57,7 @@ export interface LimitsMeta {
 	matchLimit?: { reached: number; suggestion: number };
 	resultLimit?: { reached: number; suggestion: number };
 	headLimit?: { reached: number; suggestion: number };
-	columnTruncated?: { maxColumn: number };
+	columnTruncated?: ColumnTruncation;
 }
 
 /**
@@ -66,6 +77,17 @@ export interface TruncationOptions {
 	direction: "head" | "tail" | "middle";
 	startLine?: number;
 	totalFileLines?: number;
+	/** Byte budget that stopped the read, when truncation is byte-limited. */
+	maxBytes?: number;
+}
+
+export interface LimitsInput {
+	matchLimit?: number;
+	resultLimit?: number;
+	headLimit?: number;
+	columnMax?: number;
+	columnLines?: ColumnTruncation["lines"];
+	columnRawByteCap?: number;
 }
 
 export interface TruncationSummaryOptions {
@@ -93,7 +115,7 @@ export class OutputMetaBuilder {
 	truncation(result: TruncationResult, options: TruncationOptions): this {
 		if (!result.truncated) return this;
 
-		const { direction, startLine = 1, totalFileLines } = options;
+		const { direction, startLine = 1, totalFileLines, maxBytes } = options;
 		const outputLines = result.outputLines ?? result.totalLines;
 		const outputBytes = result.outputBytes ?? result.totalBytes;
 		const isMiddle = direction === "middle" || result.truncatedBy === "middle";
@@ -104,6 +126,23 @@ export class OutputMetaBuilder {
 				: "bytes";
 
 		const effectiveTotalLines = totalFileLines ?? result.totalLines;
+
+		if (result.firstLineExceedsLimit) {
+			// The window collected no complete line; the body is a byte-capped
+			// preview of one oversized line. Describe that partial line instead of
+			// deriving an empty range that renders "Showing 0 of N lines".
+			this.#meta.truncation = {
+				direction,
+				truncatedBy: "bytes",
+				totalLines: effectiveTotalLines,
+				totalBytes: result.totalBytes,
+				outputLines,
+				outputBytes,
+				shownRange: { start: startLine, end: startLine },
+				partialLine: true,
+			};
+			return this;
+		}
 
 		if (isMiddle) {
 			const elidedLines = result.elidedLines ?? Math.max(0, effectiveTotalLines - outputLines);
@@ -148,6 +187,7 @@ export class OutputMetaBuilder {
 			totalBytes: result.totalBytes,
 			outputLines,
 			outputBytes,
+			maxBytes,
 			shownRange: { start: shownStart, end: shownEnd },
 			nextOffset: direction === "head" ? shownEnd + 1 : undefined,
 		};
@@ -222,7 +262,7 @@ export class OutputMetaBuilder {
 		return this;
 	}
 
-	limits(limits: { matchLimit?: number; resultLimit?: number; headLimit?: number; columnMax?: number }): this {
+	limits(limits: LimitsInput): this {
 		if (limits.matchLimit !== undefined) {
 			this.matchLimit(limits.matchLimit);
 		}
@@ -233,7 +273,7 @@ export class OutputMetaBuilder {
 			this.headLimit(limits.headLimit);
 		}
 		if (limits.columnMax !== undefined) {
-			this.columnTruncated(limits.columnMax);
+			this.columnTruncated(limits.columnMax, limits.columnLines, limits.columnRawByteCap);
 		}
 		return this;
 	}
@@ -260,9 +300,12 @@ export class OutputMetaBuilder {
 	}
 
 	/** Add column truncation notice. No-op if maxColumn <= 0. */
-	columnTruncated(maxColumn: number): this {
+	columnTruncated(maxColumn: number, lines?: ColumnTruncation["lines"], rawByteCap?: number): this {
 		if (maxColumn <= 0) return this;
-		this.#meta.limits = { ...this.#meta.limits, columnTruncated: { maxColumn } };
+		this.#meta.limits = {
+			...this.#meta.limits,
+			columnTruncated: { maxColumn, ...(lines && { lines }), ...(rawByteCap !== undefined && { rawByteCap }) },
+		};
 		return this;
 	}
 
@@ -316,6 +359,10 @@ export function formatTruncationMetaNotice(truncation: TruncationMeta): string {
 	}
 
 	const range = truncation.shownRange;
+	if (truncation.partialLine) {
+		// A partial-line preview has no continuation offset.
+		return `Showing line ${range?.start ?? 1} (partial, ${formatBytes(truncation.outputBytes)} of ${formatBytes(truncation.totalBytes)}) of ${truncation.totalLines}`;
+	}
 	if (range && range.end >= range.start) {
 		notice = `Showing lines ${range.start}-${range.end} of ${truncation.totalLines}`;
 	} else {
@@ -331,6 +378,17 @@ export function formatTruncationMetaNotice(truncation: TruncationMeta): string {
 		notice += `. Use :${truncation.nextOffset} to continue`;
 	}
 
+	return notice;
+}
+
+function formatColumnNotice({ maxColumn, lines, rawByteCap }: ColumnTruncation): string {
+	let notice = `Some lines truncated to ${maxColumn} chars`;
+	if (lines) {
+		// One line per selector: a span of cut lines can exceed what one read returns.
+		const how = rawByteCap === undefined ? "whole" : `uncut, byte-capped at ${formatBytes(rawByteCap)}`;
+		notice += `. Use :raw:${lines.first}-${lines.first} to read line ${lines.first} ${how}`;
+		if (lines.last > lines.first) notice += `; cut lines run to line ${lines.last}, each read the same way`;
+	}
 	return notice;
 }
 
@@ -362,7 +420,7 @@ export function formatOutputNotice(meta: OutputMeta | undefined): string {
 		parts.push(`${l.reached} results limit reached. Use limit=${l.suggestion} for more`);
 	}
 	if (meta.limits?.columnTruncated) {
-		parts.push(`Some lines truncated to ${meta.limits.columnTruncated.maxColumn} chars`);
+		parts.push(formatColumnNotice(meta.limits.columnTruncated));
 	}
 
 	const notice = parts.length ? `\n\n[${parts.join(". ")}]` : "";

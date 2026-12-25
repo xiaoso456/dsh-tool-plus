@@ -8,6 +8,7 @@ import {
 	canonicalSnapshotKey,
 	getEditStore,
 	recordFileSnapshot,
+	recordFullySeenRows,
 	recordSeenLinesFromBody,
 	SNAPSHOT_MAX_BYTES,
 } from "../../omp/edit/file-snapshot-store.ts";
@@ -18,8 +19,6 @@ import {
 	DEFAULT_MAX_LINES,
 	type TruncationResult,
 	truncateHead,
-	truncateHeadBytes,
-	truncateLine,
 } from "../../omp/session/streaming-output.ts";
 import { buildLineEntriesWithBlockContext, lineEntriesToPlainText } from "../../omp/utils/block-context.ts";
 import { isCpuProfilePath, renderCpuProfile } from "../utils/cpuprofile";
@@ -69,7 +68,7 @@ import {
 	saveImageViaBridge,
 	type SavedImageRef,
 } from "../../shared/image-bridge.ts";
-import type { OutputMeta } from "../../omp/tools/output-meta.ts";
+import type { OutputMeta, TruncationOptions } from "../../omp/tools/output-meta.ts";
 import {
 	expandPath,
 	formatPathRelativeToCwd,
@@ -99,8 +98,8 @@ import {
 	prependSuffixResolutionNotice,
 	RANGE_LEADING_CONTEXT_LINES,
 	RANGE_TRAILING_CONTEXT_LINES,
-	READ_CHUNK_SIZE,
 	readHashlineHeaderContext,
+	toReadTruncationStats,
 } from "./read-format";
 import { findSuffixMatchCached, isNotFoundError, isRemoteMountPath, type SuffixMatchCache } from "./read-path-resolution";
 import {
@@ -113,6 +112,17 @@ import {
 } from "./read-selector";
 import { readSqlite, resolveSqliteReadPath } from "./read-sqlite";
 import { isProseSummaryPath, renderSummary, trySummarize } from "./read-summary";
+import {
+	blockContextLineText,
+	type ColumnCuts,
+	countFileLines,
+	cutDisplayLines,
+	endsTerminated,
+	noColumnCuts,
+	pageBudget,
+	READ_MAX_COLUMNS,
+	streamLinesFromFile,
+} from "./read-window";
 import { formatBytes } from "../../omp/tools/render-utils.ts";
 import { ToolAbortError, ToolError, throwIfAborted } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
@@ -127,268 +137,6 @@ async function readBracketContextFullLines(absolutePath: string, fileSize: numbe
 	} catch {
 		return undefined;
 	}
-}
-
-interface StreamFileLinesOptions {
-	stopScanAfterCollect?: boolean;
-}
-
-/** Whether the last shown line ends in a newline: every line does, except an unterminated final one. */
-function endsTerminated(
-	window: { lines: string[]; totalFileLines: number; hasTrailingNewline: boolean; reachedEof: boolean },
-	startLine: number,
-): boolean {
-	return !window.reachedEof || startLine + window.lines.length < window.totalFileLines || window.hasTrailingNewline;
-}
-
-/** Longest line shown outside `:raw`; the rest of it is cut. */
-const READ_MAX_COLUMNS = 768;
-
-/** Byte value of `\n`, used by the line-counting scans. */
-const LF_BYTE = 0x0a;
-
-/**
- * Count the lines of a file without materializing it, mirroring
- * `streamLinesFromFile`'s final-line rule: an empty file counts as one line and a
- * missing terminal newline leaves the last line open, while a terminal newline
- * closes it. Only `:-N` reads pay this extra scan; `resolveFileTailSelector` in
- * OMP 18.12.6 avoids it with a seek ring buffer, which needs a streamer that
- * accepts a starting byte offset (not ported yet).
- */
-async function countFileLines(filePath: string, signal?: AbortSignal): Promise<number> {
-	const chunk = Buffer.allocUnsafe(READ_CHUNK_SIZE);
-	const handle = await fs.open(filePath, "r");
-	let newlines = 0;
-	let position = 0;
-	let lastByte = -1;
-	try {
-		while (true) {
-			throwIfAborted(signal);
-			const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
-			if (bytesRead === 0) break;
-			const view = chunk.subarray(0, bytesRead);
-			for (let at = view.indexOf(LF_BYTE); at !== -1; at = view.indexOf(LF_BYTE, at + 1)) {
-				newlines++;
-			}
-			position += bytesRead;
-			lastByte = view[bytesRead - 1]!;
-		}
-	} finally {
-		await handle.close();
-	}
-	return newlines + (position === 0 || lastByte !== LF_BYTE ? 1 : 0);
-}
-
-async function streamLinesFromFile(
-	filePath: string,
-	startLine: number,
-	maxLinesToCollect: number,
-	maxBytes: number,
-	selectedLineLimit: number | null,
-	signal?: AbortSignal,
-	options: StreamFileLinesOptions = {},
-): Promise<{
-	lines: string[];
-	totalFileLines: number;
-	collectedBytes: number;
-	stoppedByByteLimit: boolean;
-	firstLinePreview?: { text: string; bytes: number };
-	firstLineByteLength?: number;
-	selectedBytesTotal: number;
-	/** Whether the fully scanned source ended in a newline. */
-	hasTrailingNewline: boolean;
-	/** False when `stopScanAfterCollect` cut the scan short — `totalFileLines` is then a lower bound. */
-	reachedEof: boolean;
-}> {
-	const { stopScanAfterCollect = false } = options;
-	const bufferChunk = Buffer.allocUnsafe(READ_CHUNK_SIZE);
-	const collectedLines: string[] = [];
-	let lineIndex = 0;
-	let collectedBytes = 0;
-	let stoppedByByteLimit = false;
-	let doneCollecting = false;
-	let reachedEof = true;
-	let fileHandle: fs.FileHandle | null = null;
-	let currentLineLength = 0;
-	let currentLineChunks: Buffer[] = [];
-	let sawAnyByte = false;
-	let endedWithNewline = false;
-	let firstLinePreviewBytes = 0;
-	const firstLinePreviewChunks: Buffer[] = [];
-	let firstLineByteLength: number | undefined;
-	let selectedBytesTotal = 0;
-	let selectedLinesSeen = 0;
-	let captureLine = false;
-	let discardLineChunks = false;
-	let lineCaptureLimit = 0;
-
-	const setupLineState = () => {
-		captureLine = !doneCollecting && lineIndex >= startLine;
-		discardLineChunks = !captureLine;
-		if (captureLine) {
-			const separatorBytes = collectedLines.length > 0 ? 1 : 0;
-			lineCaptureLimit = maxBytes - collectedBytes - separatorBytes;
-			if (lineCaptureLimit <= 0) {
-				discardLineChunks = true;
-			}
-		} else {
-			lineCaptureLimit = 0;
-		}
-	};
-
-	const decodeLine = (): string => {
-		if (currentLineLength === 0) return "";
-		if (currentLineChunks.length === 1 && currentLineChunks[0]?.length === currentLineLength) {
-			return currentLineChunks[0].toString("utf-8");
-		}
-		return Buffer.concat(currentLineChunks, currentLineLength).toString("utf-8");
-	};
-
-	const maybeCapturePreview = (segment: Uint8Array) => {
-		if (doneCollecting || lineIndex < startLine || collectedLines.length !== 0) return;
-		if (firstLinePreviewBytes >= maxBytes || segment.length === 0) return;
-		const remaining = maxBytes - firstLinePreviewBytes;
-		const slice = segment.length > remaining ? segment.subarray(0, remaining) : segment;
-		if (slice.length === 0) return;
-		firstLinePreviewChunks.push(Buffer.from(slice));
-		firstLinePreviewBytes += slice.length;
-	};
-
-	const appendSegment = (segment: Uint8Array) => {
-		currentLineLength += segment.length;
-		maybeCapturePreview(segment);
-		if (!captureLine || discardLineChunks || segment.length === 0) return;
-		if (currentLineLength <= lineCaptureLimit) {
-			currentLineChunks.push(Buffer.from(segment));
-		} else {
-			discardLineChunks = true;
-		}
-	};
-
-	const finalizeLine = () => {
-		if (lineIndex >= startLine && (selectedLineLimit === null || selectedLinesSeen < selectedLineLimit)) {
-			selectedBytesTotal += currentLineLength + (selectedLinesSeen > 0 ? 1 : 0);
-			selectedLinesSeen++;
-		}
-
-		if (!doneCollecting && lineIndex >= startLine) {
-			const separatorBytes = collectedLines.length > 0 ? 1 : 0;
-			if (collectedLines.length >= maxLinesToCollect) {
-				doneCollecting = true;
-			} else if (collectedLines.length === 0 && currentLineLength > maxBytes) {
-				stoppedByByteLimit = true;
-				doneCollecting = true;
-				if (firstLineByteLength === undefined) {
-					firstLineByteLength = currentLineLength;
-				}
-			} else if (collectedLines.length > 0 && collectedBytes + separatorBytes + currentLineLength > maxBytes) {
-				stoppedByByteLimit = true;
-				doneCollecting = true;
-			} else {
-				const lineText = decodeLine();
-				collectedLines.push(lineText);
-				collectedBytes += separatorBytes + currentLineLength;
-				if (firstLineByteLength === undefined) {
-					firstLineByteLength = currentLineLength;
-				}
-				if (collectedBytes > maxBytes) {
-					stoppedByByteLimit = true;
-					doneCollecting = true;
-				} else if (collectedLines.length >= maxLinesToCollect) {
-					doneCollecting = true;
-				}
-			}
-		} else if (lineIndex >= startLine && firstLineByteLength === undefined) {
-			firstLineByteLength = currentLineLength;
-		}
-
-		lineIndex++;
-		currentLineLength = 0;
-		currentLineChunks = [];
-		setupLineState();
-	};
-
-	setupLineState();
-
-	try {
-		fileHandle = await fs.open(filePath, "r");
-
-		while (true) {
-			throwIfAborted(signal);
-			const { bytesRead } = await fileHandle.read(bufferChunk, 0, bufferChunk.length, null);
-			if (bytesRead === 0) break;
-
-			sawAnyByte = true;
-			const chunk = bufferChunk.subarray(0, bytesRead);
-			endedWithNewline = chunk[bytesRead - 1] === 0x0a;
-
-			// Once collection and selected-line accounting are both finished, the
-			// remaining scan only computes `totalFileLines` — count newlines with
-			// native indexOf instead of the per-byte JS loop (a multi-GB tail
-			// otherwise stalls the read for seconds to minutes).
-			if (doneCollecting && selectedLineLimit !== null && selectedLinesSeen >= selectedLineLimit) {
-				if (stopScanAfterCollect) {
-					reachedEof = false;
-					break;
-				}
-				let searchFrom = 0;
-				let newlineAt = chunk.indexOf(0x0a);
-				while (newlineAt !== -1) {
-					lineIndex++;
-					searchFrom = newlineAt + 1;
-					newlineAt = chunk.indexOf(0x0a, searchFrom);
-				}
-				if (searchFrom === 0) {
-					currentLineLength += chunk.length;
-				} else {
-					currentLineLength = chunk.length - searchFrom;
-				}
-				continue;
-			}
-
-			let start = 0;
-			for (let i = 0; i < chunk.length; i++) {
-				if (chunk[i] === 0x0a) {
-					const segment = chunk.subarray(start, i);
-					if (segment.length > 0) {
-						appendSegment(segment);
-					}
-					finalizeLine();
-					start = i + 1;
-				}
-			}
-
-			if (start < chunk.length) {
-				appendSegment(chunk.subarray(start));
-			}
-		}
-	} finally {
-		if (fileHandle) {
-			await fileHandle.close();
-		}
-	}
-
-	if (reachedEof && (currentLineLength > 0 || !sawAnyByte)) {
-		finalizeLine();
-	}
-
-	let firstLinePreview: { text: string; bytes: number } | undefined;
-	if (firstLinePreviewBytes > 0) {
-		const { text, bytes } = truncateHeadBytes(Buffer.concat(firstLinePreviewChunks, firstLinePreviewBytes), maxBytes);
-		firstLinePreview = { text, bytes };
-	}
-
-	return {
-		lines: collectedLines,
-		totalFileLines: lineIndex,
-		collectedBytes,
-		stoppedByByteLimit,
-		firstLinePreview,
-		firstLineByteLength,
-		selectedBytesTotal,
-		reachedEof,
-		hasTrailingNewline: reachedEof && endedWithNewline,
-	};
 }
 
 export interface ReadToolInput {
@@ -792,21 +540,20 @@ export class ReadTool {
 		signal: AbortSignal | undefined,
 	): Promise<{
 		outputText: string;
-		columnTruncated: number;
+		cuts: ColumnCuts;
 		displayContent?: { text: string; startLine: number; lineNumbers?: Array<number | null> };
 	}> {
 		const rawSelector = isRawSelector(parsed);
 
 		const shouldAddHashLines = !rawSelector && displayMode.hashLines;
 		const shouldAddLineNumbers = rawSelector ? false : shouldAddHashLines ? false : displayMode.lineNumbers;
-		const maxColumns = READ_MAX_COLUMNS;
+		const cuts = noColumnCuts();
 
 		const blocks: string[] = [];
 		const notices: string[] = [];
 		const visibleSpans: Array<{ startLine: number; endLine: number }> = [];
 		const displayLineByNumber = new Map<number, string>();
 		const fullLines = rawSelector ? undefined : await readBracketContextFullLines(absolutePath, fileSize);
-		let columnTruncated = 0;
 		let displayContent: { text: string; startLine: number; lineNumbers?: Array<number | null> } | undefined;
 
 		for (const range of ranges) {
@@ -820,6 +567,7 @@ export class ReadTool {
 			let collectedLines: string[];
 			let totalFileLines: number;
 			let terminated = false;
+			let prefixLines: Map<number, number> | undefined;
 			if (fullLines) {
 				totalFileLines = fullLines.length;
 				collectedLines = fullLines.slice(rangeStart, rangeStart + maxLines);
@@ -832,10 +580,11 @@ export class ReadTool {
 					maxBytesForRead,
 					maxLines,
 					signal,
-					{ stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES },
+					{ stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES, displayColumns: rawSelector ? 0 : READ_MAX_COLUMNS },
 				);
 				totalFileLines = streamResult.totalFileLines;
 				collectedLines = streamResult.lines;
+				prefixLines = streamResult.prefixLines;
 				terminated = endsTerminated(streamResult, rangeStart);
 			}
 
@@ -853,21 +602,7 @@ export class ReadTool {
 				);
 			}
 
-			// Column truncation is display-only; clone before stamping ellipsis so
-			// the original on-disk lines stay intact for display reconstruction.
-			let displayLines: string[] = collectedLines;
-			if (!rawSelector && maxColumns > 0) {
-				let cloned: string[] | undefined;
-				for (let i = 0; i < collectedLines.length; i++) {
-					const { text, wasTruncated } = truncateLine(collectedLines[i], maxColumns);
-					if (wasTruncated) {
-						if (!cloned) cloned = collectedLines.slice();
-						cloned[i] = text;
-						columnTruncated = maxColumns;
-					}
-				}
-				if (cloned) displayLines = cloned;
-			}
+			const displayLines = rawSelector ? collectedLines : cutDisplayLines(cuts, collectedLines, range.startLine, prefixLines);
 			if (displayLines.length > 0) {
 				const endLine = range.startLine + displayLines.length - 1;
 				visibleSpans.push({ startLine: range.startLine, endLine });
@@ -887,18 +622,7 @@ export class ReadTool {
 				fullLines,
 				visibleSpans,
 				{ path: absolutePath },
-				{
-					lineText: (lineNumber, sourceText) => {
-						const visibleText = displayLineByNumber.get(lineNumber);
-						if (visibleText !== undefined) return visibleText;
-						if (maxColumns <= 0) return sourceText;
-						const truncated = truncateLine(sourceText, maxColumns);
-						if (truncated.wasTruncated) {
-							columnTruncated = maxColumns;
-						}
-						return truncated.text;
-					},
-				},
+				{ lineText: blockContextLineText(cuts, displayLineByNumber) },
 			);
 			const firstLine = entries.find(entry => entry.kind === "line");
 			displayContent = {
@@ -914,7 +638,7 @@ export class ReadTool {
 		if (shouldAddHashLines && outputText) {
 			const tag = await recordFileSnapshot(this.session, absolutePath);
 			if (tag) {
-				recordSeenLinesFromBody(this.session, absolutePath, tag, outputText);
+				recordFullySeenRows(this.session, absolutePath, tag, outputText, cuts.lines);
 				outputText = `${formatReadHashlineHeader(formatPathRelativeToCwd(absolutePath, this.session.cwd), tag)}\n${outputText}`;
 			}
 		} else if (rawSelector && visibleSpans.length > 0) {
@@ -924,7 +648,7 @@ export class ReadTool {
 		if (notices.length > 0) {
 			outputText = outputText ? `${outputText}\n${notices.join("\n")}` : notices.join("\n");
 		}
-		return { outputText, columnTruncated, displayContent };
+		return { outputText, cuts, displayContent };
 	}
 
 	async execute(
@@ -1109,10 +833,8 @@ export class ReadTool {
 		let content: Array<TextContent | ImageContent> | undefined;
 		let details: ReadToolDetails = {};
 		let sourcePath: string | undefined;
-		let columnTruncated = 0;
-		let truncationInfo:
-			| { result: TruncationResult; options: { direction: "head"; startLine?: number; totalFileLines?: number } }
-			| undefined;
+		let cuts = noColumnCuts();
+		let truncationInfo: { result: TruncationResult; options: TruncationOptions } | undefined;
 
 		// Video: bare path renders a preview grid, `:412` / `:1h5m42s` extracts one
 		// frame. Checked before the image branches because a video has no magic-byte
@@ -1271,9 +993,7 @@ export class ReadTool {
 					content = [{ type: "text", text: multiResult.outputText }];
 					sourcePath = absolutePath;
 					details = multiResult.displayContent ? { displayContent: multiResult.displayContent } : {};
-					if (multiResult.columnTruncated > 0) {
-						columnTruncated = multiResult.columnTruncated;
-					}
+					cuts = multiResult.cuts;
 				} else {
 					// Raw text or line-range mode
 					const { offset, limit } = selToOffsetLimit(sel);
@@ -1286,44 +1006,38 @@ export class ReadTool {
 					const requestedStart = offset ? Math.max(0, offset - 1) : 0;
 					const expandStart = !rawSelector && offset !== undefined && offset > 1;
 					const expandEnd = !rawSelector && limit !== undefined;
-					let leadingContext = expandStart ? Math.min(requestedStart, RANGE_LEADING_CONTEXT_LINES) : 0;
+					const leadingContext = expandStart ? Math.min(requestedStart, RANGE_LEADING_CONTEXT_LINES) : 0;
 					const trailingContext = expandEnd ? RANGE_TRAILING_CONTEXT_LINES : 0;
-					const effectiveLimit = limit ?? this.#defaultLimit;
-					const collect = async () => {
-						const startLine = requestedStart - leadingContext;
-						const selectedLineLimit = effectiveLimit + leadingContext + trailingContext;
-						const maxLinesToCollect = Math.min(selectedLineLimit, DEFAULT_MAX_LINES);
-						// Scale byte budget with line limit so the configured line count actually fits.
-						// Assume ~512 bytes/line average; never go below the shared default.
-						const maxBytesForRead = Math.max(DEFAULT_MAX_BYTES, maxLinesToCollect * 512);
-						const window = await streamLinesFromFile(
-							absolutePath,
-							startLine,
-							maxLinesToCollect,
-							maxBytesForRead,
-							selectedLineLimit,
-							undefined, // plain-file read: deterministic and fast, never abort mid-read
-							{ stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES },
-						);
-						return { startLine, maxBytesForRead, window };
-					};
-					let collected = await collect();
-					// Context is optional padding: when it used up the byte budget before any
-					// requested line, read again without it.
-					if (collected.window.stoppedByByteLimit && leadingContext > 0 && collected.window.lines.length <= leadingContext) {
-						leadingContext = 0;
-						collected = await collect();
-					}
-					const { startLine, maxBytesForRead, window } = collected;
+					const startLine = requestedStart - leadingContext;
 					const startLineDisplay = startLine + 1;
-
+					const selectedLineLimit = (limit ?? this.#defaultLimit) + leadingContext + trailingContext;
+					const maxLinesToCollect = Math.min(selectedLineLimit, DEFAULT_MAX_LINES);
+					const maxBytesForRead = pageBudget(
+						startLine + maxLinesToCollect,
+						maxLinesToCollect,
+						!rawSelector && (displayMode.hashLines || displayMode.lineNumbers),
+					);
+					// Wide lines are cut for display, except in raw mode, which returns verbatim bytes for
+					// paste-back-into-tool workflows. A cut line costs the budget what is shown of it, so
+					// only a raw read can meet a line that does not fit.
+					const window = await streamLinesFromFile(
+						absolutePath,
+						startLine,
+						maxLinesToCollect,
+						maxBytesForRead,
+						selectedLineLimit,
+						undefined, // plain-file read: deterministic and fast, never abort mid-read
+						{ stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES, displayColumns: rawSelector ? 0 : READ_MAX_COLUMNS },
+					);
 					const {
 						lines: collectedLines,
 						totalFileLines,
 						collectedBytes,
+						selectedBytes,
 						stoppedByByteLimit,
 						firstLinePreview,
 						firstLineByteLength,
+						prefixLines,
 						reachedEof,
 						hasTrailingNewline,
 					} = window;
@@ -1341,29 +1055,15 @@ export class ReadTool {
 							.done();
 					}
 
-					// Per-line column cap. Skipped in raw mode so `:raw` always returns
-					// verbatim bytes for paste-back-into-tool workflows. Total byte/line
-					// counts in `truncation` keep reflecting the source, not the trimmed
-					// view — column truncation surfaces separately via `.limits()`.
-					const maxColumns = READ_MAX_COLUMNS;
 					// Column truncation is display-only. `collectedLines` MUST stay
-					// byte-for-byte with the on-disk content so the snapshot recorded
+					// byte-for-byte with the on-disk content (a very wide line may be only
+					// the head its display needs: `prefixLines`) so the snapshot recorded
 					// below can be verified against the live file. Mutating it with
 					// ellipsis-truncated text made every long-line file uneditable on
 					// the next edit attempt.
-					let displayLines: string[] = collectedLines;
-					if (!rawSelector && maxColumns > 0) {
-						let cloned: string[] | undefined;
-						for (let i = 0; i < collectedLines.length; i++) {
-							const { text, wasTruncated } = truncateLine(collectedLines[i], maxColumns);
-							if (wasTruncated) {
-								if (!cloned) cloned = collectedLines.slice();
-								cloned[i] = text;
-								columnTruncated = maxColumns;
-							}
-						}
-						if (cloned) displayLines = cloned;
-					}
+					const displayLines = rawSelector
+						? collectedLines
+						: cutDisplayLines(cuts, collectedLines, startLineDisplay, prefixLines);
 
 					const displayLineByNumber = new Map<number, string>();
 					for (let i = 0; i < displayLines.length; i++) {
@@ -1377,23 +1077,22 @@ export class ReadTool {
 					const selectedContent =
 						displayLines.join("\n") +
 						(rawSelector && displayLines.length > 0 && endsTerminated(window, startLine) ? "\n" : "");
-					const userLimitedLines = collectedLines.length;
-
 					const totalSelectedLines = totalFileLines - startLine;
-					const totalSelectedBytes = collectedBytes;
 					// Raw output is pasted back, so a range shown whole gets no continuation notice.
-					const rawRangeComplete = rawSelector && limit !== undefined && collectedLines.length >= Math.min(limit, totalSelectedLines);
-					const wasTruncated = !rawRangeComplete && (collectedLines.length < totalSelectedLines || stoppedByByteLimit);
-					const firstLineExceedsLimit = firstLineByteLength !== undefined && firstLineByteLength > maxBytesForRead;
+					const wantedLines =
+						rawSelector && limit !== undefined ? Math.min(limit, totalSelectedLines) : totalSelectedLines;
+					const firstLineExceedsLimit = collectedLines.length === 0 && stoppedByByteLimit;
+					// A first line larger than the budget still shows its head: account for that, not for nothing.
+					const preview = firstLineExceedsLimit ? (firstLinePreview ?? { text: "", bytes: 0 }) : undefined;
 
 					const truncation: TruncationResult = {
 						content: selectedContent,
-						truncated: wasTruncated,
-						truncatedBy: stoppedByByteLimit ? "bytes" : wasTruncated ? "lines" : undefined,
+						truncated: collectedLines.length < wantedLines,
+						truncatedBy: stoppedByByteLimit ? "bytes" : "lines",
 						totalLines: totalSelectedLines,
-						totalBytes: totalSelectedBytes,
-						outputLines: collectedLines.length,
-						outputBytes: collectedBytes,
+						totalBytes: preview ? (firstLineByteLength ?? preview.bytes) : selectedBytes,
+						outputLines: preview ? Number(preview.bytes > 0) : collectedLines.length,
+						outputBytes: preview ? preview.bytes : collectedBytes,
 						lastLinePartial: false,
 						firstLineExceedsLimit,
 					};
@@ -1401,12 +1100,17 @@ export class ReadTool {
 					const shouldAddHashLines = !rawSelector && displayMode.hashLines;
 					const shouldAddLineNumbers = rawSelector ? false : shouldAddHashLines ? false : displayMode.lineNumbers;
 					let hashContext: HashlineHeaderContext | undefined;
-					if (shouldAddHashLines && collectedLines.length > 0 && !firstLineExceedsLimit) {
+					if (shouldAddHashLines && collectedLines.length > 0) {
 						// The tag is a content hash of the WHOLE file. A whole-file read
 						// already holds every line in memory; a range read re-reads the
 						// file (bounded by SNAPSHOT_MAX_BYTES) so the tag fingerprints the
 						// full file and any anchor validates while the file is unchanged.
-						const isWholeFile = offset === undefined && limit === undefined && !wasTruncated;
+						const isWholeFile =
+							reachedEof &&
+							offset === undefined &&
+							limit === undefined &&
+							!truncation.truncated &&
+							prefixLines === undefined;
 						const tag = isWholeFile
 							? getEditStore(this.session).recordSnapshot(
 									canonicalSnapshotKey(absolutePath),
@@ -1440,18 +1144,7 @@ export class ReadTool {
 							bracketContextFullLines,
 							[{ startLine: startLineDisplay, endLine: displayedEndLine }],
 							{ path: absolutePath },
-							{
-								lineText: (lineNumber, sourceText) => {
-									const visibleText = displayLineByNumber.get(lineNumber);
-									if (visibleText !== undefined) return visibleText;
-									if (maxColumns <= 0) return sourceText;
-									const truncated = truncateLine(sourceText, maxColumns);
-									if (truncated.wasTruncated) {
-										columnTruncated = maxColumns;
-									}
-									return truncated.text;
-								},
-							},
+							{ lineText: blockContextLineText(cuts, displayLineByNumber) },
 						);
 						const firstLine = entries.find(entry => entry.kind === "line");
 						capturedDisplayContent = {
@@ -1467,65 +1160,40 @@ export class ReadTool {
 
 					let outputText: string;
 
-					if (truncation.firstLineExceedsLimit) {
-						const firstLineBytes = firstLineByteLength ?? 0;
-						const snippet = firstLinePreview ?? { text: "", bytes: 0 };
-
-						if (shouldAddHashLines) {
-							outputText = `[Line ${startLineDisplay} is ${formatBytes(
-								firstLineBytes,
-							)}, exceeds ${formatBytes(maxBytesForRead)} limit. Hashline output requires full lines; cannot emit an editable numbered preview for a truncated line.]`;
-						} else {
-							outputText = formatText(snippet.text, startLineDisplay);
-						}
-						if (snippet.text.length === 0) {
-							outputText = `[Line ${startLineDisplay} is ${formatBytes(
-								firstLineBytes,
-							)}, exceeds ${formatBytes(maxBytesForRead)} limit. Unable to display a valid UTF-8 snippet.]`;
-						}
-						details = { truncation };
-						sourcePath = absolutePath;
-						truncationInfo = {
-							result: truncation,
-							options: {
-								direction: "head",
-								startLine: startLineDisplay,
-								totalFileLines: reachedEof ? totalFileLines : undefined,
-							},
-						};
-					} else if (truncation.truncated) {
-						outputText = formatBracketAwareText() ?? formatText(truncation.content, startLineDisplay);
-						details = { truncation };
-						sourcePath = absolutePath;
-						truncationInfo = {
-							result: truncation,
-							options: {
-								direction: "head",
-								startLine: startLineDisplay,
-								totalFileLines: reachedEof ? totalFileLines : undefined,
-							},
-						};
-					} else if (!rawRangeComplete && (startLine + userLimitedLines < totalFileLines || !reachedEof)) {
-						const nextOffset = startLine + userLimitedLines + 1;
-
-						outputText = formatBracketAwareText() ?? formatText(truncation.content, startLineDisplay);
-						outputText += reachedEof
-							? `\n\n[${totalFileLines - (startLine + userLimitedLines)} more lines in file. Use :${nextOffset} to continue]`
-							: `\n\n[More lines in file (${formatBytes(fileSize)} total; not scanned to EOF). Use :${nextOffset} to continue]`;
-						details = {};
-						sourcePath = absolutePath;
+					details = {};
+					sourcePath = absolutePath;
+					if (preview) {
+						outputText = preview.text.length > 0
+							? formatText(preview.text, startLineDisplay)
+							: `[Line ${startLineDisplay} is ${formatBytes(truncation.totalBytes ?? 0)}, exceeds ${formatBytes(
+									maxBytesForRead,
+								)} limit. Unable to display a valid UTF-8 snippet.]`;
 					} else {
-						// No truncation, no user limit exceeded
 						outputText = formatBracketAwareText() ?? formatText(truncation.content, startLineDisplay);
-						details = {};
-						sourcePath = absolutePath;
 					}
-					if (reachedEof) details.totalLines = totalFileLines;
+					if (reachedEof) {
+						details.totalLines = totalFileLines;
+						if (truncation.truncated) {
+							details.truncation = toReadTruncationStats(truncation);
+							truncationInfo = {
+								result: truncation,
+								options: { direction: "head", startLine: startLineDisplay, totalFileLines, maxBytes: maxBytesForRead },
+							};
+						}
+					} else if (preview) {
+						outputText += `\n\n[Showing line ${startLineDisplay} (partial, ${formatBytes(preview.bytes)} of ${formatBytes(
+							truncation.totalBytes ?? 0,
+						)}); file not scanned to EOF]`;
+					} else if (!rawSelector || limit === undefined || collectedLines.length < limit) {
+						outputText += `\n\n[More lines in file (${formatBytes(fileSize)} total; not scanned to EOF). Use :${
+							startLineDisplay + collectedLines.length
+						} to continue]`;
+					}
 
 					if (hashContext?.tag) {
-						recordSeenLinesFromBody(this.session, absolutePath, hashContext.tag, outputText);
+						recordFullySeenRows(this.session, absolutePath, hashContext.tag, outputText, cuts.lines);
 					}
-					if (rawSelector && !firstLineExceedsLimit && collectedLines.length > 0) {
+					if (rawSelector && collectedLines.length > 0) {
 						await recordFileSnapshot(
 							this.session,
 							absolutePath,
@@ -1537,8 +1205,12 @@ export class ReadTool {
 						details.displayContent = capturedDisplayContent;
 					}
 
-					if (!firstLineExceedsLimit && collectedLines.length > 0) {
-						const blocks = scanConflictLines(collectedLines, startLineDisplay);
+					if (collectedLines.length > 0) {
+						// A block holding a line kept only as its display head would register a cut side.
+						const headOnly = [...(prefixLines?.keys() ?? [])].map(index => startLineDisplay + index);
+						const blocks = scanConflictLines(collectedLines, startLineDisplay).filter(
+							block => !headOnly.some(line => block.startLine <= line && line <= block.endLine),
+						);
 						if (blocks.length > 0) {
 							const history = getConflictHistory(this.session);
 							const displayPathForWarning = formatPathRelativeToCwd(absolutePath, this.session.cwd);
@@ -1593,8 +1265,13 @@ export class ReadTool {
 		if (truncationInfo) {
 			resultBuilder.truncation(truncationInfo.result, truncationInfo.options);
 		}
-		if (columnTruncated > 0) {
-			resultBuilder.limits({ columnMax: columnTruncated });
+		if (cuts.first) {
+			resultBuilder.limits({
+				columnMax: READ_MAX_COLUMNS,
+				columnLines: { first: cuts.first.line, last: Math.max(...cuts.lines) },
+				// What a raw read of that one line can hold.
+				columnRawByteCap: cuts.first.bytes > DEFAULT_MAX_BYTES ? DEFAULT_MAX_BYTES : undefined,
+			});
 		}
 		return resultBuilder.done();
 	}

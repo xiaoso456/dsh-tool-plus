@@ -16,7 +16,7 @@ import * as path from "node:path";
 import type { ReaderRemoteBackend } from "@oh-my-pi/pi-natives";
 import type { SavedImageRef } from "../../shared/image-bridge.ts";
 import type { ToolSession } from "../sdk";
-import { DEFAULT_MAX_BYTES, truncateHead, truncateHeadBytes } from "../session/streaming-output";
+import { DEFAULT_MAX_BYTES, truncateHeadOrFirstLine } from "../session/streaming-output";
 import { headerValue, readUrl } from "../web/read";
 import type { OutputMeta } from "./output-meta";
 import { isRawSelector } from "./read-selector";
@@ -207,18 +207,12 @@ export async function executeReadUrl(
 	signal?: AbortSignal,
 ): Promise<AgentToolResult<ReadUrlToolDetails>> {
 	const entry = await fetchReadUrl(session, params, signal);
-	let truncation = truncateHead(entry.output, {
+	const truncation = truncateHeadOrFirstLine(entry.output, {
 		maxBytes: DEFAULT_MAX_BYTES,
 		// DSH 偏差（拍板 2026-11-22）：上游写死 300；这里跟随 read.defaultLimit（默认值同为 300），
 		// 同一个设置键在本地文件与 URL 上行为一致。
 		maxLines: session.settings.get("read.defaultLimit") ?? FETCH_DEFAULT_MAX_LINES,
 	});
-	if (truncation.firstLineExceedsLimit) {
-		// `truncateHead` keeps whole lines only, which leaves nothing of a minified page. Show the
-		// first line's head instead, as file reads do.
-		const { text, bytes } = truncateHeadBytes(entry.output, DEFAULT_MAX_BYTES);
-		truncation = { ...truncation, content: text, outputLines: 1, outputBytes: bytes };
-	}
 	const details = { ...entry.details, truncated: entry.details.truncated || truncation.truncated === true };
 	const builder = toolResult(details)
 		.content([{ type: "text", text: truncation.truncated ? truncation.content : entry.output }])

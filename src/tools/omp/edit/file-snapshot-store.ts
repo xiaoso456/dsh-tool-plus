@@ -119,8 +119,8 @@ export function recordSeenLines(
  * (opt-in) seen-line guard can reject edits anchored on lines the model never
  * saw. Best-effort: a no-op when the body has no numbered rows or the snapshot
  * already aged out. `tag` must be the tag returned when this exact content was
- * recorded. Every displayed `NN:` row counts as seen, including column-clipped
- * rows — the guard no longer distinguishes full-width from truncated display.
+ * recorded. Every displayed `NN:` row counts as seen; for output with
+ * column-cut rows use {@link recordFullySeenRows}.
  *
  * The `N:` / `NN-MM:` row parsing lives in Rust now
  * (`EditStore.recordSeenLinesFromBody`, including the collapsed-summary
@@ -134,4 +134,37 @@ export function recordSeenLinesFromBody(
 ): void {
 	if (body.length === 0) return;
 	getEditStore(session).recordSeenLinesFromBody(canonicalSnapshotKey(absolutePath), tag, body);
+}
+
+const SEEN_ROW_PREFIX = /^[ *]?(\d+)(?:-(\d+))?:/;
+
+/**
+ * Seen-line entry that no edit can anchor (lines are 1-based). An empty seen set
+ * means unrestricted provenance (a `write` tag), so a display that fully shows no
+ * row (every row column-cut) records this instead: provenance present, no source
+ * line fully shown.
+ */
+const NO_FULL_LINE = 0;
+
+/** {@link recordSeenLinesFromBody} without treating column-cut rows as complete source lines. */
+export function recordFullySeenRows(
+	session: ToolStateOwner,
+	absolutePath: string,
+	tag: string,
+	body: string,
+	cutLines: ReadonlySet<number>,
+): void {
+	if (cutLines.size === 0) {
+		recordSeenLinesFromBody(session, absolutePath, tag, body);
+		return;
+	}
+	recordSeenLines(session, absolutePath, tag, [NO_FULL_LINE]);
+	const completeRows = body
+		.split("\n")
+		.filter(row => {
+			const prefix = SEEN_ROW_PREFIX.exec(row);
+			return !prefix || (!cutLines.has(Number(prefix[1])) && (!prefix[2] || !cutLines.has(Number(prefix[2]))));
+		})
+		.join("\n");
+	recordSeenLinesFromBody(session, absolutePath, tag, completeRows);
 }

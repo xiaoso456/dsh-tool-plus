@@ -7,7 +7,7 @@ import {
 	noTruncResult,
 	type TruncationResult,
 	truncateHead,
-	truncateHeadBytes,
+	truncateHeadOrFirstLine,
 } from "../../omp/session/streaming-output.ts";
 import { buildLineEntriesWithBlockContext, type LineEntry, lineEntriesToPlainText } from "../../omp/utils/block-context.ts";
 import { resolveFileDisplayMode } from "../../omp/utils/file-display-mode.ts";
@@ -383,9 +383,13 @@ export function buildInMemoryTextResult(
 	const endLine = endLineExpanded;
 	const selectedContent = allLines.slice(startLine, endLine).join("\n");
 	const userLimitedLines = limit !== undefined ? endLine - startLine : undefined;
-	const truncation = ignoreResultLimits ? noTruncResult(selectedContent) : truncateHead(selectedContent);
-
 	const shouldAddHashLines = displayMode.hashLines;
+	// A partial line cannot carry an edit anchor, so numbered output for editing shows none of it.
+	const truncation = ignoreResultLimits
+		? noTruncResult(selectedContent)
+		: shouldAddHashLines
+			? truncateHead(selectedContent)
+			: truncateHeadOrFirstLine(selectedContent);
 	const shouldAddLineNumbers = shouldAddHashLines ? false : displayMode.lineNumbers;
 	const hashContext =
 		shouldAddHashLines && options.sourcePath
@@ -436,19 +440,17 @@ export function buildInMemoryTextResult(
 		| undefined;
 
 	if (truncation.firstLineExceedsLimit) {
-		const firstLine = allLines[startLine] ?? "";
-		const firstLineBytes = Buffer.byteLength(firstLine, "utf-8");
-		const snippet = truncateHeadBytes(firstLine, DEFAULT_MAX_BYTES);
+		const firstLineBytes = Buffer.byteLength(allLines[startLine] ?? "", "utf-8");
 
 		if (shouldAddHashLines) {
 			outputText = `[Line ${startLineDisplay} is ${formatBytes(
 				firstLineBytes,
 			)}, exceeds ${formatBytes(DEFAULT_MAX_BYTES)} limit. Hashline output requires full lines; cannot emit an editable numbered preview for a truncated line.]`;
 		} else {
-			outputText = formatText(snippet.text, startLineDisplay);
+			outputText = formatText(truncation.content, startLineDisplay);
 		}
 
-		if (snippet.text.length === 0) {
+		if (!shouldAddHashLines && truncation.content.length === 0) {
 			outputText = `[Line ${startLineDisplay} is ${formatBytes(
 				firstLineBytes,
 			)}, exceeds ${formatBytes(DEFAULT_MAX_BYTES)} limit. Unable to display a valid UTF-8 snippet.]`;
