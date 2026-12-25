@@ -91,9 +91,26 @@
 | 外部程序参数自动转换 | 不做 | 参数级转换会误伤；原生程序请传原生路径 |
 | 完整 MSYS：`/usr`、`/bin`、`/dev`、mount 表 | 不做 | 内置 shell 不是完整 MSYS runtime |
 | `C:foo` drive-relative | 不保证 | 依赖进程/盘的“当前目录”，和 shell 逻辑 cwd 不是一回事 |
+| `PATH="目录:$PATH"` | 不支持 | Windows 上 PATH 用分号分隔，写成 `PATH="目录;$PATH"`；用冒号时新目录不生效，也不报错 |
+| `grep -r` 输出的 `d\f1` 直接接 `xargs` | 不支持 | 上游的内建 `grep` 输出反斜杠，`xargs` 会把它吃掉；用 `rg -l`，或 `grep -rlZ … \| xargs -0` |
+| `$_` | 不支持 | 上游没有实现；`mkdir x && cd $_` 会跳到用户主目录 |
+| `/dev/zero`、`/dev/urandom` | 不支持 | 只有 `/dev/null` 可用 |
 | `/tmp` 之外的 `/foo` | 当前盘根 | 只有字面 `/tmp` 映射到系统临时目录；访问盘根 `\tmp` 请写 `C:\tmp` 或 `C:/tmp` |
 
-## 6. 给模型的规则
+## 6. 临时方案：`cmd //c` 的双斜杠
+
+**这是临时方案，等上游处理后就删。**
+
+- **问题**：在 Git Bash 里，`cmd //c dir`、`taskkill //F` 的双斜杠会先变成单斜杠再交给 Windows 程序，模型习惯这么写。内置 shell 原样传过去，`cmd` 只打开一个提示符，不执行命令；`taskkill` 报参数错误。
+- **正解**：在 shell 启动程序的地方转换，那是上游的 Rust 代码，截至 19.8.14 还没有。
+- **现在的做法**：建 shell 时给 `cmd`、`taskkill`、`tasklist` 各定义一个函数，把 `//c` 改成 `/c` 再交给原程序。代码在 `src/tools/bash/double-slash.ts`。
+- **只在第一个参数就是双斜杠时转换**，所以 `cmd /c echo //x` 不受影响；`//server/share` 这类网络路径也不动。
+- **管不到的地方**：用文件运行的脚本、`xargs`、`cmd.exe //c` 这种带扩展名的写法，以及其他程序（如 `reg //…`）。不要往名单里加没见过模型写错的程序。
+- **副作用**：这几个名字在 shell 里成了函数，`command -v cmd` 输出 `cmd` 而不是路径；要路径用 `which cmd`。
+- **用户优先**：用户在初始化脚本或命令面板里定义的同名命令会盖过它。
+- **怎么删**：升级上游后，删掉名单跑 `tests/unit/shell-setup.spec.ts` 里双斜杠那组测试；仍然通过，就删 `double-slash.ts`、`shell-startup.ts` 和 `command-catalog.ts` 里引用它的地方，以及本节。
+
+## 7. 给模型的规则
 
 1. **路径展开一律加引号**：`cd "$p"`，不要 `cd $p`，也不要直接把 `pwd` 的 `D:\...` 原样敲进命令。
 2. **输入可以是多种方言，输出以原生为主**；不要假设 `pwd` 和 `cygpath` 给同一个字符串。

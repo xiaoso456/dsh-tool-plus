@@ -12,12 +12,8 @@ import * as fs from "node:fs";
 import { type MinimizerOptions, Shell, type ShellOptions, type ShellRunResult } from "@oh-my-pi/pi-natives";
 import { runtimeLogger } from "../shared/logger.ts";
 import { buildNonInteractiveEnv } from "./non-interactive-env.ts";
-import { getOrCreateSnapshot } from "./shell-snapshot.ts";
-import { commandOverridesSnippet } from "./command-config.ts";
-import { dshCmdsFallbackSnippet } from "./dsh-cmds.ts";
-import { initScriptSetup } from "./init-script.ts";
+import { shellStartup, type ShellStartupOptions } from "./shell-startup.ts";
 import { quoteShellArg } from "./shell-quote.ts";
-import { rmSafeFunction } from "./rm-safe.ts";
 import { OutputSink } from "../omp/session/streaming-output.ts";
 import { resolveWindowsShell } from "./windows-shell.ts";
 
@@ -63,7 +59,7 @@ export function getShellConfig(): ShellConfig {
 	return cachedShellConfig;
 }
 
-export interface BashExecutorOptions {
+export interface BashExecutorOptions extends ShellStartupOptions {
 	cwd?: string;
 	/** Milliseconds before aborting the command; 0 disables the executor deadline. */
 	timeout?: number;
@@ -73,12 +69,6 @@ export interface BashExecutorOptions {
 	sessionKey?: string;
 	/** Additional environment variables to inject */
 	env?: Record<string, string>;
-	/** Capture the user rc snapshot into the session shell (default true). */
-	snapshotEnabled?: boolean;
-	/** Source the bash init script once per shell (default false). */
-	initScriptEnabled?: boolean;
-	/** Redefine `rm` in the session shell to move into the system trash (default false). */
-	rmSafe?: boolean;
 	/** Apply non-interactive env hardening to the command environment (default true). */
 	nonInteractiveEnv?: boolean;
 	/** Let the native minimizer rewrite the output of commands it knows (default false). */
@@ -226,15 +216,6 @@ function quarantineShellSession(
 		.catch(() => undefined);
 }
 
-function shellBasename(shell: string): string {
-	return shell.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
-}
-
-function isBashShell(shell: string): boolean {
-	const basename = shellBasename(shell);
-	return basename.includes("bash");
-}
-
 /** Everything a shell needs before a run: options, command form, and identity. */
 interface PreparedBashExecution {
 	command: string;
@@ -260,26 +241,9 @@ async function prepareBashExecution(
 	}
 
 	const { shell, env: shellEnv } = getShellConfig();
-	const init = initScriptSetup(options?.initScriptEnabled === true);
-	// What the plugin adds on top of the user's own rc. Later lines win.
-	const additions = [
-		init.sourceLine,
-		// Only where nothing on this machine provides the command.
-		dshCmdsFallbackSnippet(),
-		// The Command Panel's choices.
-		commandOverridesSnippet(),
-		options?.rmSafe === true ? rmSafeFunction() : undefined,
-	].filter((line) => line !== undefined);
-	const captureUserRc = isBashShell(shell) && options?.snapshotEnabled !== false;
-	const snapshotPath =
-		captureUserRc || additions.length > 0
-			? await getOrCreateSnapshot(shell, shellEnv, { captureUserRc, additions })
-			: null;
-	// Losing the snapshot must not fail the command, but the user expects `rm` to
-	// be recoverable: say so when it is not.
-	const rmSafeInjectionFailed = options?.rmSafe === true && snapshotPath === null;
+	const startup = await shellStartup(shell, shellEnv, options);
 	// Carried on every result path so the renderer can surface the warning.
-	const injectionFailedMarker: Pick<BashResult, "rmSafeInjectionFailed"> = rmSafeInjectionFailed
+	const injectionFailedMarker: Pick<BashResult, "rmSafeInjectionFailed"> = startup.rmSafeInjectionFailed
 		? { rmSafeInjectionFailed: true }
 		: {};
 
@@ -287,16 +251,12 @@ async function prepareBashExecution(
 
 	const commandEnv = options?.nonInteractiveEnv === false ? (options?.env ?? {}) : buildNonInteractiveEnv(options?.env);
 
-	// The init script's default content consumes its own env (the Git Bash
-	// prefix on Windows, empty on POSIX); no env is injected when the feature
-	// is off, so turning it off cannot change PATH order by accident.
-	const sessionEnv = Object.keys(init.env).length > 0 ? { ...shellEnv, ...init.env } : shellEnv;
 	const shellOptions: ShellOptions = {
-		sessionEnv,
-		snapshotPath: snapshotPath ?? undefined,
+		sessionEnv: startup.env,
+		snapshotPath: startup.snapshotPath ?? undefined,
 		minimizer,
 	};
-	const sessionKey = buildSessionKey(shell, snapshotPath, shellEnv, options?.sessionKey, minimizer);
+	const sessionKey = buildSessionKey(shell, startup.snapshotPath, shellEnv, options?.sessionKey, minimizer);
 
 	return {
 		command,

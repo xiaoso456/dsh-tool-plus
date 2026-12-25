@@ -7,6 +7,7 @@ import { resolveConfig } from '../../src/config/settings.ts'
 import { browseDirectory } from '../../src/host/command-browse.ts'
 import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
 import { buildCatalog, debugCommand, inspectShellEnv, probeCommand, scanCommands, splitPathEntries } from '../../src/tools/bash/command-catalog.ts'
+import { DOUBLE_SLASH_FUNCTIONS } from '../../src/tools/bash/double-slash.ts'
 import { buildCommandScript, parseCommandSettings, writeCommandSettings, type CommandOverride } from '../../src/tools/bash/command-config.ts'
 import { renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
@@ -109,6 +110,9 @@ describe('in a real shell', () => {
     expect(count('omp')).toBeGreaterThanOrEqual(80)
     expect(count('sys')).toBeGreaterThan(50)
     expect(entries.find(({ name }) => name === 'from_init')).toMatchObject({ origin: 'fn' })
+    // Nor does it take a function of ours for the user's.
+    expect(entries.filter(({ origin }) => origin === 'fn').map(({ name }) => name)).toEqual(['from_init'])
+    for (const name of DOUBLE_SLASH_FUNCTIONS) expect(entries.find(entry => entry.name === name), name).toMatchObject({ origin: 'sys', active: 'path' })
     // A settings change is a different shell: the cached list must not answer for it.
     const without = await scanCommands(resolveConfig({ bashInitEnabled: false }))
     expect(without.entries.find(({ name }) => name === 'from_init')).toBeUndefined()
@@ -128,12 +132,13 @@ describe('in a real shell', () => {
   it('a choice takes effect in the next shell', async () => {
     writeCommandSettings({ commands: {
       // One of OMP's own utilities and one of bash's builtins: they step aside differently.
-      cat: { mode: 'system' }, printf: { mode: 'system' },
+      // `node` is neither, so there is nothing to step aside.
+      cat: { mode: 'system' }, printf: { mode: 'system' }, node: { mode: 'system' },
       '2show': { mode: 'custom', path: process.execPath, args: [path.join(program, 'show args.mjs'), '--fixed'] },
     } })
-    const { output } = await executeBash('echo through | cat; type -t cat printf; 2show "a b"', { sessionKey: 'commands-spec-choice' })
-    const [piped, cat, printf, ...shown] = output.trimEnd().split('\n')
-    expect({ piped, cat, printf }).toEqual({ piped: 'through', cat: 'function', printf: 'file' })
+    const { output } = await executeBash('echo through | cat; type -t cat printf node; 2show "a b"', { sessionKey: 'commands-spec-choice' })
+    const [piped, cat, printf, node, ...shown] = output.trimEnd().split('\n')
+    expect({ piped, cat, printf, node }).toEqual({ piped: 'through', cat: 'function', printf: 'file', node: 'file' })
     expect(shown.at(-1)).toBe('["--fixed","a b"]')
   })
 

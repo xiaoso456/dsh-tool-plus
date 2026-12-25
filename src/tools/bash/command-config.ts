@@ -22,6 +22,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { shellBuiltins } from '@oh-my-pi/pi-natives'
 import { quoteShellArg } from './shell-quote.ts'
 
 /** How one command should resolve. */
@@ -159,14 +160,14 @@ function orderedEntries(settings: CommandSettings): Array<[string, CommandOverri
  */
 export function buildCommandScript(settings: CommandSettings): string[] {
   const lines: string[] = []
+  const builtins = new Set(shellBuiltins())
   for (const [name, override] of orderedEntries(settings)) {
     if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) continue
     if (override.mode === 'system') {
       // `unset -f` first: a bundled fallback of that name is a function itself.
-      lines.push(
-        `unset -f ${name} 2>/dev/null; enable -n ${name} 2>/dev/null || ! type -P ${name} >/dev/null`
-        + ` || ${name}() { "$(type -P ${name})" "$@"; }`,
-      )
+      // A name that is no builtin then finds its program by PATH as usual.
+      const forward = ` || ! type -P ${name} >/dev/null || ${name}() { "$(type -P ${name})" "$@"; }`
+      lines.push(`unset -f ${name} 2>/dev/null; enable -n ${name} 2>/dev/null${builtins.has(name) ? forward : ' || true'}`)
     } else if (override.mode === 'custom' && override.path !== undefined) {
       const command = [quoteShellArg(override.path), ...(override.args ?? []).map(quoteShellArg)].join(' ')
       lines.push(`${name}() { ${command} \"$@\"; }`)

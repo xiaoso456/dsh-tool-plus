@@ -151,6 +151,25 @@ describe('the init script', () => {
   })
 })
 
+describe.skipIf(!windows)('switches of Windows programs written with two slashes', () => {
+  it.each([
+    ['cmd //c echo hi', 'hi'],
+    ['cmd //C "echo a & echo b"', 'a \nb'],
+    ['echo data | cmd //c findstr dat', 'data'],
+    ['cmd //c "exit 5"; echo $?', '5'],
+    ['cmd //c echo //server/share', '//server/share'],
+    ['cmd /c echo //kept', '//kept'],
+    ['tasklist //FI "PID eq $$" //NH >/dev/null; echo $?', '0'],
+  ])('%s', async (command, output) => {
+    expect((await runWith(command, {})).output.trim()).toBe(output)
+  })
+
+  it("the user's own function wins", async () => {
+    vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': 'cmd() { echo mine; }' }))
+    expect((await runWith('cmd //c echo hi', { initScriptEnabled: true })).output).toBe('mine\n')
+  })
+})
+
 describe('safe rm', () => {
   it('follows the setting in both directions', async () => {
     const kind = async (rmSafe: boolean) => (await runWith('type -t rm', { rmSafe })).output.trim()
