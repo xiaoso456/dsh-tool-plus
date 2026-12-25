@@ -24,6 +24,7 @@ import { DOUBLE_SLASH_FUNCTIONS } from './double-slash.ts'
 import { DSH_CMDS_COMMANDS, fallbackAnswers } from './dsh-cmds.ts'
 import { quoteShellArg } from './shell-quote.ts'
 import { defaultInitScriptPath } from './init-script.ts'
+import { readPathPrograms, splitPathEntries } from './path-programs.ts'
 import { shellOptions } from './run.ts'
 import type {
   CommandDebugPayload,
@@ -125,80 +126,11 @@ function parseScanOutput(output: string): {
   }
 }
 
-const WIN32_EXEC_EXTS = ['.exe', '.cmd', '.bat', '.com'] as const
-
-/** Split a shell `$PATH` string into host filesystem directories. */
-export function splitPathEntries(pathValue: string, platform: NodeJS.Platform = process.platform): string[] {
-  if (pathValue.length === 0) return []
-  if (platform === 'win32') {
-    const sep = pathValue.includes(';') ? ';' : ':'
-    return pathValue
-      .split(sep)
-      .map((dir) => {
-        const trimmed = dir.trim()
-        // Convert MSYS/Git-Bash `/c/Windows/System32` entries to `C:\Windows\System32`.
-        if (sep === ':' && /^\/[a-zA-Z](\/|$)/.test(trimmed)) {
-          return `${trimmed[1]!.toUpperCase()}:${trimmed.slice(2).replace(/\//g, '\\')}`
-        }
-        return trimmed
-      })
-      .filter((dir) => dir.length > 0)
-  }
-  return pathValue.split(':').map(dir => dir.trim()).filter(dir => dir.length > 0)
-}
-
-/** Enumerate executable command names visible on a shell's live `$PATH`. */
-function scanPathExecutables(pathValue: string, platform: NodeJS.Platform = process.platform): string[] {
-  const names = new Set<string>()
-  for (const dir of splitPathEntries(pathValue, platform)) {
-    let entries: string[]
-    try {
-      entries = fs.readdirSync(dir)
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      if (platform === 'win32') {
-        const lower = entry.toLowerCase()
-        const matchedExt = WIN32_EXEC_EXTS.find(ext => lower.endsWith(ext))
-        if (matchedExt === undefined) continue
-        const stem = entry.slice(0, entry.length - matchedExt.length)
-        if (stem.length > 0) names.add(stem)
-      } else {
-        try {
-          const stat = fs.statSync(path.join(dir, entry))
-          if (stat.isFile() && (stat.mode & 0o111) !== 0) names.add(entry)
-        } catch {
-          // broken symlink or unreadable entry
-        }
-      }
-    }
-  }
-  return [...names]
-}
-
-/** Whether PATH carries a binary with this name (Windows extensions included). */
-function systemPathOf(name: string, pathValue?: string): string | undefined {
-  const exts = process.platform === 'win32' ? [...WIN32_EXEC_EXTS, ''] : ['']
-  const raw = pathValue ?? process.env.PATH ?? process.env.Path ?? ''
-  for (const dir of splitPathEntries(raw)) {
-    for (const ext of exts) {
-      const candidate = path.join(dir, name + ext)
-      try {
-        if (fs.statSync(candidate).isFile()) return candidate
-      } catch {
-        // not here
-      }
-    }
-  }
-  return undefined
-}
-
 /** Turn one raw scan plus the user's overrides into panel rows. */
 export function buildCatalog(
   raw: { builtins: readonly string[]; disabled: readonly string[]; commands: readonly string[]; functions: readonly string[] },
   overrides: Readonly<Record<string, CommandOverride>>,
-  system: (name: string) => string | undefined = systemPathOf,
+  system: (name: string) => string | undefined,
 ): Omit<CommandCatalog, 'scanMs' | 'scannedAt'> {
   const omp = new Set(shellBuiltins())
   const builtins = new Set([...raw.builtins, ...omp])
@@ -302,10 +234,10 @@ export async function scanCommands(config: RuntimeConfig, force = false): Promis
   if (!force && cached?.shell === shell && Date.now() - cached.catalog.scannedAt < CACHE_TTL_MS) return cached.catalog
   const started = Date.now()
   const parsed = parseScanOutput(await runScript(config, SCAN_SCRIPT, 30_000))
-  const effectivePath = parsed.pathValue ?? process.env.PATH ?? process.env.Path ?? ''
-  const commands = [...new Set([...parsed.commands, ...scanPathExecutables(effectivePath)])]
+  const programs = await readPathPrograms(parsed.pathValue ?? process.env.PATH ?? process.env.Path ?? '')
+  const commands = [...new Set([...parsed.commands, ...programs.names])]
   const catalog = {
-    ...buildCatalog({ ...parsed, commands }, readCommandSettings().commands, name => systemPathOf(name, effectivePath)),
+    ...buildCatalog({ ...parsed, commands }, readCommandSettings().commands, programs.find),
     scanMs: Date.now() - started,
     scannedAt: Date.now(),
   }

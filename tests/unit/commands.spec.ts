@@ -8,10 +8,11 @@ import { bundledCommandsView } from '../../src/client/native-status-text.ts'
 import { resolveConfig } from '../../src/config/settings.ts'
 import { browseDirectory } from '../../src/host/command-browse.ts'
 import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
-import { buildCatalog, debugCommand, inspectShellEnv, probeCommand, scanCommands, splitPathEntries } from '../../src/tools/bash/command-catalog.ts'
+import { buildCatalog, debugCommand, inspectShellEnv, probeCommand, scanCommands } from '../../src/tools/bash/command-catalog.ts'
 import { DOUBLE_SLASH_FUNCTIONS } from '../../src/tools/bash/double-slash.ts'
 import { buildCommandScript, parseCommandSettings, writeCommandSettings, type CommandOverride } from '../../src/tools/bash/command-config.ts'
 import { bundledCommandsStatus, bundledCommandsStatusFromFacts, renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
+import { readPathPrograms, splitPathEntries } from '../../src/tools/bash/path-programs.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
 
 const windows = process.platform === 'win32'
@@ -93,6 +94,26 @@ describe('the catalog', () => {
     expect(splitPathEntries('C:\\Windows\\System32;D:\\Tools', 'win32')).toEqual(native)
     expect(splitPathEntries('/c/Windows/System32:/d/Tools', 'win32')).toEqual(native)
     expect(splitPathEntries('/usr/local/bin:/usr/bin', 'linux')).toEqual(['/usr/local/bin', '/usr/bin'])
+  })
+
+  it('takes a program from the first directory of PATH that has it', async () => {
+    const program = (name: string): string => windows ? `${name}.exe` : name
+    const [first, second] = [tempDir({ [program('both')]: '', 'folder/x': '' }), tempDir({ [program('both')]: '', [program('late')]: '' })]
+    const files = [path.join(first, program('both')), path.join(second, program('both')), path.join(second, program('late'))]
+    for (const file of files) fs.chmodSync(file, 0o755)
+    fs.writeFileSync(path.join(second, 'notes.txt'), '')
+    const { names, find } = await readPathPrograms([first, path.join(first, 'gone'), second].join(path.delimiter))
+    expect([...names].sort()).toEqual(['both', 'late'])
+    expect(['both', 'late', 'folder', 'absent'].map(find)).toEqual([files[0], files[2], undefined, undefined])
+  })
+
+  it.runIf(windows)('tries the Windows extensions in their order, in any case', async () => {
+    const dir = tempDir({ 'Tool.CMD': '', 'tool.exe': '', 'script': '' })
+    const { names, find } = await readPathPrograms(dir + path.delimiter)
+    expect(find('TOOL')).toBe(path.join(dir, 'tool.exe'))
+    // A shell runs such a file, but it is not a command name Windows would offer.
+    expect(find('script')).toBe(path.join(dir, 'script'))
+    expect(names).not.toContain('script')
   })
 })
 

@@ -51,6 +51,17 @@ describe('line selectors', () => {
     expect(await read(files, `open.txt:${selector}`)).toBe(bytes.replace(/l4\n$/, 'l4'))
   })
 
+  it.each([
+    ['an ordinary', 20],
+    ['a very large', 60_000],
+  ])('a range that opens a block shows where it closes, in %s file', async (_, functions) => {
+    const source = Array.from({ length: functions }, (_, i) => `function f${i}() {\n  a${i}()\n  b()\n  c()\n  d()\n  e()\n} // end ${i}\n`)
+    const text = await read(tempDir({ 'code.js': source.join('') }), 'code.js:8-9')
+    expect(text).toContain('function f1() {')
+    expect(text).toContain('} // end 1')
+    expect(text).not.toContain('e()')
+  })
+
   it('a file whose name looks like a selector wins over the selector', async () => {
     const files = tempDir({ 'n.txt': 'plain' })
     // On NTFS this writes an alternate data stream of n.txt, which is just as readable.

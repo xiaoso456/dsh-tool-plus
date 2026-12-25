@@ -1,4 +1,4 @@
-import { enclosingBlockBoundaries } from "@oh-my-pi/pi-natives";
+import { enclosingBlockBoundaries, warmBlockParse } from "@oh-my-pi/pi-natives";
 import { logger } from "@oh-my-pi/pi-utils";
 
 const OPEN_TO_CLOSE: Record<string, string> = {
@@ -18,10 +18,52 @@ export interface LineSpan {
 	endLine: number;
 }
 
+/**
+ * Lines containing any of these characters need char-by-char scanning when
+ * the scanner is in code mode: brackets, string quotes, or comment markers.
+ * Anything else can neither add boundaries nor change scanner state.
+ */
+const LINE_SCAN_PATTERN = /[()[\]{}'"`/#]/;
+
+/**
+ * Largest source given to tree-sitter. The lookup runs on the JS thread and relies
+ * on the tree {@link warmBlockContext} left in the native cache. That cache holds
+ * 64 MiB of trees, and up to this size even the densest code fits; a larger tree may
+ * be dropped, and the lookup would hold up the host for seconds to parse it again.
+ * Upstream does so all the same; here such a source gets the lexical scan.
+ */
+const MAX_PARSE_BYTES = 1024 * 1024;
+
 /** Where the source came from, so tree-sitter can pick a grammar. */
 export interface BlockContextSource {
 	path?: string;
 	lang?: string;
+	/**
+	 * The whole source `fullLines` was split from, when the caller still holds it.
+	 * It MUST be the same content; a differing trailing newline is the only
+	 * tolerated variation, since it moves no node's line number.
+	 */
+	text?: string;
+}
+
+/**
+ * Parse `source.text` into the native tree cache off the JS thread. The
+ * block-context lookup is synchronous and, for a window that hides part of
+ * the source, would otherwise run a cold whole-file parse on the event loop;
+ * awaiting this first makes it a cache hit. A failure only means the lookup
+ * parses on demand.
+ *
+ * Upstream also downloads a missing grammar here. A read does not wait for the
+ * network: without the grammar it falls back to the lexical scan.
+ */
+export async function warmBlockContext(source: BlockContextSource & { text: string }): Promise<void> {
+	if (!source.path && !source.lang) return;
+	if (Buffer.byteLength(source.text) > MAX_PARSE_BYTES) return;
+	try {
+		await warmBlockParse({ code: source.text, path: source.path, lang: source.lang });
+	} catch (error) {
+		logger.debug("warmBlockParse failed; block context parses on demand", { error });
+	}
 }
 
 export type LineEntry = { kind: "line"; lineNumber: number; text: string; context: boolean } | { kind: "ellipsis" };
@@ -72,6 +114,11 @@ function hasEveryLineVisible(visible: ReadonlySet<number>, totalLines: number): 
 	return totalLines > 0 && visible.size >= totalLines;
 }
 
+/** Whether `spans` show all of a `totalLines`-line source, so block context has nothing to add. */
+export function spansCoverEveryLine(spans: readonly LineSpan[], totalLines: number): boolean {
+	return hasEveryLineVisible(visibleLineNumbers(normalizeLineSpans(spans, totalLines)), totalLines);
+}
+
 /** Collapse a set of visible line numbers into sorted, merged inclusive spans. */
 function visibleSetToSpans(visible: ReadonlySet<number>): LineSpan[] {
 	const sorted = [...visible].sort((left, right) => left - right);
@@ -91,8 +138,8 @@ function visibleSetToSpans(visible: ReadonlySet<number>): LineSpan[] {
  * Tree-sitter-backed block boundaries. For each multi-line named node whose
  * span crosses the visible window, the native side returns the boundary line
  * outside that window (closer when the opener is shown, opener when the closer
- * is shown). Returns `null` when the language is unrecognized or the source has
- * a syntax error so the caller can fall back to a lexical bracket scan.
+ * is shown). Returns `null` when the language is unrecognized, the source has a
+ * syntax error or is too large, so the caller can fall back to a lexical bracket scan.
  */
 function nativeBlockContext(
 	fullLines: readonly string[],
@@ -102,10 +149,12 @@ function nativeBlockContext(
 	if (!source.path && !source.lang) return null;
 	const ranges = visibleSetToSpans(visible);
 	if (ranges.length === 0) return new Map();
+	const code = source.text ?? fullLines.join("\n");
+	if (Buffer.byteLength(code) > MAX_PARSE_BYTES) return null;
 	let boundaries: number[] | null;
 	try {
 		boundaries = enclosingBlockBoundaries({
-			code: fullLines.join("\n"),
+			code,
 			path: source.path,
 			lang: source.lang,
 			ranges,
@@ -152,8 +201,9 @@ function lexicalBracketContext(fullLines: readonly string[], visible: ReadonlySe
 	let escaped = false;
 
 	for (let lineIndex = 0; lineIndex < fullLines.length; lineIndex++) {
-		const lineNumber = lineIndex + 1;
 		const line = fullLines[lineIndex] ?? "";
+		if (mode === "code" && !LINE_SCAN_PATTERN.test(line)) continue;
+		const lineNumber = lineIndex + 1;
 		const lineVisible = visible.has(lineNumber);
 		let index = 0;
 		while (index < line.length) {

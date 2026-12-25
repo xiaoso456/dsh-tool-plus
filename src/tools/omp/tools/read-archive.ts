@@ -181,14 +181,14 @@ export async function readArchive(
 	const raw = isRawSelector(sel);
 	const result =
 		isMultiRange(sel) && sel.kind === "lines"
-			? buildInMemoryMultiRangeResult(session, text, sel.ranges, {
+			? await buildInMemoryMultiRangeResult(session, text, sel.ranges, {
 					details,
 					sourcePath: resolvedArchivePath.absolutePath,
 					entityLabel: "archive entry",
 					raw,
 					immutable: true,
 				})
-			: buildInMemoryTextResult(session, text, selToOffsetLimit(sel).offset, selToOffsetLimit(sel).limit, {
+			: await buildInMemoryTextResult(session, text, selToOffsetLimit(sel).offset, selToOffsetLimit(sel).limit, {
 					details,
 					sourcePath: resolvedArchivePath.absolutePath,
 					entityLabel: "archive entry",

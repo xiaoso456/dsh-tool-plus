@@ -9,7 +9,13 @@ import {
 	truncateHead,
 	truncateHeadOrFirstLine,
 } from "../../omp/session/streaming-output.ts";
-import { buildLineEntriesWithBlockContext, type LineEntry, lineEntriesToPlainText } from "../../omp/utils/block-context.ts";
+import {
+	buildLineEntriesWithBlockContext,
+	type LineEntry,
+	lineEntriesToPlainText,
+	spansCoverEveryLine,
+	warmBlockContext,
+} from "../../omp/utils/block-context.ts";
 import { resolveFileDisplayMode } from "../../omp/utils/file-display-mode.ts";
 import { formatPathRelativeToCwd, type LineRange } from "../../omp/tools/path-utils.ts";
 import type { ReadToolDetails, ReadTruncationStats } from "./read";
@@ -326,13 +332,13 @@ export async function buildInMemorySelectorResult(
 	return buildInMemoryTextResult(session, text, offset, limit, { ...options, raw });
 }
 
-export function buildInMemoryTextResult(
+export async function buildInMemoryTextResult(
 	session: ToolSession,
 	text: string,
 	offset: number | undefined,
 	limit: number | undefined,
 	options: InMemoryTextOptions,
-): AgentToolResult<ReadToolDetails> {
+): Promise<AgentToolResult<ReadToolDetails>> {
 	const displayMode = resolveFileDisplayMode(session, { raw: options.raw, immutable: options.immutable });
 	const details = options.details ?? {};
 	const allLines = options.raw === true ? text.split("\n") : splitAddressableFileLines(text);
@@ -390,6 +396,9 @@ export function buildInMemoryTextResult(
 		: shouldAddHashLines
 			? truncateHead(selectedContent)
 			: truncateHeadOrFirstLine(selectedContent);
+	if (!rawDisplay && !truncation.firstLineExceedsLimit && (startLine > 0 || endLine < totalLines || truncation.truncated)) {
+		await warmBlockContext({ path: options.sourcePath, text });
+	}
 	const shouldAddLineNumbers = shouldAddHashLines ? false : displayMode.lineNumbers;
 	const hashContext =
 		shouldAddHashLines && options.sourcePath
@@ -432,6 +441,7 @@ export function buildInMemoryTextResult(
 	const buildLineEntries = (endLineDisplay: number): LineEntry[] =>
 		buildLineEntriesWithBlockContext(allLines, [{ startLine: startLineDisplay, endLine: endLineDisplay }], {
 			path: options.sourcePath,
+			text,
 		});
 
 	let outputText: string;
@@ -515,12 +525,12 @@ export function buildInMemoryTextResult(
  * so the model can correct the next call. No leading/trailing context is
  * added — multi-range callers always specify exact bounds.
  */
-export function buildInMemoryMultiRangeResult(
+export async function buildInMemoryMultiRangeResult(
 	session: ToolSession,
 	text: string,
 	ranges: readonly LineRange[],
 	options: InMemoryTextOptions,
-): AgentToolResult<ReadToolDetails> {
+): Promise<AgentToolResult<ReadToolDetails>> {
 	const displayMode = resolveFileDisplayMode(session, { raw: options.raw, immutable: options.immutable });
 	const details = options.details ?? {};
 	const allLines = options.raw === true ? text.split("\n") : splitAddressableFileLines(text);
@@ -563,7 +573,8 @@ export function buildInMemoryMultiRangeResult(
 	if (options.raw === true) {
 		outputText = rawParts.length > 0 ? rawParts.join("\n\n…\n\n") : "";
 	} else if (visibleSpans.length > 0) {
-		const entries = buildLineEntriesWithBlockContext(allLines, visibleSpans, { path: options.sourcePath });
+		if (!spansCoverEveryLine(visibleSpans, totalLines)) await warmBlockContext({ path: options.sourcePath, text });
+		const entries = buildLineEntriesWithBlockContext(allLines, visibleSpans, { path: options.sourcePath, text });
 		if (shouldAddHashLines) seenLines = lineNumbersFromEntries(entries);
 		const firstLine = entries.find(entry => entry.kind === "line");
 		if (firstLine?.kind === "line") {

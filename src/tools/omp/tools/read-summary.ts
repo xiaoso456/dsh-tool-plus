@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { type SummaryResult, summarizeCode } from "@oh-my-pi/pi-natives";
+import { type SummaryResult, summarizeCodeAsync } from "@oh-my-pi/pi-natives";
 import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import { isMarkdownPath } from "../../omp/utils/lang-from-path.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
@@ -67,7 +67,7 @@ export async function trySummarize(
 		const cacheKey = `${absolutePath}\0${Bun.hash(code)}\0${minBodyLines},${minCommentLines},${unfoldUntilLines},${unfoldLimitLines}`;
 		const memoized = cache.get(cacheKey);
 		if (memoized !== undefined) return memoized || null;
-		const result = summarizeCode({
+		const result = await summarizeCodeAsync({
 			code,
 			path: absolutePath,
 			minBodyLines,

@@ -20,7 +20,12 @@ import {
 	type TruncationResult,
 	truncateHead,
 } from "../../omp/session/streaming-output.ts";
-import { buildLineEntriesWithBlockContext, lineEntriesToPlainText } from "../../omp/utils/block-context.ts";
+import {
+	buildLineEntriesWithBlockContext,
+	lineEntriesToPlainText,
+	spansCoverEveryLine,
+	warmBlockContext,
+} from "../../omp/utils/block-context.ts";
 import { isCpuProfilePath, renderCpuProfile } from "../utils/cpuprofile";
 import { resolveFileDisplayMode } from "../../omp/utils/file-display-mode.ts";
 import { CONVERTIBLE_EXTENSIONS, convertFileWithMarkit } from "../../omp/utils/markit.ts";
@@ -130,10 +135,15 @@ import type { AgentToolResult, ImageContent, TextContent } from "./tool-types.ts
 
 /** Largest profile (`*.sample.txt`, `*.cpuprofile`) converted to a bottleneck summary; bigger files read as plain text. */
 const MAX_PROFILE_SUMMARY_BYTES = 32 * 1024 * 1024;
-async function readBracketContextFullLines(absolutePath: string, fileSize: number): Promise<string[] | undefined> {
+/** The whole file, for the block boundaries around a part of it. */
+async function readBracketContextSource(
+	absolutePath: string,
+	fileSize: number,
+): Promise<{ text: string; lines: string[] } | undefined> {
 	if (fileSize > SNAPSHOT_MAX_BYTES) return undefined;
 	try {
-		return splitAddressableFileLines(normalizeToLF(await Bun.file(absolutePath).text()));
+		const text = normalizeToLF(await Bun.file(absolutePath).text());
+		return { text, lines: splitAddressableFileLines(text) };
 	} catch {
 		return undefined;
 	}
@@ -553,7 +563,8 @@ export class ReadTool {
 		const notices: string[] = [];
 		const visibleSpans: Array<{ startLine: number; endLine: number }> = [];
 		const displayLineByNumber = new Map<number, string>();
-		const fullLines = rawSelector ? undefined : await readBracketContextFullLines(absolutePath, fileSize);
+		const bracketContext = rawSelector ? undefined : await readBracketContextSource(absolutePath, fileSize);
+		const fullLines = bracketContext?.lines;
 		let displayContent: { text: string; startLine: number; lineNumbers?: Array<number | null> } | undefined;
 
 		for (const range of ranges) {
@@ -617,11 +628,13 @@ export class ReadTool {
 		}
 
 		let outputText: string;
-		if (!rawSelector && fullLines && visibleSpans.length > 0) {
+		if (bracketContext && visibleSpans.length > 0) {
+			const source = { path: absolutePath, text: bracketContext.text };
+			if (!spansCoverEveryLine(visibleSpans, bracketContext.lines.length)) await warmBlockContext(source);
 			const entries = buildLineEntriesWithBlockContext(
-				fullLines,
+				bracketContext.lines,
 				visibleSpans,
-				{ path: absolutePath },
+				source,
 				{ lineText: blockContextLineText(cuts, displayLineByNumber) },
 			);
 			const firstLine = entries.find(entry => entry.kind === "line");
@@ -1069,9 +1082,7 @@ export class ReadTool {
 					for (let i = 0; i < displayLines.length; i++) {
 						displayLineByNumber.set(startLineDisplay + i, displayLines[i] ?? "");
 					}
-					const bracketContextFullLines = rawSelector
-						? undefined
-						: await readBracketContextFullLines(absolutePath, fileSize);
+					const bracketContext = rawSelector ? undefined : await readBracketContextSource(absolutePath, fileSize);
 					const displayedEndLine = startLineDisplay + Math.max(0, displayLines.length - 1);
 
 					const selectedContent =
@@ -1084,6 +1095,10 @@ export class ReadTool {
 					const firstLineExceedsLimit = collectedLines.length === 0 && stoppedByByteLimit;
 					// A first line larger than the budget still shows its head: account for that, not for nothing.
 					const preview = firstLineExceedsLimit ? (firstLinePreview ?? { text: "", bytes: 0 }) : undefined;
+					const shownSpan = { startLine: startLineDisplay, endLine: displayedEndLine };
+					if (bracketContext && !preview && !spansCoverEveryLine([shownSpan], bracketContext.lines.length)) {
+						await warmBlockContext({ path: absolutePath, text: bracketContext.text });
+					}
 
 					const truncation: TruncationResult = {
 						content: selectedContent,
@@ -1139,11 +1154,11 @@ export class ReadTool {
 						return prependHashlineHeader(formatted, hashContext);
 					};
 					const formatBracketAwareText = (): string | undefined => {
-						if (!bracketContextFullLines) return undefined;
+						if (!bracketContext) return undefined;
 						const entries = buildLineEntriesWithBlockContext(
-							bracketContextFullLines,
-							[{ startLine: startLineDisplay, endLine: displayedEndLine }],
-							{ path: absolutePath },
+							bracketContext.lines,
+							[shownSpan],
+							{ path: absolutePath, text: bracketContext.text },
 							{ lineText: blockContextLineText(cuts, displayLineByNumber) },
 						);
 						const firstLine = entries.find(entry => entry.kind === "line");
