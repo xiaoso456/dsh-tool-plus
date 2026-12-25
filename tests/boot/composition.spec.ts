@@ -10,7 +10,10 @@ import { pluginHost } from '../support/plugin-host.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
 
 const PERSISTENT = { autoBackgroundMs: 0 }
-const WINDOWED = { autoBackgroundMs: 1_000 }
+/** Short commands finish inside it even when a busy machine takes seconds to start a shell. */
+const WINDOWED = { autoBackgroundMs: 15_000 }
+/** Nothing that sleeps finishes inside it. */
+const NARROW = { autoBackgroundMs: 1_000 }
 /** Every opt-in at once: none of them is on by default. */
 const OPTED_IN = { ...PERSISTENT, bashDescriptionRequired: true, interceptorEnabled: true, maxBackgroundJobs: 1 }
 
@@ -66,8 +69,8 @@ describe('a call', () => {
   })
 
   it('a deadline is named once', async () => {
-    const { text } = await (await pluginHost(PERSISTENT)).conversation().bash('echo partial; sleep 9', { timeout: 1 })
-    expect(text).toMatch(/^partial\n[^]*\n\[Command timed out after 1 seconds\]$/)
+    const { text } = await (await pluginHost(PERSISTENT)).conversation().bash('echo partial; sleep 30', { timeout: 5 })
+    expect(text).toMatch(/^partial\n[^]*\n\[Command timed out after 5 seconds\]$/)
     expect(text.match(/timed out/g)).toHaveLength(1)
   })
 
@@ -96,15 +99,18 @@ describe('background jobs', () => {
     expect(await jobOutput(await bash('seq 1 30000', { async: true }))).toMatch(/\[Output truncated .*Full output: .*dsh-bash-spill.*\]$/)
   })
 
-  it('a call that outlives the window becomes one; a call that does not leaves no completion notice', async () => {
-    const { ctx, conversation } = await pluginHost(WINDOWED)
-    const { bash, jobOutput } = conversation()
-    const settled: Array<Extract<JobEvent, { type: 'settled' }>> = []
-    const stop = ctx.jobs.events.subscribe({ owners: 'all' }, (event) => { if (event.type === 'settled') settled.push(event) })
+  it('a call that outlives the window becomes one', async () => {
+    const { bash, jobOutput } = (await pluginHost(NARROW)).conversation()
     const slow = await bash('sleep 1.5; echo late')
     expect(slow.text).toContain('Backgrounded as job')
     expect(await jobOutput(slow)).toBe('late\n')
-    await bash('echo inline')
+  })
+
+  it('a call that finishes inside the window leaves no completion notice', async () => {
+    const { ctx, conversation } = await pluginHost(WINDOWED)
+    const settled: Array<Extract<JobEvent, { type: 'settled' }>> = []
+    const stop = ctx.jobs.events.subscribe({ owners: 'all' }, (event) => { if (event.type === 'settled') settled.push(event) })
+    await conversation().bash('echo inline')
     // The registry reports only settlements nobody was waiting for.
     expect(settled.find(({ job }) => job.label === 'echo inline')?.awaited).toBe(true)
     stop()
