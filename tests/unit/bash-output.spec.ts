@@ -24,6 +24,16 @@ describe('OutputSink', () => {
     expect(fs.readFileSync(artifactPath, 'utf8')).toBe(lines.join(''))
   })
 
+  it('keeps the order when a wide character straddles the end of the head', async () => {
+    const lines = Array.from({ length: 400 }, (_, i) => `${String(i).padStart(3, '0')}中文输出\n`)
+    for (const headBytes of [1_000, 1_001, 1_002]) {
+      const sink = new OutputSink({ spillThreshold: 4_000, headBytes })
+      for (const line of lines) sink.push(line)
+      const head = (await sink.dump()).output.split('\n[')[0]!
+      expect(lines.join('').startsWith(head), head.slice(-20)).toBe(true)
+    }
+  })
+
   it('writes no file for output that fits, and survives one it cannot write', async () => {
     const small = path.join(tempDir(), 'small.log')
     const fits = new OutputSink({ spillThreshold: 4_096, artifactPath: small })

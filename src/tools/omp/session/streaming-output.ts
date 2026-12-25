@@ -669,7 +669,8 @@ export class OutputSink {
 	#head = "";
 	#headBytes = 0;
 	#headLines = 0; // newline count inside #head
-	#headRetentionDisabled = false;
+	/** Set once bytes went past the head window (to the tail, or via `replace()`); later bytes must not refill it. */
+	#headClosed = false;
 	#totalLines = 0; // newline count
 	#totalBytes = 0;
 	#sawData = false;
@@ -826,7 +827,7 @@ export class OutputSink {
 		// exhausted, then forward any leftover to the tail buffer.
 		let tailChunk = capped;
 		let tailBytes = cappedBytes;
-		if (this.#headLimit > 0 && !this.#headRetentionDisabled && this.#headBytes < this.#headLimit) {
+		if (this.#headLimit > 0 && !this.#headClosed && this.#headBytes < this.#headLimit) {
 			const room = this.#headLimit - this.#headBytes;
 			if (cappedBytes <= room) {
 				this.#head += capped;
@@ -834,7 +835,10 @@ export class OutputSink {
 				this.#headLines += countNewlines(capped);
 				return;
 			}
-			// Split: head takes a UTF-8-safe prefix; remainder flows to tail.
+			// Split: head takes a UTF-8-safe prefix; remainder flows to tail. The
+			// head is then closed even with room left (a multi-byte char did not
+			// fit), so later chunks cannot slot in ahead of bytes already in the tail.
+			this.#headClosed = true;
 			const headSlice = truncateHeadBytes(capped, room);
 			if (headSlice.bytes > 0) {
 				this.#head += headSlice.text;
@@ -1108,7 +1112,7 @@ export class OutputSink {
 		this.#head = "";
 		this.#headBytes = 0;
 		this.#headLines = 0;
-		this.#headRetentionDisabled = true;
+		this.#headClosed = true;
 		this.#totalBytes = this.#bufferBytes;
 		this.#totalLines = countNewlines(text);
 		this.#sawData = text.length > 0;
