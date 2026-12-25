@@ -95,19 +95,14 @@ export function jsonByteLength(value: unknown): number {
  * @returns `text` when it already fits, otherwise its longest fitting prefix.
  */
 export function capText(text: string, cap: number): string {
-  if (utf8ByteLength(text) <= cap) return text
-  let low = 0
-  let high = text.length
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2)
-    if (utf8ByteLength(text.slice(0, mid)) <= cap) low = mid
-    else high = mid - 1
+  let bytes = 0
+  let end = 0
+  for (const character of text) {
+    bytes += utf8ByteLength(character)
+    if (bytes > cap) return text.slice(0, end)
+    end += character.length
   }
-  if (low > 0 && low < text.length) {
-    const code = text.charCodeAt(low - 1)
-    if (code >= 0xd800 && code <= 0xdbff) low -= 1
-  }
-  return text.slice(0, low)
+  return text
 }
 
 /**
@@ -117,7 +112,11 @@ export function capText(text: string, cap: number): string {
  * `wrap` receives the retained slice only, so the caller measures the real
  * payload — including its fixed fields — and a single oversized entry ends as
  * an empty list rather than an oversized one.
- * @param items - the ordered entries to bound.
+ *
+ * This runs on the host's main thread for lists of any length, so the entries
+ * past the budget are never serialized: the head is cut by the entries' own
+ * sizes first, and only what `wrap` adds is left to drop one by one.
+ * @param items - the ordered entries to bound; `wrap` has to carry them as they are.
  * @param cap - byte budget for `wrap`'s result.
  * @param wrap - builds the payload that would be emitted for a retained slice.
  * @returns the retained head, in input order.
@@ -127,7 +126,11 @@ export function capTail<T>(
   cap: number,
   wrap: (retained: readonly T[]) => unknown,
 ): T[] {
-  const retained = [...items]
+  let count = 0
+  // Entries are separated by a comma, so the first one has none.
+  let bytes = -1
+  while (count < items.length && (bytes += jsonByteLength(items[count]) + 1) <= cap) count += 1
+  const retained = items.slice(0, count)
   while (retained.length > 0 && jsonByteLength(wrap(retained)) > cap) retained.pop()
   return retained
 }

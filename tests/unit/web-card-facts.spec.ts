@@ -140,6 +140,15 @@ describe('size limits', () => {
     expect(narrow(meta)).toEqual(meta)
   })
 
+  // Cards are built on the host's main thread: everything waits for them. This took 17 seconds.
+  it('thousands of changes do not hold up the host', () => {
+    const diff = many(4_000, i => `-${i * 9 + 1}|${wide}\n+${i * 9 + 1}|${wide}`).join('\n...\n')
+    const start = performance.now()
+    const { diffs } = projectEditCardMeta([{ path: 'a.ts', diff, moved: false }])!
+    expect(performance.now() - start).toBeLessThan(1_000)
+    expect(diffs.length).toBeGreaterThan(200)
+  })
+
   it('cutting text never splits a character', () => {
     for (let cap = 0; cap <= 8; cap++) expect(contract.capText('😀😀', cap)).toBe('😀'.repeat(Math.floor(cap / 4)))
   })
