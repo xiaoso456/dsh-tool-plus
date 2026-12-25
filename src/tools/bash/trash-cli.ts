@@ -177,7 +177,8 @@ export function parseRmArgs(argv: string[]): ParsedRmArgs {
 
 /** trash 层与 IO 依赖（单测注入 fake）。 */
 export interface TrashCliDeps {
-  trash: (paths: string[]) => Promise<void>
+  /** `trash` 包的默认导出。 */
+  trash: (paths: string[], options: { glob: false }) => Promise<void>
   /** lstat 语义：链接本身存在即可删；返回 null = 不存在。 */
   lstat: (p: string) => Promise<{ isDirectory: boolean } | null>
   /** stat 语义：返回 dev/ino 用于根目录判定（GNU preserve-root 的 dev/ino 比较）；失败返回 null。 */
@@ -187,6 +188,29 @@ export interface TrashCliDeps {
   exit: (code: number) => void
   /** rename 探测（默认实现 fs.rename 到同目录临时名再改回）。返回 errno 码或 null（可移动）。 */
   probeRename?: (from: string, to: string) => Promise<string | null>
+}
+
+/** 每次交给 trash 的路径数。它把收到的路径两两比较，两千个一起给要几十秒。 */
+const TRASH_BATCH = 100
+
+/**
+ * 把路径原样送进回收站。
+ *
+ * `glob: false` 不能省：通配符 shell 已经展开过，trash 默认会再展开一次，
+ * `app/[id]` 就会连带删掉 `app/i` 和 `app/d`。
+ *
+ * 一批失败不影响其余各批，最后抛出第一个错误。
+ */
+async function recycle(paths: string[], trash: TrashCliDeps['trash']): Promise<void> {
+  const errors: unknown[] = []
+  for (let start = 0; start < paths.length; start += TRASH_BATCH) {
+    try {
+      await trash(paths.slice(start, start + TRASH_BATCH), { glob: false })
+    } catch (err) {
+      errors.push(err)
+    }
+  }
+  if (errors.length > 0) throw errors[0]
 }
 
 /** 规范化 verbose 输出的目录尾部斜杠（`a///` → `a/`，对齐 rm）。 */
@@ -337,7 +361,7 @@ export async function runTrashCli(argv: string[], deps: TrashCliDeps): Promise<v
 
   if (items.length > 0) {
     try {
-      await deps.trash(items.map((item) => item.path))
+      await recycle(items.map((item) => item.path), deps.trash)
     } catch (err) {
       // trash 的 windows-trash.exe 失败时 stderr 为空（实测退出码 0x8000FFFF），
       // 消息里只有命令行。win32 上用 rename 探测拿文件系统的真实回答，

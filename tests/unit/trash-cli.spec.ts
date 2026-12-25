@@ -26,7 +26,11 @@ const folder = (name: string): string => { fs.mkdirSync(path.join(at(name), 'chi
 async function rm(argv: string[], overrides: Partial<TrashCliDeps> = {}) {
   const result = { code: -1, trashed: [] as string[], out: [] as string[], err: '' }
   await runTrashCli(argv, {
-    trash: async paths => { result.trashed.push(...paths) },
+    trash: async (paths, options) => {
+      // The real package expands patterns unless told not to: `[id]` would take `i` and `d` along.
+      if (options?.glob !== false) throw new Error('paths would be expanded a second time')
+      result.trashed.push(...paths)
+    },
     lstat: async p => fs.promises.lstat(p).then(s => ({ isDirectory: s.isDirectory() }), () => null),
     stat: async p => fs.promises.stat(p).then(({ dev, ino }) => ({ dev, ino }), () => null),
     stdout: line => { result.out.push(line) },
@@ -68,6 +72,25 @@ describe('what gets deleted', () => {
         out: [`removed directory '${d}/'`, `removed '${f}'`],
       })
     }
+  })
+
+  it('a name that looks like a pattern is only a name', async () => {
+    const names = ['[id]', '{a,b}', '!x'].map(folder)
+    expect(await rm(['-rf', ...names])).toMatchObject({ code: 0, trashed: names, err: '' })
+  })
+
+  it('all of a long list, even when the bin refuses some of it', async () => {
+    const files = Array.from({ length: 250 }, (_, i) => file(`f${i}`))
+    expect((await rm(files)).trashed).toEqual(files)
+    const taken: string[] = []
+    const seen = await rm(files, {
+      trash: async (paths) => {
+        if (paths.includes(files[0]!)) throw new Error('refused')
+        taken.push(...paths)
+      },
+    })
+    expect(seen.code).toBe(1)
+    expect(taken).toContain(files.at(-1))
   })
 
   it('a folder without -r is refused', async () => {
