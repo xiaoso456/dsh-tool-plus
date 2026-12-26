@@ -29,22 +29,8 @@
 
 import type { SearchCardMeta } from '../../contract.ts'
 import type { CardTranslate } from '../row-utils.ts'
-import { displayPath } from '../card-paths.ts'
+import { displayPathList } from '../card-paths.ts'
 import { argText, searchBlockLabels } from '../row-utils.ts'
-
-/**
- * A target may be a `;`-delimited list of paths. Shortening the whole list in
- * one pass would cut the workspace prefix off its first entry only — the rest
- * stay absolute, and the same scope then reads as two unrelated places — so
- * each entry is shortened on its own and the list is rejoined.
- * @param scope - the call's own target argument.
- * @param cwd - the session workspace root, when known.
- * @returns the workspace-shortened target.
- */
-function displayScope(scope: string, cwd: string | undefined): string {
-  if (!scope.includes(';')) return displayPath(scope, cwd)
-  return scope.split(';').map(entry => displayPath(entry.trim(), cwd)).join('; ')
-}
 
 /** Longest scope the collapsed head shows, in characters. */
 const SCOPE_MAX = 28
@@ -77,6 +63,7 @@ function clipScope(scope: string): string {
  * @param meta - the Host-projected search metadata (already narrowed).
  * @param cwd - the session workspace root, for shortening an absolute scope.
  * @param t - the card translate seat.
+ * @param home - the host account's home directory, for shortening a scope below it.
  * @returns the facts, in reading order.
  */
 export function searchCardFacts(
@@ -84,12 +71,13 @@ export function searchCardFacts(
   meta: SearchCardMeta,
   cwd: string | undefined,
   t: CardTranslate,
+  home?: string | undefined,
 ): string[] {
   const facts: string[] = []
 
   if (meta.shape === 'matches') {
     const scope = argText(args, 'path')
-    if (scope !== null) facts.push(t('search.scope', { path: clipScope(displayScope(scope, cwd)) }))
+    if (scope !== null) facts.push(t('search.scope', { path: clipScope(displayPathList(scope, cwd, home)) }))
   }
 
   if (meta.total === 0) {

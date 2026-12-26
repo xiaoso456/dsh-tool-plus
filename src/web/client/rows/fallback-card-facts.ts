@@ -25,7 +25,7 @@
  * @module @xiaoso/dsh-tool-plus/web/client/rows/fallback-card-facts
  */
 
-import { displayPath } from '../card-paths.ts'
+import { displayPath, displayPathList } from '../card-paths.ts'
 import { argText, argsSummary, firstLine, type CardTranslate } from '../row-utils.ts'
 import { readCardSummary } from './read-card-facts.ts'
 
@@ -77,6 +77,17 @@ function queriesSubject(args: Record<string, unknown> | null): string | null {
   return parts.length === 0 ? null : parts.join(', ')
 }
 
+/** A sloppy header may quote its path as JSON; a broken quote is kept as written. */
+function unquoted(path: string): string {
+  if (!path.startsWith('"')) return path
+  try {
+    const value: unknown = JSON.parse(path)
+    return typeof value === 'string' ? value : path
+  } catch {
+    return path
+  }
+}
+
 /**
  * Extract target file paths from input-envelope `edit` modes (`apply_patch`,
  * `sloppy`, `hashline`), in order of appearance without duplicates.
@@ -95,6 +106,8 @@ function editInputPaths(args: Record<string, unknown> | null): string[] {
       out.push(trimmed)
     }
   }
+  // A bracketed row is a header only in a hashline patch; in the others it is file content.
+  const isHashline = input.trimStart().startsWith('[')
   for (const rawLine of input.split('\n')) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
     const applyPatch = /^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(.+)$/.exec(line)
@@ -104,10 +117,10 @@ function editInputPaths(args: Record<string, unknown> | null): string[] {
     }
     const sloppy = /^@@:(?:open|new|create|delete|del|rm)\s+(.+)$/.exec(line)
     if (sloppy !== null) {
-      push(sloppy[1])
+      push(unquoted(sloppy[1]!.trim()))
       continue
     }
-    const hashline = /^\[([^\]#\r\n]+?)(?:#[0-9A-Za-z]+)?\]\s*$/.exec(line.trim())
+    const hashline = isHashline ? /^\[([^\]#\r\n]+?)(?:#[0-9A-Za-z]+)?\]\s*$/.exec(line.trim()) : null
     if (hashline !== null) {
       push(hashline[1])
     }
@@ -164,8 +177,11 @@ function statedFact(
     case 'grep':
     case 'glob':
     case 'ast_grep': {
-      const subject = queriesSubject(args) ?? pickKeys(args, ['query', 'pattern', 'pat', 'url', 'path'])
-      return subject === null ? null : displayPath(subject, cwd, home)
+      // What is searched for stays as written, even when it looks like a path (`/a/`).
+      const wanted = queriesSubject(args) ?? pickKeys(args, ['query', 'pattern', 'pat', 'url'])
+      if (wanted !== null) return wanted
+      const path = pickKeys(args, ['path'])
+      return path === null ? null : displayPathList(path, cwd, home)
     }
     default:
       return null

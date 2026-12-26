@@ -14,7 +14,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowSearchCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
-import { displayPath } from '../card-paths.ts'
+import { displayPath, displayPathList } from '../card-paths.ts'
 import {
   argText, argsSummary, cardMeta, cardState, cardTitle, isErrorResult, parseCardArgs, searchBlockLabels,
 } from '../row-utils.ts'
@@ -67,9 +67,9 @@ function SearchCard(props: RowProps & { title: string }) {
       {...props}
       args={args}
       state={cardState(block)}
-      summary={meta.shape === 'paths' && subject !== null ? displayPath(subject, cwd, home) : subject ?? argsSummary(args, t)}
+      summary={meta.shape === 'paths' && subject !== null ? displayPathList(subject, cwd, home) : subject ?? argsSummary(args, t)}
       summaryKind={meta.shape === 'matches' && subject !== null ? 'code' : 'text'}
-      suffix={<Facts items={searchCardFacts(args, meta, cwd, t)} />}
+      suffix={<Facts items={searchCardFacts(args, meta, cwd, t, home)} />}
     >
       {meta.shape === 'matches'
         ? (

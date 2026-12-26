@@ -24,10 +24,17 @@ describe('the fact a head states', () => {
     ['bash', { command: 'ls', description: '列目录' }, 'ls'],
     ['ast_edit', { paths: ['D:/ws/src/a.ts'] }, 'src/a.ts'],
     ['grep', { path: 'src', pattern: 'alpha\nbeta' }, 'alpha'],
+    // A search term is not a path, whatever it looks like.
+    ['grep', { pattern: '/d/users' }, '/d/users'],
+    ['grep', { pattern: 'D:/ws/src' }, 'D:/ws/src'],
+    ['ast_grep', { pat: '\\\\d+\\\\w' }, '\\\\d+\\\\w'],
+    ['glob', { path: 'D:/ws/src/*.ts; /d/ws/e2e/*.ts' }, 'src/*.ts; e2e/*.ts'],
     // The engine reads file_path first; naming the other one would be a lie.
     ['edit', { path: 'D:/ws/wrong.ts', file_path: 'D:/ws/real.ts' }, 'real.ts'],
     ['edit', { input: '*** Begin Patch\n*** Update File: D:/ws/a.ts\n@@\n-1\n+2\n*** End Patch' }, 'a.ts'],
     ['edit', { input: '@@:open D:/ws/a.ts\n@@:find\n1' }, 'a.ts'],
+    ['edit', { input: '@@:open "D:/ws/my dir/a.ts"\n@@:find\n1' }, 'my dir/a.ts'],
+    ['edit', { input: '@@:open "D:/ws/a.ts\n@@:find\n1' }, '"D:/ws/a.ts'],
     ['edit', { input: '[D:/ws/a.ts#1A2B]\nPUT 1-1:\n+x' }, 'a.ts'],
     // Nothing recognisable: any text, then the argument count.
     ['write', { content: 'line one\nline two' }, 'line one'],
@@ -41,6 +48,9 @@ describe('the fact a head states', () => {
     ['read', { path: 'D:/ws/a.ts:1-2' }, 'D:/ws/a.ts'],
     ['read', { path: 'D:/ws/a.zip:inner/x.txt' }, 'D:/ws/a.zip'],
     ['edit', { input: '[D:/ws/a.ts#1A2B]\nPUT 1-1:\n+x' }, 'D:/ws/a.ts'],
+    // Bracketed file content is not a second file.
+    ['edit', { input: '@@:open "D:/ws/my a.toml"\n@@:find\n[package]\n@@:rep\n[lib]' }, 'D:/ws/my a.toml'],
+    ['edit', { input: '*** Begin Patch\n*** Update File: a.toml\n@@\n [package]\n-x\n+y\n*** End Patch' }, 'a.toml'],
     ['read', { path: 'https://example.com/a' }, null],
     ['grep', { path: 'D:/ws/src', pattern: 'x' }, null],
   ])('%s %j links to %s', (tool, args, link) => {
@@ -49,12 +59,13 @@ describe('the fact a head states', () => {
 
   it.each([
     [{ path: '/w/app/a.ts; /w/app/src' }, ['search.scope a.ts; src', 'search.matches 1 1 1']],
+    [{ path: '/home/me/notes' }, ['search.scope ~/notes', 'search.matches 1 1 1']],
     // The end of a long path says which directory it was.
     [{ path: '/w/app/packages/something/deeply/nested/fixtures' }, ['search.scope …/deeply/nested/fixtures', 'search.matches 1 1 1']],
     [{}, ['search.matches 1 1 1']],
   ])('a search scope %j', (args, facts) => {
     const meta = { kind: 'search', shape: 'matches', files: [{ path: 'a', matches: [{ lineNumber: 1, line: 'x' }] }], truncated: false, total: 1 } as const
-    expect(searchCardFacts(args, meta as never, '/w/app', t)).toEqual(facts)
+    expect(searchCardFacts(args, meta as never, '/w/app', t, '/home/me')).toEqual(facts)
   })
 
   it('an ast_edit rule, and how many more there were', () => {

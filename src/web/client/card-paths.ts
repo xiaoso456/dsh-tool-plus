@@ -52,6 +52,16 @@ export function displayPath(path: string, cwd: string | undefined, home?: string
 }
 
 /**
+ * {@link displayPath} for an argument that may list several paths, separated by
+ * `;` as the search tools take them. Each is shortened on its own: in one pass
+ * only the first would lose the workspace prefix.
+ */
+export function displayPathList(list: string, cwd: string | undefined, home?: string | undefined): string {
+  if (!list.includes(';')) return displayPath(list, cwd, home)
+  return list.split(';').map(entry => displayPath(entry.trim(), cwd, home)).join('; ')
+}
+
+/**
  * The file as the host's viewer can find it, or `null` when it could not.
  *
  * It joins anything not absolute to the workspace and knows none of the shell's

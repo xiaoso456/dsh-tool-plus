@@ -22,8 +22,7 @@ const CSS = `
 .twc-link:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
 /* What failed stays readable; the reason takes the rest, and is whole in the body. */
 .twc-root[data-failed] .twc-subject{flex-shrink:0;max-width:45%}
-.twc-root[data-failed] .twc-code{font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px)}
-.twc-intent{max-width:20%}
+.twc-root[data-failed] .twc-intent{max-width:20%}
 .twc-failure{color:var(--dsw-alias-state-error-primary)}
 .twc-suffix{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;white-space:nowrap}
 .twc-totals{flex:none;margin-left:10px;white-space:nowrap;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px)}
