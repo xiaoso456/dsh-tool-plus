@@ -14,7 +14,7 @@
  */
 
 import type { RuntimeConfig } from '../../config/settings.ts'
-import { resolveDeadline } from './timeout-meta.ts'
+import { hardLimitMs, resolveDeadline } from './timeout-meta.ts'
 
 /** 描述里与持久性有关的三个事实。 */
 export interface BashDescriptionFacts {
@@ -72,6 +72,10 @@ const TAIL = 'No `head`/`tail`/redirection; output trunc by default, full result
 /** `cmd &` 留下的子进程会登记成作业（child-jobs.ts），模型得知道去哪找它们。 */
 const CHILD_JOBS = 'Each `cmd &` still running when the call returns gets its own job id; `nohup`/`disown` do not hide it. '
 
+/** 上游 bash.md 的原句。 */
+const NOTIFY = '`notify` reports matching output lines once backgrounded; it does not background a call. '
+  + 'Match only lines you\'d act on: too many matches switch it off. '
+
 /**
  * 显式后台的说明，只在设置页允许模型主动转后台时成立（schema 同时才会带 `async`）。
  * 省略 `timeout` 时的死线由 defaultTimeoutMs 与 maxTimeoutMs 共同决定，必须写出来：
@@ -84,8 +88,22 @@ function explicitAsyncGuidance(cfg: RuntimeConfig): string {
   if (effectiveMs === 0) {
     return '`async` defers finite results. No deadline applies by default; pass `timeout: <seconds>` to set one. '
   }
-  return `\`async\` defers finite results but keeps the deadline (default ${effectiveMs / 1_000}s); `
-    + '`timeout: 0` for watchers and long jobs. '
+  return `\`async\` defers finite results but keeps the deadline (default ${effectiveMs / 1_000}s)`
+    + (hardLimitMs(cfg) === undefined ? '; `timeout: 0` for watchers and long jobs. ' : '. ')
+}
+
+/** `timeout` 参数的说明：设了「最大超时」时写出数值和超出后的结果，没设时才说 0 能取消时限。 */
+export function timeoutParameterDescription(cfg: RuntimeConfig): string {
+  const limitMs = hardLimitMs(cfg)
+  if (limitMs === undefined) return 'Timeout in seconds. Use 0 for no time limit.'
+  const seconds = limitMs / 1_000
+  return `Timeout in seconds. The maximum is ${seconds}. Larger values and 0 are treated as ${seconds}.`
+}
+
+/** `async` 参数的说明：设了「最大超时」后 0 不再能取消时限，那半句就不写。 */
+export function asyncParameterDescription(cfg: RuntimeConfig): string {
+  return 'Run the command as a background job and return its job id immediately (collect with job_output, stop with job_kill). The deadline still applies to background jobs'
+    + (hardLimitMs(cfg) === undefined ? '; pass timeout: 0 to disable it for watchers and long-running jobs.' : '.')
 }
 
 /**
@@ -99,6 +117,7 @@ export function bashToolDescription(cfg: RuntimeConfig): string {
     + COMMAND_STYLE
     + TAIL
     + CHILD_JOBS
+    + NOTIFY
     + (facts.explicitAsync ? explicitAsyncGuidance(cfg) : '')
     + (facts.autoBackground ? autoBackgroundGuidance(cfg) : '')
 }

@@ -7,7 +7,7 @@ import { Context, type Fiber } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjection from '@deepseek-ai/dsh-session-projection'
@@ -29,9 +29,18 @@ export interface CallResult {
   isError: boolean
 }
 
+/** Messages waiting for the agent, as the host's inbox keeps them. */
+export interface Mailbox {
+  status: Agent['status']
+  waiting: Array<{ message: UserMessage; wakes: boolean }>
+  /** What the next model step would read; empties the mailbox. */
+  take: () => string[]
+}
+
 /** One agent session: its own persistent shell and working directory. */
 export interface Conversation {
   agent: Agent
+  mail: Mailbox
   call: (tool: string, args: Record<string, unknown>) => Promise<CallResult>
   /** Several calls of one model step; the host decides which of them may overlap. */
   callTogether: (...calls: Array<[tool: string, args: Record<string, unknown>]>) => Promise<CallResult[]>
@@ -70,7 +79,26 @@ export async function mountPlugin(config: Config = {}): Promise<PluginHost> {
     fibers.push(scope)
     const id = SessionId(`spec-${++nextId}`)
     const header = { version: 0, id, createdAt: 0, ...cwd !== undefined ? { cwd } : {} }
-    const agent = { id, ctx: scope.ctx, inject: () => {}, session: { id, header } } as unknown as Agent
+    const mail: Mailbox = {
+      status: 'running',
+      waiting: [],
+      take: () => mail.waiting.splice(0).map(({ message }) => message.content.map(block => block.type === 'text' ? block.text : '').join('')),
+    }
+    const agent = {
+      id,
+      ctx: scope.ctx,
+      session: { id, header },
+      get status() { return mail.status },
+      inject: (message: UserMessage) => { mail.waiting.push({ message, wakes: false }) },
+      followup: (message: UserMessage) => { mail.waiting.push({ message, wakes: true }) },
+      inbox: {
+        replace: (messageId: string, message: UserMessage) => {
+          const place = mail.waiting.find(({ message }) => message.id === messageId)
+          if (place !== undefined) place.message = message
+          return place !== undefined
+        },
+      },
+    } as unknown as Agent
     ctx.agents.register(agent)
 
     const callTogether: Conversation['callTogether'] = async (...calls) => {
@@ -86,6 +114,7 @@ export async function mountPlugin(config: Config = {}): Promise<PluginHost> {
 
     return {
       agent,
+      mail,
       call,
       callTogether,
       bash: (command, args = {}) => call('bash', { command, ...args }),

@@ -15,6 +15,7 @@ import type { RuntimeConfig } from '../../config/settings.ts'
 import { TailBuffer } from '../omp/session/streaming-output.ts'
 import { createWarmShell } from './bash-executor.ts'
 import { childJobsNotice } from './child-jobs.ts'
+import { LineSplitter } from './notify.ts'
 import { runBash, shellOptions, type BashRun } from './run.ts'
 import { timedOutText } from './timeout-meta.ts'
 import { applyConfiguredTruncation } from './truncate.ts'
@@ -65,6 +66,8 @@ export function closeSessionWarmShells(sessionId?: string): void {
 export interface ManagedBashJob {
   /** Hooks handed to `ctx.jobs.start`'s `run()`. */
   hooks: JobHooks
+  /** The caller has stopped waiting: from now on `notify` matches are reported. */
+  handOff: () => void
   /** The run as a tool result, for a caller that waited it out. */
   completion: Promise<BashForegroundOutput>
   /** What the command has printed up to now, cut the way a finished result would be. */
@@ -74,7 +77,7 @@ export interface ManagedBashJob {
 export interface StartBashJobOptions extends Pick<BashRun, 'command' | 'cwd' | 'deadline' | 'env' | 'config' | 'childJobs'> {
   sessionId: string
   /** The registry's producer face: everything appended here is what the model reads. */
-  job: Pick<JobHandle, 'append'>
+  job: Pick<JobHandle, 'id' | 'append'>
 }
 
 /** Start one background job. Cancelling it kills only its own shell. */
@@ -82,6 +85,9 @@ export function startBashJob(options: StartBashJobOptions): ManagedBashJob {
   const { sessionId, job, ...run } = options
   const abortController = new AbortController()
   const preview = new TailBuffer(run.config.outputMaxBytes)
+  const notifier = run.childJobs?.notify?.watch({ id: job.id, command: run.command })
+  const lines = new LineSplitter()
+  let handedOff = false
 
   const execute = async (): Promise<BashForegroundOutput> => {
     // `acquire()` is synchronous, so two parallel jobs can never lease the same shell.
@@ -100,6 +106,10 @@ export function startBashJob(options: StartBashJobOptions): ManagedBashJob {
         onChunk: (chunk) => {
           preview.append(chunk)
           job.append(chunk)
+          if (notifier === undefined) return
+          // Split even what is not reported: a line can begin before the hand-off and end after it.
+          const completed = lines.push(chunk)
+          if (handedOff) notifier.matchLines(completed)
         },
         ...warmShell !== undefined ? { warmShell } : {},
       })
@@ -108,6 +118,7 @@ export function startBashJob(options: StartBashJobOptions): ManagedBashJob {
       if (warmShell !== undefined) void warmShell.abort().catch(() => undefined)
       throw error
     } finally {
+      notifier?.close()
       warmPool?.ensureFilled()
     }
 
@@ -124,12 +135,16 @@ export function startBashJob(options: StartBashJobOptions): ManagedBashJob {
   const completion = execute()
   return {
     hooks: {
-      cancel: () => { abortController.abort() },
+      cancel: () => {
+        notifier?.close()
+        abortController.abort()
+      },
       done: completion.then(jobOutcome, (error: unknown): JobOutcome => ({
         status: 'failed',
         detail: error instanceof Error ? error.message : String(error),
       })),
     },
+    handOff: () => { handedOff = true },
     completion,
     outputSoFar: () => {
       const printed = preview.text()

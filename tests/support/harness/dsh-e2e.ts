@@ -62,7 +62,10 @@ const EXPECTATIONS: ReadonlyArray<{ turn: string; tool: string; expect?: RegExp;
   { turn: '14-bash-child', tool: 'bash', expect: /MOCK_E2E_PARENT_OK[^]*Still running:\n- job bash-/ },
   // The child's own output reaches the model without a call of its own.
   { turn: '15-bash-meanwhile', tool: 'bash', expect: /MOCK_E2E_MEANWHILE_OK/, delivered: /MOCK_E2E_CHILD_42/ },
-  { turn: '16-final', tool: '(final)' },
+  { turn: '16-bash-notify', tool: 'bash', expect: /\[\/READY_\\d\+\/ matches arrive as follow-ups\]/ },
+  // The one line it asked for, while the job is still running; not the line before it.
+  { turn: '17-bash-until-match', tool: 'bash', expect: /MOCK_E2E_UNTIL_OK/, delivered: /is still running\. Its output matched [^:]*:\\nMOCK_E2E_READY_42\\n/ },
+  { turn: '18-final', tool: '(final)' },
 ]
 
 interface ChatBody {

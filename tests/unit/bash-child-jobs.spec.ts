@@ -31,7 +31,7 @@ afterEach(async () => {
 
 describe('a child that outlives the call', () => {
   it('is named in the result, and what it prints later can be read', async () => {
-    const { conversation, ended } = await start()
+    const { conversation, ended } = await start({ maxTimeoutMs: 0 })
     const result = await conversation.bash('(sleep 0.4; echo 迟到 LATE; exit 3) & echo now')
     expect(result.text).toMatch(/^now\n\n(?:\[took .*\]\n)?Still running:\n- job bash-\w+ — .*LATE.*; no deadline\nResults arrive as follow-ups\. Killed at session end\.$/)
     const [id] = jobIds(result.text)
@@ -105,6 +105,76 @@ describe('stopping', () => {
     await conversation.call('job_kill', { job_id: killed })
     expect((await conversation.bash('echo next')).text).toContain('next')
     expect((await ended(kept!)).text).toBe('kept\n')
+  })
+})
+
+describe('time limit', () => {
+  /** Leaves a child with one of its own, and prints nothing that ends the call early. */
+  const NESTED = '( (while :; do echo t >> inner; sleep 0.1; done) & while :; do echo t >> outer; sleep 0.1; done ) > /dev/null 2>&1 & echo now'
+  const size = (cwd: string, file: string): number => fs.existsSync(path.join(cwd, file)) ? fs.readFileSync(path.join(cwd, file), 'utf8').length : 0
+  const UNLIMITED = { autoBackgroundMs: 90_000, maxTimeoutMs: 0 }
+  const LIMITED = { ...UNLIMITED, maxTimeoutMs: 2_000 }
+
+  it.each<[label: string, config: typeof UNLIMITED, args: { timeout?: number; async?: boolean }]>([
+    ['the `timeout` of the call', UNLIMITED, { timeout: 2 }],
+    ['the hard limit, `timeout` omitted', LIMITED, {}],
+    ['the hard limit, `timeout: 0`', LIMITED, { timeout: 0 }],
+    ['the hard limit, a longer `timeout`', LIMITED, { timeout: 30 }],
+    ['the hard limit, in the persistent shell', { ...LIMITED, autoBackgroundMs: 0 }, {}],
+    ['the hard limit, started in the background', LIMITED, { async: true }],
+  ])('is %s, and ends the whole tree', async (_label, config, args) => {
+    const { conversation, cwd, ended } = await start(config)
+    const began = Date.now()
+    const started = await conversation.bash(NESTED, args)
+    const text = args.async === true ? await conversation.jobOutput(started) : started.text
+    expect(text).toMatch(/; deadline in (?:1\.\d|2\.0)s\n/)
+    const [id] = jobIds(text)
+    expect(await ended(id!)).toMatchObject({ status: 'failed', detail: 'Command timed out after 2 seconds' })
+    expect(Date.now() - began).toBeGreaterThan(1_800)
+    expect(Date.now() - began).toBeLessThan(6_000)
+    await sleep(300)
+    const after = [size(cwd, 'outer'), size(cwd, 'inner')]
+    expect(Math.min(...after)).toBeGreaterThan(3)
+    await sleep(500)
+    expect([size(cwd, 'outer'), size(cwd, 'inner')]).toEqual(after)
+  })
+
+  it.each([[{}], [{ timeout: 0 }]])('there is none without a hard limit: %j', async (args) => {
+    const { conversation, cwd, live } = await start(UNLIMITED)
+    expect((await conversation.bash(NESTED, args)).text).toContain('; no deadline')
+    await sleep(2_500)
+    expect(live()).toHaveLength(1)
+    const before = size(cwd, 'inner')
+    await expect.poll(() => size(cwd, 'inner')).toBeGreaterThan(before)
+  })
+
+  it('is handed on to what an ended child leaves running', async () => {
+    const { conversation, ended } = await start(LIMITED)
+    const [outer] = jobIds((await conversation.bash('( sleep 30 & sleep 0.3; echo outer ) & echo now')).text)
+    const { text } = await ended(outer!)
+    expect(text).toMatch(/; deadline in 1\.\d+s\n/)
+    expect((await ended(jobIds(text)[0]!)).detail).toBe('Command timed out after 2 seconds')
+  })
+
+  it('stops a command that hits it together with its children', async () => {
+    const { conversation, cwd } = await start({ ...LIMITED, autoBackgroundMs: 0 })
+    const { text } = await conversation.bash(`${NESTED}; sleep 30`, { timeout: 0 })
+    expect(text).toContain('[Command timed out after 2 seconds]')
+    await sleep(1_500)
+    const after = size(cwd, 'inner')
+    await sleep(500)
+    expect(size(cwd, 'inner')).toBe(after)
+  })
+
+  it('holds for a child the host refused as a job', async () => {
+    const { conversation, cwd } = await start(LIMITED)
+    const { text } = await conversation.bash('for i in $(seq 1 14); do (while :; do echo t >> "t$i"; sleep 0.2; done) & done; echo now')
+    expect(text).toMatch(/- no job id — .*; deadline in/)
+    await sleep(4_000)
+    const sizes = () => Array.from({ length: 14 }, (_, i) => size(cwd, `t${i + 1}`))
+    const after = sizes()
+    await sleep(600)
+    expect(sizes()).toEqual(after)
   })
 })
 

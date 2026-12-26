@@ -14,6 +14,8 @@ export interface BashToolArgs {
   cwd?: string
   /** Explicit background execution (OMP `async`). */
   async?: boolean
+  /** Regex for output lines to report while a background job runs (OMP `notify`). */
+  notify?: string
 }
 
 /** Minimizer facts surfaced with a foreground result. */
@@ -46,6 +48,8 @@ export interface BackgroundChild {
   jobId?: string
   command: string
   pid?: number
+  /** Time it has left before it is stopped; absent when it may run on. */
+  deadlineMs?: number
 }
 
 /** Foreground completion of one bash call. */

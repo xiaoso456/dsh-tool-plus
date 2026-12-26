@@ -11,7 +11,7 @@
 
 import { test } from '@e2e-dev/web'
 import { expect } from 'e2e'
-import { expectNoPageErrors, openReady, sendPrompt, toolTextOf, waitForModelRequest } from './support/dsh-web'
+import { expectNoPageErrors, openReady, sendPrompt, toolTextOf, userTextOf, waitForModelRequest } from './support/dsh-web'
 
 test('工具失败会被如实交回，会话也不会被打断', { tags: ['smoke'] }, async ({ app, screen, browser }) => {
   /**
@@ -68,7 +68,32 @@ test('read 一张真图会走图像路径，而不是降级成一段元数据', 
   expect(text).toContain('original 16x16')
   expect(text).toContain('image/webp')
   expect(text).toContain('sha256:')
+
+  // 扫描版 PDF：文字读不全时给出的写法，照着读就是那一页的图。
+  expect(text).toContain('`doc.pdf:page1.png`')
+  expect(text).toMatch(/e2e\/fixtures\/scan\.pdf:page2\.png[^]*675x874 px[^]*sha256:/u)
   await expectNoPageErrors(browser)
 
   await app.screenshot('image-path')
+})
+
+test('空闲的会话会被 notify 匹配到的那一行叫醒', { tags: ['smoke'] }, async ({ app, screen, browser }) => {
+  // 剧本先收尾、让会话停下；后面的轮次没有人再发消息，只有被叫醒才走得到。
+  const nonce = `E2E-NOTIFY-${String(Date.now())}`
+  const { mockUrl } = await openReady(app, screen, browser)
+  await sendPrompt(screen, `${nonce} 端到端验收：等后台命令打印出那一行。`)
+  await expect(screen.getByText('MOCK_E2E_NOTIFY_RESTING', { exact: true })).toBeVisible({ timeout: 60_000 })
+
+  const request = (turn: string) => waitForModelRequest(
+    mockUrl, (row) => row.turn === turn && JSON.stringify(row.body).includes(nonce), 60_000)
+  expect(userTextOf(await request('notify-03-woken')))
+    .toMatch(/Background job bash-\w+ \([^\n]+\) is still running\. Its output matched \/READY_\\d\+\/:\nJOB_READY_42\n/u)
+
+  const last = await request('notify-05-woken')
+  const child = toolTextOf(last).match(/- job (bash-\w+) — [^\n]*; deadline in \d/u)?.[1]
+  expect(child).toBeTruthy()
+  expect(userTextOf(last)).toMatch(new RegExp(`Background job ${String(child)} \\([^\\n]+\\) is still running\\. Its output matched [^\\n]+\\nCHILD_READY_43\\n`, 'u'))
+  await expect(screen.getByText('MOCK_E2E_NOTIFY_FINAL')).toBeVisible({ timeout: 60_000 })
+  await expectNoPageErrors(browser)
+  await app.screenshot('notify-woken')
 })

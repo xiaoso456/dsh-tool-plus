@@ -35,12 +35,13 @@ function formatWallTimeNotice(wallTimeMs: number): string {
  * notice (OMP `#buildBackgroundStartResult`, `formatBackgroundNotice`). "job" is ours:
  * it is what dsh calls the id in its completion notice and in `job_output`'s `job_id`.
  */
-export function renderBackgroundStart(jobId: string, soFar: string, deadline: TimeoutDetails): string {
+export function renderBackgroundStart(jobId: string, soFar: string, deadline: TimeoutDetails, notifyPattern?: string): string {
   const lines: string[] = []
   const output = soFar.trimEnd()
   if (output.length > 0) lines.push(output, '')
-  const clamp = clampNotice(deadline)
-  if (clamp !== undefined) lines.push(clamp, '')
+  const notices = [clampNotice(deadline), notifyPattern === undefined ? undefined : `[/${notifyPattern}/ matches arrive as follow-ups]`]
+    .filter(notice => notice !== undefined)
+  if (notices.length > 0) lines.push(...notices, '')
   const limit = deadline.timeoutSeconds === undefined ? 'no deadline' : `deadline ${deadline.timeoutSeconds}s total`
   lines.push(`[backgrounded as job ${jobId}, ${limit}; result arrives as follow-up; never poll]`)
   return lines.join('\n')

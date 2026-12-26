@@ -175,7 +175,7 @@ const FIELDS = [
   // foreground when it is reached is killed instead of moved to the background.
   { name: 'autoBackgroundMs', kind: 'number', default: 90_000, labelKey: 'autoBackgroundMs', hintKey: 'autoBackgroundMsHint', group: 'timing', tool: 'bash' },
   { name: 'defaultTimeoutMs', kind: 'number', default: 3_600_000, labelKey: 'defaultTimeoutMs', hintKey: 'defaultTimeoutMsHint', group: 'timing', tool: 'bash' },
-  { name: 'maxTimeoutMs', kind: 'number', default: 3_600_000, labelKey: 'maxTimeoutMs', hintKey: 'maxTimeoutMsHint', group: 'timing', tool: 'bash' },
+  { name: 'maxTimeoutMs', kind: 'number', default: 0, labelKey: 'maxTimeoutMs', hintKey: 'maxTimeoutMsHint', group: 'timing', tool: 'bash' },
   { name: 'maxBackgroundJobs', kind: 'number', default: 15, labelKey: 'maxBackgroundJobs', hintKey: 'maxBackgroundJobsHint', group: 'timing', tool: 'bash' },
   // Bash: per-job shell warm pool, in its own group. The switch precedes its
   // gated fields.

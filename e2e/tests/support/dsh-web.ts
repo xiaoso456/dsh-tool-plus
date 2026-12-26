@@ -340,7 +340,9 @@ export const TOOL_SCRIPT: ReadonlyArray<{ turn: string; tool: string; expect?: R
   { turn: '13-read-sqlite', tool: 'read', expect: /\| 42 /u },
   { turn: '14-bash-child', tool: 'bash', expect: /MOCK_E2E_PARENT_OK[^]*Still running:\n- job bash-/u },
   { turn: '15-bash-meanwhile', tool: 'bash', expect: /MOCK_E2E_MEANWHILE_OK/u },
-  { turn: '16-final', tool: '(final)' },
+  { turn: '16-bash-notify', tool: 'bash', expect: /matches arrive as follow-ups/u },
+  { turn: '17-bash-until-match', tool: 'bash', expect: /MOCK_E2E_UNTIL_OK/u },
+  { turn: '18-final', tool: '(final)' },
 ]
 
 /**

@@ -12,7 +12,7 @@ export type PromptAdaptation = readonly [upstream: string, replacement: string]
 
 export interface OmpPromptOptions {
   /** Template variables; missing ones are falsy, which drops upstream's sections about tools DSH lacks. */
-  vars?: Record<string, boolean | string>
+  vars?: Record<string, unknown>
   adapt?: readonly PromptAdaptation[]
 }
 

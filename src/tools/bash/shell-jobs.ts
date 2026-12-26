@@ -43,8 +43,10 @@ export interface ShellJob {
   readonly settled: Promise<ShellJobSettlement>
   /** Everything it printed from `offset` on. Offsets must be passed back as they were returned. */
   read(offset: number): ShellJobOutput
-  /** Ask the whole process tree to stop. */
-  cancel(): void
+  /** Get every line it completes from now on, until `deliver` returns false or the job is released. */
+  watchLines(deliver: (lines: readonly string[]) => boolean): void
+  /** Ask the whole process tree to stop; false when it had ended already. */
+  cancel(): boolean
   /** Stop tracking it. A live one keeps running. */
   release(): void
 }
@@ -54,6 +56,8 @@ interface Observer {
   waiting: Map<number, (event: ShellJobEvent) => void>
   /** A child can end before the run's own result names it. */
   early: Map<number, ShellJobEvent>
+  /** Told how many lines a watched child has completed. */
+  watching: Map<number, (completed: number) => void>
 }
 
 const observers = new WeakMap<Shell, Observer>()
@@ -61,7 +65,7 @@ const observers = new WeakMap<Shell, Observer>()
 /** Listen for the children of `shell`. Call before a run that sets `observeJobs`. */
 export function observeShellJobs(shell: Shell): void {
   if (observers.has(shell)) return
-  const observer: Observer = { waiting: new Map(), early: new Map() }
+  const observer: Observer = { waiting: new Map(), early: new Map(), watching: new Map() }
   observers.set(shell, observer)
   // The callback must not hold the shell: dropping the last reference to one is what ends its processes.
   shell.onJobEvent((error, event) => {
@@ -69,7 +73,10 @@ export function observeShellJobs(shell: Shell): void {
       runtimeLogger().warn('shell job event failed', { error: error.message })
       return
     }
-    if (event.kind !== 'settled') return
+    if (event.kind === 'output') {
+      if (event.stream === OWN_OUTPUT && event.lines !== undefined) observer.watching.get(event.token)?.(event.lines)
+      return
+    }
     const deliver = observer.waiting.get(event.token)
     if (deliver === undefined) observer.early.set(event.token, event)
     else deliver(event)
@@ -93,6 +100,43 @@ async function lastOutput(shell: Shell, token: number): Promise<void> {
   while (shell.jobStreams(token)?.list().find(({ id }) => id === OWN_OUTPUT)?.open === true && Date.now() < deadline) {
     await sleep(LAST_OUTPUT_POLL_MS)
   }
+}
+
+/** Lines fetched from the engine at a time. */
+const LINES_PER_READ = 128
+
+/** Announce lines by number and read them in order; a line is complete before the engine counts it. */
+function watchLines(shell: Shell, observer: Observer, token: number, deliver: (lines: readonly string[]) => boolean): void {
+  let next = (shell.jobStreams(token)?.list().find(({ id }) => id === OWN_OUTPUT)?.lines ?? 0) + 1
+  let completed = 0
+  let reading = false
+  const stop = (): void => {
+    observer.watching.delete(token)
+    shell.watchJobOutput(token, false)
+  }
+  const read = async (): Promise<void> => {
+    if (reading) return
+    reading = true
+    try {
+      while (next <= completed && observer.watching.has(token)) {
+        const page = await shell.jobStreams(token)?.readLines(OWN_OUTPUT, { from: next, max: LINES_PER_READ })
+        if (page === null || page === undefined || page.lines.length === 0) return
+        next = page.from + page.lines.length
+        // A progress bar redraws its line; the last state is what a terminal would show.
+        const lines = page.lines.map(line => sanitizeText(line.replace(/\r$/, '').replace(/^.*\r/s, '')))
+        if (page.binary || !deliver(lines)) stop()
+      }
+    } catch (error) {
+      runtimeLogger().warn('bash: reading lines of a background child failed', { error: String(error) })
+    } finally {
+      reading = false
+    }
+  }
+  observer.watching.set(token, (lines) => {
+    completed = Math.max(completed, lines)
+    void read()
+  })
+  shell.watchJobOutput(token, true)
 }
 
 function trackShellJob(shell: Shell, observer: Observer, { token, command, pid }: ShellJobInfo): ShellJob {
@@ -123,9 +167,11 @@ function trackShellJob(shell: Shell, observer: Observer, { token, command, pid }
       const text = decoder.write(chunk.data) + (chunk.open ? '' : decoder.end())
       return { text: sanitizeText(text), nextOffset: chunk.end, lossy: chunk.start > offset }
     },
-    cancel: () => { shell.cancelJob(token) },
+    watchLines: (deliver) => { watchLines(shell, observer, token, deliver) },
+    cancel: () => shell.cancelJob(token),
     release: () => {
       observer.waiting.delete(token)
+      observer.watching.delete(token)
       shell.releaseJob(token)
     },
   }

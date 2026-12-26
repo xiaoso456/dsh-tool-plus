@@ -22,7 +22,7 @@ describe('registration', () => {
     const { ctx } = await pluginHost(PERSISTENT)
     for (const name of ['bash', 'read', 'write', 'edit', 'grep', 'glob']) expect(ctx.tools.get(name), name).toBeDefined()
     const { properties, required } = ctx.tools.get('bash')!.parameters as unknown as { properties: object; required?: string[] }
-    expect(Object.keys(properties).sort()).toEqual(['async', 'command', 'cwd', 'description', 'timeout'])
+    expect(Object.keys(properties).sort()).toEqual(['async', 'command', 'cwd', 'description', 'notify', 'timeout'])
     expect(required).toEqual(['command'])
   })
 
@@ -100,7 +100,7 @@ describe('background jobs', () => {
   })
 
   it('a call that outlives the window becomes one', async () => {
-    const { ctx, conversation } = await pluginHost(NARROW)
+    const { ctx, conversation } = await pluginHost({ ...NARROW, maxTimeoutMs: 0 })
     const { bash, call, jobOutput } = conversation()
     let value: unknown
     ctx.on('tools/execute', async (_exec, next) => {

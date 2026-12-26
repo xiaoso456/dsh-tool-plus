@@ -45,6 +45,7 @@ export interface BashRun {
 export async function runBash(run: BashRun): Promise<BashForegroundOutput> {
   const { config, deadline } = run
   const startedAt = performance.now()
+  const launchedAt = Date.now()
   const result = await executeBash(run.command, {
     ...shellOptions(config),
     cwd: run.cwd,
@@ -61,7 +62,11 @@ export async function runBash(run: BashRun): Promise<BashForegroundOutput> {
     ...run.warmShell !== undefined ? { warmShell: run.warmShell } : {},
     observeJobs: run.childJobs !== undefined,
   })
-  const backgroundJobs = run.childJobs === undefined ? [] : registerChildJobs(run.childJobs, result.jobs ?? [])
+  const backgroundJobs = run.childJobs === undefined ? [] : registerChildJobs({
+    ...run.childJobs,
+    startedAt: launchedAt,
+    ...deadline.childrenMs === undefined ? {} : { deadlineAt: launchedAt + deadline.childrenMs },
+  }, result.jobs ?? [])
   const timedOut = result.timedOut === true
   return {
     kind: 'foreground',

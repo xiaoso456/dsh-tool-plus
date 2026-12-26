@@ -49,20 +49,38 @@ const FOREGROUND = { autoBackgroundMs: 0 }
 const WINDOWED = { autoBackgroundMs: 60_000 }
 
 describe('deadline', () => {
-  const limits = { defaultTimeoutMs: 300_000, maxTimeoutMs: 600_000 }
+  const HOUR = 3_600_000
 
-  it.each([
-    [undefined, 300_000, 'omitted: the default'],
-    [0, 0, 'zero: none'],
-    [12, 12_000, 'seconds'],
-    [0.0001, 1_000, 'tiny: the floor, never "none"'],
-    [9_999, 600_000, 'too long: the cap'],
-  ])('%s → %i ms (%s)', (seconds, effectiveMs) => {
-    expect(resolveDeadline(seconds, limits).effectiveMs).toBe(effectiveMs)
+  it.each<[label: string, limitMs: number, seconds: number | undefined, commandMs: number, childrenMs: number | undefined]>([
+    ['no limit, omitted: the default, children free', 0, undefined, 300_000, undefined],
+    ['no limit, zero: none', 0, 0, 0, undefined],
+    ['no limit, seconds: children too', 0, 12, 12_000, 12_000],
+    ['no limit, tiny: the floor, never "none"', 0, 0.0001, 1_000, 1_000],
+    ['no limit, over an hour', 0, 7_200, 2 * HOUR, 2 * HOUR],
+    ['limit above the default, omitted', 600_000, undefined, 300_000, 600_000],
+    ['limit below the default, omitted', 2_000, undefined, 2_000, 2_000],
+    ['limit, zero', 2_000, 0, 2_000, 2_000],
+    ['limit, shorter', 2_000, 1, 1_000, 1_000],
+    ['limit, longer', 2_000, 60, 2_000, 2_000],
+    ['limit over an hour', 2 * HOUR, 9_999, 2 * HOUR, 2 * HOUR],
+    ['limit below the floor', 10, 60, 1_000, 1_000],
+  ])('%s', (_label, maxTimeoutMs, seconds, commandMs, childrenMs) => {
+    const deadline = resolveDeadline(seconds, { defaultTimeoutMs: 300_000, maxTimeoutMs })
+    expect([deadline.effectiveMs, deadline.childrenMs]).toEqual([commandMs, childrenMs])
   })
 
-  it('a cap below the floor still leaves the floor', () => {
-    expect(resolveDeadline(60, { ...limits, maxTimeoutMs: 10 }).effectiveMs).toBe(1_000)
+  it('a default over an hour holds in full', () => {
+    expect(resolveDeadline(undefined, { defaultTimeoutMs: 2 * HOUR, maxTimeoutMs: 0 }).effectiveMs).toBe(2 * HOUR)
+  })
+
+  it.each([
+    ['limit', 0, { defaultTimeoutMs: 0, maxTimeoutMs: 1e13 }],
+    ['default', undefined, { defaultTimeoutMs: 1e13, maxTimeoutMs: 0 }],
+    ['timeout', 1e10, { defaultTimeoutMs: 0, maxTimeoutMs: 0 }],
+  ])('a %s no timer can hold does not stop the command at once', (_label, seconds, limits) => {
+    const { effectiveMs } = resolveDeadline(seconds, limits)
+    expect(effectiveMs).toBeGreaterThan(20 * 24 * HOUR)
+    expect(effectiveMs + 60_000).toBeLessThan(2 ** 31)
   })
 
   it.each([
@@ -75,8 +93,11 @@ describe('deadline', () => {
     const { text } = await conversation.bash('echo hi', { timeout: 60, ...args })
     expect(runs[0]).toMatchObject({ command: 'echo hi', timeout: 5_000 })
     expect(text.match(/\[Timeout clamped to 5s \(requested 60s\)\.\]/g)).toHaveLength(1)
-    await conversation.bash('echo hi', { timeout: 0, ...args })
-    expect(runs[1]!.timeout).toBe(0)
+    expect((await conversation.bash('echo hi', { timeout: 0, ...args })).text).toContain('[Timeout clamped to 5s (requested 0s).]')
+    expect(runs[1]!.timeout).toBe(5_000)
+    // The default is no request, so cutting it down is nothing to report.
+    expect((await conversation.bash('echo hi', args)).text).not.toContain('clamped')
+    expect(runs[2]!.timeout).toBe(5_000)
   })
 })
 
@@ -252,7 +273,20 @@ describe('description', () => {
 
   it('names the deadline that applies when `timeout` is omitted', () => {
     expect(describe_({ maxTimeoutMs: 60_000 })).toContain('(default 60s)')
-    expect(describe_({ defaultTimeoutMs: 0 })).toContain('No deadline applies by default')
+    expect(describe_({ defaultTimeoutMs: 0, maxTimeoutMs: 0 })).toContain('No deadline applies by default')
+  })
+
+  it.each<[label: string, maxTimeoutMs: number, seconds: string | undefined]>([
+    ['no limit: 0 removes the deadline', 0, undefined],
+    ['ten minutes', 600_000, '600'],
+    ['below the floor: what really applies', 10, '1'],
+  ])('tells the model what a `timeout` can do: %s', async (_label, maxTimeoutMs, seconds) => {
+    const host = await pluginHost({ maxTimeoutMs })
+    const tool = host.ctx.tools.get('bash', host.conversation().agent)!
+    const { timeout, async: background } = (tool.parameters as { properties: Record<'timeout' | 'async', { description: string }> }).properties
+    const zeroRemovesIt = [/no time limit/.test(timeout.description), /timeout: 0/.test(background.description), /timeout: 0/.test(tool.description)]
+    expect(zeroRemovesIt).toEqual(Array(3).fill(seconds === undefined))
+    expect(timeout.description.match(/\d+(?=\.)/g)?.at(-1)).toBe(seconds)
   })
 
   it('does not mention `async` when the schema has no such parameter', () => {

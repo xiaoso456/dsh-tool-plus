@@ -26,13 +26,15 @@ import { closeSessionWarmShells, startBashJob, type ManagedBashJob } from '../ba
 import { closeSessionShells } from '../bash-executor.ts'
 import { checkBashInterception, DEFAULT_BASH_INTERCEPTOR_RULES } from '../bash-interceptor.ts'
 import { extractCdWorkdir } from '../cd-workdir.ts'
-import { bashToolDescription } from '../description.ts'
+import { asyncParameterDescription, bashToolDescription, timeoutParameterDescription } from '../description.ts'
 import { runtimeLogger } from '../../shared/logger.ts'
+import { openNotifyChannel } from '../notify-messages.ts'
+import { CallNotify } from '../notify.ts'
 import { isBackgroundStart, parseExitStatus, renderBackgroundStart, renderBashResult } from '../render.ts'
 import { runBash } from '../run.ts'
 import { cleanupSnapshots } from '../shell-snapshot.ts'
 import { resolveDeadline, timeoutDetails } from '../timeout-meta.ts'
-import type { BashBackgroundOutput, BashForegroundOutput, BashToolArgs, CollectedOutput } from '../types.ts'
+import type { BashBackgroundOutput, BashForegroundOutput, BashToolArgs } from '../types.ts'
 
 const ANONYMOUS_SESSION = 'anonymous'
 
@@ -145,15 +147,17 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         ...(cfg.bashDescriptionRequired ? { required: true } : {}),
         description: `${cfg.bashDescriptionRequired ? 'One-line' : 'Optional one-line'} description of what this command does in active voice, 5-10 words (shown in the UI). Examples: "ls" → "List files in current directory"; "git status" → "Show working tree status"; "npm install" → "Install package dependencies".`,
       },
-      timeout: { type: 'number', description: 'Timeout in seconds; 0 disables the command deadline; nonzero values are clamped to the configured range.' },
+      timeout: { type: 'number', description: timeoutParameterDescription(cfg) },
       cwd: { type: 'string', description: 'Working directory for this command. Defaults to the session workspace; a relative path is resolved against the session cwd.' },
-      ...cfg.enableRunInBackground ? { async: { type: 'boolean' as const, description: 'Run the command as a background job and return its job id immediately (collect with job_output, stop with job_kill). The deadline still applies to background jobs; pass timeout: 0 to disable it for watchers and long-running jobs.' } } : {},
+      ...cfg.enableRunInBackground ? { async: { type: 'boolean' as const, description: asyncParameterDescription(cfg) } } : {},
+      // Upstream gives it no description of its own; the tool description says what it does.
+      notify: { type: 'string' },
     },
     output: {
       schema: {
         oneOf: [
           { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'background' }, jobId: { type: 'string', required: true }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true } } } } },
-          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, backgroundJobs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { jobId: { type: 'string' }, command: { type: 'string', required: true }, pid: { type: 'integer' } } } }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
+          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, backgroundJobs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { jobId: { type: 'string' }, command: { type: 'string', required: true }, pid: { type: 'integer' }, deadlineMs: { type: 'number' } } } }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
         ],
       },
       render: (_args, value) => [{ type: 'text', text: value.kind === 'background' ? value.output.text : renderBashResult(value) }],
@@ -215,6 +219,15 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         return live < liveCfg.maxBackgroundJobs
       }
 
+      const pattern = args.notify?.trim() || undefined
+      let notify: CallNotify | undefined
+      if (pattern !== undefined) {
+        if (jobs === undefined || owner === undefined) throw new Error('notify is unavailable in this session.')
+        // Compiled before anything runs: a bad regex fails the call instead of a job that never reports.
+        notify = new CallNotify(pattern, deadline.effectiveMs !== 0,
+          source => openNotifyChannel(() => ctx.get('agents')?.get(owner), source))
+      }
+
       const jobOwnership = {
         ...owner !== undefined ? { owner } : {},
         ...Number.isSafeInteger(liveCfg.outputMaxBytes) && liveCfg.outputMaxBytes > 0
@@ -223,16 +236,20 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       }
       const run = {
         command, cwd: commandCwd, deadline, env, config: liveCfg,
-        ...jobs === undefined ? {} : { childJobs: { jobs, spec: jobOwnership } },
+        ...jobs === undefined ? {} : { childJobs: { jobs, spec: jobOwnership, ...notify === undefined ? {} : { notify } } },
       }
 
       const startManagedJob = (job: JobHandle): ManagedBashJob => startBashJob({ ...run, sessionId, job })
 
-      const handedOff = (jobId: string, soFar: Pick<CollectedOutput, 'text' | 'truncated'>): BashBackgroundOutput => ({
-        kind: 'background',
-        jobId,
-        output: { ...soFar, text: renderBackgroundStart(jobId, soFar.text, timeoutDetails(deadline)) },
-      })
+      const handOff = (jobId: string, managed: ManagedBashJob): BashBackgroundOutput => {
+        managed.handOff()
+        const soFar = managed.outputSoFar()
+        return {
+          kind: 'background',
+          jobId,
+          output: { ...soFar, text: renderBackgroundStart(jobId, soFar.text, timeoutDetails(deadline), notify?.pattern) },
+        }
+      }
 
       const jobSpec = (start: (job: JobHandle) => JobHooks): JobSpec =>
         ({ ...jobOwnership, kind: 'bash' as const, label: command, run: start })
@@ -255,8 +272,12 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
           throw new Error(`background jobs at capacity (maxBackgroundJobs: ${liveCfg.maxBackgroundJobs})`)
         }
         if (exec.signal.aborted) throw abortError()
-        const id = jobs.start(jobSpec((job) => startManagedJob(job).hooks))
-        return handedOff(id, { text: '', truncated: false })
+        let managed: ManagedBashJob
+        const id = jobs.start(jobSpec((job) => {
+          managed = startManagedJob(job)
+          return managed.hooks
+        }))
+        return handOff(id, managed!)
       }
 
       if (liveCfg.autoBackgroundMs > 0 && jobs !== undefined && backgroundSlotsAvailable() && !exec.signal.aborted) {
@@ -281,7 +302,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
           await jobs.wait(id, Math.max(1_000, deadline.effectiveMs), owner)
           throw abortError()
         }
-        if (!settled) return handedOff(id, managed!.outputSoFar())
+        if (!settled) return handOff(id, managed!)
         const value = await managed!.completion
         jobs.remove(id, owner)
         if (value.workingDir !== undefined) state.cwd = value.workingDir

@@ -14,7 +14,7 @@ import { test } from '@e2e-dev/web'
 import { expect, type Screen } from 'e2e'
 import { zh } from '../../src/client/locales.ts'
 import { TOOL_PLUS_FIELDS } from '../../src/config/fields.ts'
-import { expectNoPageErrors, openReady, openSettings, sendPrompt, toolNamesOf, waitForMainTurnRequest } from './support/dsh-web'
+import { expectNoPageErrors, newSession, openReady, openSettings, sendPrompt, toolNamesOf, waitForMainTurnRequest, waitForModelRequest } from './support/dsh-web'
 
 /** 开关的无障碍名（`src/client/locales.ts` 的 `astGrepEnabled`）。 */
 const AST_GREP_TOGGLE = '启用 ast_grep'
@@ -128,6 +128,54 @@ test('设置页关掉 ast_grep 会当轮改变会话工具面', async ({ app, sc
   expect(await ask('back')).toContain('ast_grep')
   await expectNoPageErrors(browser)
   await app.screenshot('restored')
+})
+
+test('「最大超时」存下后，模型看到的说明和命令的时限都跟着变', async ({ app, screen, browser }) => {
+  const { mockUrl } = await openReady(app, screen, browser)
+  const field = screen.getByRole('textbox', zh.maxTimeoutMs)
+
+  const setLimit = async (value: string): Promise<string> => {
+    await openSettings(screen)
+    await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+    await screen.getByRole('tab', { name: zh.tabBash, exact: true }).tap()
+    await screen.getByRole('tab', { name: zh.cmdSubtabBehavior, exact: true }).tap()
+    const before = await field.inputValue()
+    await field.fill(value)
+    await app.screenshot(`max-timeout-${value}`)
+    await saveAndClose(screen)
+    return before
+  }
+  /** 新会话里跑同一条要跑五秒、写了 60 秒超时的命令，等到 `outcome` 送达模型。 */
+  const run = async (outcome: string): Promise<{ timeout: string; seen: string }> => {
+    const marker = `E2E-LIMIT-${String(Date.now())}`
+    await newSession(screen)
+    await sendPrompt(screen, marker)
+    const row = await waitForModelRequest(mockUrl, candidate => {
+      const seen = JSON.stringify((candidate.body as { messages?: unknown }).messages)
+      return candidate.turn !== '00-title' && seen.includes(marker) && seen.includes(outcome)
+    })
+    const { tools, messages } = row.body as { tools: Array<{ function: { name: string; parameters: { properties: Record<string, { description: string }> } } }>; messages: unknown }
+    return { timeout: tools.find(tool => tool.function.name === 'bash')!.function.parameters.properties.timeout!.description, seen: JSON.stringify(messages) }
+  }
+
+  const expectUnlimited = async (): Promise<void> => {
+    const { timeout, seen } = await run('MOCK_E2E_LIMIT_DONE\\n')
+    expect(timeout).not.toContain('maximum')
+    expect(seen).not.toContain('clamped')
+  }
+
+  await expectUnlimited()
+  const original = await setLimit('3000')
+  try {
+    const limited = await run('timed out after 3 seconds')
+    expect(limited.timeout).toContain('maximum is 3.')
+    expect(limited.seen).toContain('clamped to 3s (requested 60s)')
+    expect(limited.seen).not.toContain('MOCK_E2E_LIMIT_DONE\\n')
+  } finally {
+    await setLimit(original)
+  }
+  await expectUnlimited()
+  await expectNoPageErrors(browser)
 })
 
 /** 「压缩」页平时只有一个开关，打开后才有其余设置，所以按默认状态画页签的用例看不到它们。 */
