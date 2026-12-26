@@ -26,7 +26,16 @@ export interface XMLParserOptions {
 	processEntities?: boolean | { maxTotalExpansions?: number };
 	/** Selects element or attribute properties that must always be arrays. */
 	isArray?: XMLArraySelector;
+	/**
+	 * Namespace URI → the prefix the caller looks its names up by (`""` for none), whatever prefix the
+	 * document binds to it: `<x:worksheet xmlns:x="…/spreadsheetml/2006/main">` is found as `worksheet`.
+	 * Names in any other namespace stay as written.
+	 */
+	namespaces?: ReadonlyMap<string, string>;
 }
+
+/** Prefix → namespace URI bindings in scope; `""` is the default namespace. */
+type NamespaceScope = ReadonlyMap<string, string>;
 
 type XmlObject = Record<string, unknown>;
 
@@ -48,6 +57,7 @@ interface ParserSettings {
 	processEntities: boolean;
 	maxTotalExpansions: number;
 	isArray?: XMLArraySelector;
+	namespaces: ReadonlyMap<string, string>;
 }
 
 /** Parses XML into the object shape used by the document converters. */
@@ -68,6 +78,7 @@ export class XMLParser {
 					? (options.processEntities.maxTotalExpansions ?? 100_000)
 					: 100_000,
 			isArray: options.isArray,
+			namespaces: options.namespaces ?? new Map(),
 		};
 	}
 
@@ -111,7 +122,7 @@ class XmlReader {
 				continue;
 			}
 			if (this.#xml[this.#position] === "<") {
-				const element = this.#readElement("");
+				const element = this.#readElement("", new Map());
 				this.#addValue(document, element.name, element.name, element.value, element.leaf, null);
 				continue;
 			}
@@ -120,10 +131,9 @@ class XmlReader {
 		return document;
 	}
 
-	#readElement(parentPath: string): ParsedElement {
+	#readElement(parentPath: string, inherited: NamespaceScope): ParsedElement {
 		this.#position++;
-		const name = this.#readName();
-		const path = parentPath ? `${parentPath}.${name}` : name;
+		const writtenName = this.#readName();
 		const attributes: [string, string][] = [];
 		let selfClosing = false;
 		while (this.#position < this.#xml.length) {
@@ -153,13 +163,16 @@ class XmlReader {
 			attributes.push([attributeName, value]);
 		}
 
+		const scope = declaredScope(inherited, attributes);
+		const name = this.#canonicalName(writtenName, scope, true);
+		const path = parentPath ? `${parentPath}.${name}` : name;
 		const children: XmlObject = {};
 		let text = "";
 		let hasChildren = false;
 		if (!selfClosing) {
 			while (this.#position < this.#xml.length) {
-				if (this.#xml.startsWith(`</${name}`, this.#position)) {
-					this.#position += name.length + 2;
+				if (this.#xml.startsWith(`</${writtenName}`, this.#position)) {
+					this.#position += writtenName.length + 2;
 					const close = this.#xml.indexOf(">", this.#position);
 					this.#position = close < 0 ? this.#xml.length : close + 1;
 					break;
@@ -186,7 +199,7 @@ class XmlReader {
 					continue;
 				}
 				if (this.#xml[this.#position] === "<") {
-					const child = this.#readElement(path);
+					const child = this.#readElement(path, scope);
 					hasChildren = true;
 					this.#addValue(children, child.name, `${path}.${child.name}`, child.value, child.leaf, null);
 					continue;
@@ -204,13 +217,26 @@ class XmlReader {
 		if (!hasChildren && !hasAttributes) return { name, value: parsedText, leaf: true };
 		if (text !== "") children[this.#settings.textNodeName] = parsedText;
 		if (hasAttributes) {
-			for (const [attributeName, raw] of attributes) {
+			for (const [writtenAttribute, raw] of attributes) {
+				const attributeName = this.#canonicalName(writtenAttribute, scope, false);
 				const key = `${this.#settings.attributeNamePrefix}${attributeName}`;
 				const value = this.#settings.parseAttributeValue ? coerceValue(raw) : raw;
 				this.#addValue(children, key, `${path}.${attributeName}`, value, true, true);
 			}
 		}
 		return { name, value: children, leaf: !hasChildren };
+	}
+
+	/** `name` with the prefix the caller knows its namespace by. */
+	#canonicalName(name: string, scope: NamespaceScope, isElement: boolean): string {
+		const colon = name.indexOf(":");
+		// The default namespace covers elements only: an unprefixed attribute is in none.
+		if (colon < 0 && !isElement) return name;
+		const prefix = colon < 0 ? "" : name.slice(0, colon);
+		const canonical = this.#settings.namespaces.get(scope.get(prefix) ?? "");
+		if (canonical === undefined || canonical === prefix) return name;
+		const local = name.slice(colon + 1);
+		return canonical ? `${canonical}:${local}` : local;
 	}
 
 	#readAttributeValue(): string {
@@ -317,6 +343,13 @@ class XmlReader {
 		const end = this.#xml.indexOf(marker, this.#position + marker.length);
 		this.#position = end < 0 ? this.#xml.length : end + marker.length;
 	}
+}
+
+/** The bindings in scope inside an element with these attributes. */
+function declaredScope(inherited: NamespaceScope, attributes: readonly [string, string][]): NamespaceScope {
+	const declared = attributes.filter(([name]) => name === "xmlns" || name.startsWith("xmlns:"));
+	if (declared.length === 0) return inherited;
+	return new Map([...inherited, ...declared.map(([name, uri]): [string, string] => [name.slice("xmlns:".length), uri])]);
 }
 
 function coerceValue(value: string): unknown {

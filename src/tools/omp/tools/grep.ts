@@ -3,7 +3,7 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { type GrepMatch, GrepOutputMode, type GrepResult, grep } from "@oh-my-pi/pi-natives";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
 import { formatHashlineHeader } from "../edit/hashline-format.ts";
 import { recordFileSnapshot, recordSeenLinesFromBody } from "../../omp/edit/file-snapshot-store.ts";
 import { DEFAULT_MAX_COLUMN, type TruncationResult, truncateHead } from "../../omp/session/streaming-output.ts";
@@ -12,7 +12,7 @@ import type { ToolSession } from "../../omp/sdk.ts";
 import { materializeUrlTarget } from "./fetch";
 import { isRawSelector } from "../../omp/tools/read-selector.ts";
 import { createFileRecorder, formatResultPath } from "./file-recorder";
-import { exclusionsForRoot, splitExclusions } from "./grep-exclusions.ts";
+import { exclusionsForRoot, splitExclusions } from "./search-exclusions.ts";
 import { formatGroupedFiles } from "../../omp/tools/grouped-file-output.ts";
 import { formatMatchLine } from "./match-line-format";
 import type { OutputMeta } from "../../omp/tools/output-meta.ts";
@@ -457,6 +457,7 @@ export class GrepTool {
 						let limitReached = false;
 						let totalMatches = 0;
 						let filesSearched = 0;
+						let literalFallback: string | undefined;
 						const targets = exactFilePaths
 							? exactFilePaths.map(filePath => ({
 									basePath: filePath,
@@ -472,6 +473,7 @@ export class GrepTool {
 								recursive: target.bareGlob,
 								exclude: exclusionsForRoot(exclusions, this.session.cwd, target.basePath),
 							});
+							literalFallback ??= targetResult.literalFallback;
 							skippedOversizedCount += targetResult.skippedOversized ?? 0;
 							for (const file of targetResult.binaryMatches ?? []) binaryMatches.push(matchAbsolutePath(file, target.basePath));
 							limitReached = limitReached || Boolean(targetResult.limitReached);
@@ -498,6 +500,7 @@ export class GrepTool {
 							filesWithMatches: new Set(matches.map(match => match.path)).size,
 							filesSearched: exactFilePaths ? exactFilePaths.length : filesSearched,
 							limitReached,
+							literalFallback,
 						};
 					} else {
 						result = await grep({
@@ -546,11 +549,10 @@ export class GrepTool {
 						});
 					}
 					result = {
+						...result,
 						matches: filteredMatches,
 						totalMatches: filteredMatches.length,
 						filesWithMatches: new Set(filteredMatches.map(match => match.path)).size,
-						filesSearched: result.filesSearched,
-						limitReached: result.limitReached,
 					};
 				}
 				if (archiveDisplayMap.size > 0) {
@@ -639,8 +641,11 @@ export class GrepTool {
 				const missingPathsForNote = missingPaths.filter(p => !archiveUnreadablePaths.has(p));
 				const missingPathsNote =
 					missingPathsForNote.length > 0 ? `Skipped missing paths: ${missingPathsForNote.join(", ")}` : undefined;
+				const literalFallbackNote = result.literalFallback
+					? `[Invalid regex (${sanitizeText(result.literalFallback)}); searched as literal text]`
+					: undefined;
 				const warningNote =
-					[missingPathsNote, archiveNote, oversizedScanNote, binaryNote]
+					[literalFallbackNote, missingPathsNote, archiveNote, oversizedScanNote, binaryNote]
 						.filter((s): s is string => Boolean(s))
 						.join("\n") || undefined;
 				if (selectedMatches.length === 0) {

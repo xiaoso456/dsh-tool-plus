@@ -8,6 +8,7 @@ import type { ToolSession } from "../../omp/sdk.ts";
 import { applyListLimit } from "../../omp/tools/list-limit.ts";
 import { type OutputMeta } from "../../omp/tools/output-meta.ts";
 import { expandDelimitedPathEntries, formatPathNotFound, formatPathRelativeToCwd, normalizePathLikeInput, parseFindPattern, partitionExistingPaths, resolveExplicitFindPatterns, resolveToCwd, toPathList } from "../../omp/tools/path-utils.ts";
+import { exclusionsForRoot, splitExclusions } from "./search-exclusions.ts";
 import { ToolAbortError, ToolError, throwIfAborted } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
 import type { AgentToolResult } from "./tool-types.ts";
@@ -41,14 +42,27 @@ export function globSearchPath(args: { readonly path?: unknown; readonly pattern
 	if (patterns.length === 0) return base ?? "";
 	const bases = entriesOf(base ?? "");
 	if (bases.length === 0) return patterns.join(";");
+	const isExclusion = (entry: string): boolean => entry.startsWith("!");
+	const roots = bases.filter(entry => !isExclusion(entry));
 	const scoped = new Set<string>();
-	for (const dir of bases) {
-		for (const pattern of patterns) {
-			const standalone = path.isAbsolute(pattern) || pattern.startsWith("~") || /^[a-z][a-z0-9+.-]*:\/\//i.test(pattern);
-			scoped.add(standalone ? pattern : `${dir.replace(/[\\/]+$/, "")}/${pattern}`);
-		}
+	for (const dir of roots.length > 0 ? roots : ["."]) {
+		// Only exclusions narrow the folder itself.
+		if (patterns.every(isExclusion)) scoped.add(dir);
+		for (const pattern of patterns) scoped.add(scopePattern(dir, pattern));
 	}
+	for (const exclusion of bases.filter(isExclusion)) scoped.add(exclusion);
 	return [...scoped].join(";");
+}
+
+/** `pattern` as it reads from cwd when it was meant inside `dir`. */
+function scopePattern(dir: string, pattern: string): string {
+	if (pattern.startsWith("!")) {
+		const excluded = pattern.slice(1);
+		// These match at any depth, wherever the search starts.
+		return !excluded.includes("/") || excluded.startsWith("**") ? pattern : `!${scopePattern(dir, excluded)}`;
+	}
+	const standalone = path.isAbsolute(pattern) || pattern.startsWith("~") || /^[a-z][a-z0-9+.-]*:\/\//i.test(pattern);
+	return standalone ? pattern : `${dir.replace(/[\\/]+$/, "")}/${pattern}`;
 }
 
 // 上游常量：配置键缺失（或宿主没提供设置）时的兜底，值与上游逐字相同。
@@ -114,7 +128,8 @@ export class GlobTool {
 			const patternInputs = await expandDelimitedPathEntries(effectivePaths, this.session.cwd, {
 				splitter: parseFindPattern,
 			});
-			const normalizedPatterns = patternInputs.map(input => normalizePathLikeInput(input).replace(/\\/g, "/"));
+			const { targets: searchInputs, exclusions } = await splitExclusions(patternInputs, this.session.cwd);
+			const normalizedPatterns = (searchInputs.length > 0 ? searchInputs : ["."]).map(input => normalizePathLikeInput(input).replace(/\\/g, "/"));
 			if (normalizedPatterns.some(pattern => /^\/+$/.test(pattern))) {
 				throw new ToolError("Searching from root directory '/' is not allowed");
 			}
@@ -303,6 +318,7 @@ export class GlobTool {
 								maxResults: effectiveLimit,
 								sortByMtime: true,
 								gitignore: useGitignore,
+								exclude: exclusionsForRoot(exclusions, this.session.cwd, target.searchPath),
 								// parseFindPattern explicitly prepends "**/" when the user's
 								// pattern begins with a glob (so `*.ts` becomes `**/*.ts`).
 								// Anything that arrives here without "**/" was scoped to a

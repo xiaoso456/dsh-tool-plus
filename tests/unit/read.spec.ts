@@ -85,6 +85,11 @@ describe('what the model is told', () => {
     })
     expect(await read(dir, 'wide.txt')).toMatch(/Some lines truncated to \d+ chars/)
     expect(await read(dir, 'long.log')).toMatch(/Showing lines \d+-\d+ of 20001/)
+    const long = tempDir({ 'long.txt': `${rows(1, 900).join('\n')}\n`, 'huge.txt': 'a line of a file too big to scan\n'.repeat(200_000) })
+    expect(await read(long, 'long.txt:1-2,10-')).toMatch(/\[Range 10- stopped before line 310 at the 300-line limit \(900 lines total\)\. Use :310- to continue\]/)
+    expect(await read(long, 'long.txt:1-2,700-')).not.toContain('to continue')
+    expect(await read(long, 'long.txt:1-2,700-950')).not.toContain('to continue')
+    expect(await read(long, 'huge.txt:1-2,10-')).toMatch(/\[Range 10- stopped before line 310 at the 300-line limit \(6\.\dMB total; not scanned to EOF\)/)
     expect(await read(dir, 'budget.txt:raw:1-1,3-90')).toMatch(/\[Range 3-90 stopped before line \d+ at the read budget\. Use :raw:\d+-90 to continue\]/)
   })
 

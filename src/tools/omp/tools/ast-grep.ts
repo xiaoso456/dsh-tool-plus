@@ -12,7 +12,7 @@ import { createFileRecorder, formatResultPath } from "./file-recorder";
 import { formatGroupedFiles } from "./grouped-file-output";
 import { formatMatchLine } from "./match-line-format";
 import type { OutputMeta } from "../../omp/tools/output-meta.ts";
-import { resolveToolSearchScope, toPathList } from "../../omp/tools/path-utils.ts";
+import { expandDelimitedPathEntries, resolveToolSearchScope, toPathList } from "../../omp/tools/path-utils.ts";
 import { capParseErrors, formatCodeFrameLine, formatParseErrors } from "../../omp/tools/render-utils.ts";
 import { ToolError } from "../../omp/tools/tool-errors.ts";
 import { toolResult } from "../../omp/tools/tool-result.ts";
@@ -160,9 +160,8 @@ export class AstGrepTool {
 				throw new ToolError("skip must be a non-negative number");
 			}
 			const scopedPaths = toPathList(params.path);
-			const rawPaths = scopedPaths.length > 0 ? scopedPaths : ["."];
 			const scope = await resolveToolSearchScope({
-				rawPaths,
+				rawPaths: await expandDelimitedPathEntries(scopedPaths.length > 0 ? scopedPaths : ["."], this.session.cwd),
 				cwd: this.session.cwd,
 				action: "search",
 				resolveExternalUrl: async rawPath => {

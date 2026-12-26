@@ -11,7 +11,7 @@ import { createFileRecorder, formatResultPath } from "./file-recorder";
 import type { FileMutations } from "./file-mutations.ts";
 import { formatGroupedFiles } from "./grouped-file-output";
 import type { OutputMeta } from "../../omp/tools/output-meta.ts";
-import { resolveToCwd, resolveToolSearchScope } from "../../omp/tools/path-utils.ts";
+import { expandDelimitedPathEntries, resolveToCwd, resolveToolSearchScope } from "../../omp/tools/path-utils.ts";
 import { PREVIEW_PENDING_NOTICE, queueResolveHandler } from "./resolve.ts";
 import { capParseErrors, formatCodeFrameLine, formatCount, formatParseErrors } from "../../omp/tools/render-utils.ts";
 import { ToolError } from "../../omp/tools/tool-errors.ts";
@@ -182,7 +182,7 @@ export class AstEditTool {
 			const maxFiles = $envpos("PI_MAX_AST_FILES", 1000);
 
 			const scope = await resolveToolSearchScope({
-				rawPaths: params.paths,
+				rawPaths: await expandDelimitedPathEntries(params.paths, this.session.cwd),
 				cwd: this.session.cwd,
 				action: "rewrite",
 				resolveExternalUrl: async rawPath => {

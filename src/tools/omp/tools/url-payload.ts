@@ -32,12 +32,12 @@ import { looksLikeSqlite, renderTableList } from "./sqlite-reader";
 
 // One MIME per markit converter (pdf, docx, pptx, xlsx, epub). Legacy `application/msword`,
 // `application/vnd.ms-*` and `application/rtf` are intentionally absent: markit has no converter for them.
-const CONVERTIBLE_MIMES = new Set([
-	"application/pdf",
-	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-	"application/vnd.openxmlformats-officedocument.presentationml.presentation",
-	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-	"application/epub+zip",
+const CONVERTIBLE_MIME_EXTENSIONS: ReadonlyMap<string, string> = new Map([
+	["application/pdf", ".pdf"],
+	["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
+	["application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"],
+	["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"],
+	["application/epub+zip", ".epub"],
 ]);
 const SQLITE_MIMES = new Set([
 	"application/vnd.sqlite3",
@@ -93,7 +93,10 @@ export interface PayloadContext {
 
 function filenameExtension(filename: string): string {
 	const lower = filename.toLowerCase();
-	return lower.endsWith(".tar.gz") ? ".tar.gz" : path.extname(lower);
+	if (lower.endsWith(".tar.gz")) return ".tar.gz";
+	// An RFC 2047 encoded-word filename (`=?utf-8?Q?report.pdf?=`) ends in `?=`, not in its extension.
+	const extension = path.extname(lower.endsWith("?=") ? lower.slice(0, -2) : lower);
+	return /^\.[a-z0-9]+$/.test(extension) ? extension : "";
 }
 
 /** Extension from the Content-Disposition filename, else from the URL path. */
@@ -122,17 +125,18 @@ export async function renderUrlPayload(payload: UrlPayload, ctx: PayloadContext)
 	if (image && INLINE_IMAGE_MIMES.has(image)) return renderImage(payload, image as ImageMediaType, ctx);
 
 	const notes: string[] = [];
-	const { url, bytes, mime, extension } = payload;
+	const { url, bytes, mime } = payload;
 	const rendered = (method: string, content: string): RenderedPayload => ({
 		contentType: mime || "application/octet-stream",
 		method,
 		content,
 		notes,
 	});
+	const document = documentExtension(payload);
 	if (image) {
 		notes.push(`Image MIME type ${image} cannot be shown to the model; returning text metadata only`);
-	} else if (isConvertible(payload)) {
-		const converted = await convertBufferWithMarkit(bytes, extension, ptree.combineSignals(ctx.signal, ctx.timeoutMs));
+	} else if (document) {
+		const converted = await convertBufferWithMarkit(bytes, document, ptree.combineSignals(ctx.signal, ctx.timeoutMs));
 		if (converted.ok && converted.content.trim().length > MIN_CONVERTED_CHARS) {
 			notes.push("Converted with markit");
 			return rendered("markit", converted.content);
@@ -155,8 +159,12 @@ export async function renderUrlPayload(payload: UrlPayload, ctx: PayloadContext)
 	return rendered("binary", binaryNotice(url, mime, bytes.byteLength));
 }
 
-function isConvertible({ mime, extension }: UrlPayload): boolean {
-	return CONVERTIBLE_MIMES.has(mime) || CONVERTIBLE_EXTENSIONS.has(extension);
+/** The extension markit knows the payload by, from its name, its MIME type or a PDF's first bytes; undefined for anything else. */
+function documentExtension({ bytes, mime, extension }: UrlPayload): string | undefined {
+	if (CONVERTIBLE_EXTENSIONS.has(extension)) return extension;
+	const byMime = CONVERTIBLE_MIME_EXTENSIONS.get(mime);
+	if (byMime) return byMime;
+	return Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 5)).toString("latin1") === "%PDF-" ? ".pdf" : undefined;
 }
 
 function containerRenderer(
@@ -176,7 +184,7 @@ function containerRenderer(
 	// OOXML and EPUB are zips too; a failed conversion must not turn into a listing of their XML parts.
 	const format =
 		ARCHIVE_FORMAT_HINTS.find(([, hints]) => hints.includes(extension) || hints.includes(mime))?.[0] ??
-		(isConvertible(payload) ? undefined : sniffArchiveFormat(bytes));
+		(documentExtension(payload) ? undefined : sniffArchiveFormat(bytes));
 	if (!format) return undefined;
 	return { method: "archive", label: "Archive", render: () => listArchiveRoot(bytes, format, { limit: LIST_LIMIT }) };
 }

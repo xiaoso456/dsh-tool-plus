@@ -1025,6 +1025,7 @@ export interface ResolvedExternalSearchUrl {
 }
 
 export interface ToolScopeOptions {
+	/** One path or glob each: `expandDelimitedPathEntries` has already split any list. */
 	rawPaths: string[];
 	cwd: string;
 	/** Verb used in the "Cannot {action} external URL: …" message. */
@@ -1074,12 +1075,8 @@ function isBareSearchGlob(raw: string, parsed: ParsedSearchPath): boolean {
 }
 
 export async function resolveToolSearchScope(opts: ToolScopeOptions): Promise<ToolScopeResolution> {
-	const { rawPaths: inputs, cwd, action } = opts;
-	const normalizedRawPaths = inputs.map(normalizePathLikeInput);
-	if (normalizedRawPaths.some(rawPath => rawPath.length === 0)) {
-		throw new ToolError("Search scope entries must be non-empty paths or globs");
-	}
-	const rawPaths = await expandDelimitedPathEntries(normalizedRawPaths, cwd);
+	const { cwd, action } = opts;
+	const rawPaths = opts.rawPaths.map(normalizePathLikeInput);
 	if (rawPaths.some(rawPath => rawPath.length === 0)) {
 		throw new ToolError("Search scope entries must be non-empty paths or globs");
 	}

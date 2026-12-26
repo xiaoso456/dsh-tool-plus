@@ -1,5 +1,5 @@
 /**
- * `!glob` entries of grep's `path` list: telling them apart from real paths, and
+ * `!glob` entries of the `path` list of `grep` and `glob`: telling them apart from real paths, and
  * rebasing them from cwd onto each root the native search walks.
  */
 import * as path from "node:path";
@@ -41,7 +41,7 @@ function relativeInside(root: string, target: string): string | undefined {
 }
 
 /**
- * The exclusions as native grep wants them for one search root. A pattern with
+ * The exclusions as the native walk wants them for one search root. A pattern with
  * no `/`, or starting with `**`, matches at any depth and passes through. Any
  * other names one place relative to cwd, so it is anchored to the root with a
  * leading `/`, and dropped when that place lies outside the root.

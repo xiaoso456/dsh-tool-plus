@@ -10,6 +10,8 @@ const dir = tempDir()
 const db = new DatabaseSync(path.join(dir, 'app.db'))
 db.exec(`
   CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, photo BLOB, twice INT GENERATED ALWAYS AS (id * 2) VIRTUAL);
+  CREATE TABLE big (id INTEGER PRIMARY KEY, stamp INTEGER, formula TEXT);
+  INSERT INTO big VALUES (9223372036854775807, 9007199254740993, '1+2'), (1, -9223372036854775808, '1 2');
   CREATE TABLE pair (a INT, b INT, PRIMARY KEY (a, b));
   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30)
     INSERT INTO users (name, photo) SELECT 'user ' || i, zeroblob(2048) FROM n;
@@ -26,10 +28,15 @@ const ENDLESS = sql('WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FRO
 
 describe('selectors', () => {
   it.each([
-    ['', ['pair (0 rows)', 'users (30 rows)']],
+    ['', ['big (2 rows)', 'pair (0 rows)', 'users (30 rows)']],
     [':users', ['CREATE TABLE users', '| user 5 |', '[25 more rows; append :users?limit=20&offset=5']],
     [':users:7', ['id: 7', 'name: user 7', 'photo: <BLOB 2.0KB>', 'twice: 14']],
     [':users:99', ["No row found in table 'users' for key '99'"]],
+    [':big', ['9007199254740993', '-9223372036854775808']],
+    [':big:9223372036854775807', ['id: 9223372036854775807', 'stamp: 9007199254740993']],
+    [sql('SELECT max(stamp) AS m, 1.5 AS r FROM big'), ['| 9007199254740993 | 1.5 |']],
+    ['?q=SELECT 1+2 AS three', ['| 3     |']],
+    [":big?where=formula='1+2'", ['1+2', '9223372036854775807']],
     [sql('SELECT name AS n FROM users WHERE id = 3'), ['| n      |', '| user 3 |']],
     [sql('SELECT a.id FROM users a, users b, users c'), ['[Output capped at 1000 rows']],
   ])('`app.db%s`', async (selector, expected) => {
@@ -38,7 +45,7 @@ describe('selectors', () => {
   })
 
   it('the next page keeps the filter and the order', async () => {
-    const first = await read(':users?where=id>10&order=id:desc&limit=15')
+    const first = await read(':users?where=id>5+5&order=id:desc&limit=15')
     expect(first.match(/user \d+/g)?.[0]).toBe('user 30')
     const next = /append (\S+) to/.exec(first)![1]!
     const second = await read(next)

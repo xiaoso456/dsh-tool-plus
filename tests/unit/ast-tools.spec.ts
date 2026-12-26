@@ -76,6 +76,14 @@ describe('ast_grep', () => {
     expect(await run({ pat: 'int $NAME = $VAL;', path: 'sample.h' })).toContain('int alpha = 1;')
   })
 
+  it('a listed path that is missing is not split further into paths that exist', async () => {
+    const dir = tempDir({ 'src/a.ts': 'one()\n', 'notes/b.ts': 'one()\n', 'c.ts': 'one()\n' })
+    const path = 'src/*.ts;notes/ c.ts'
+    const { text } = await executeAstGrepTool(execFor(dir), resolveConfig({}), { pat: 'one()', path })
+    expect(text).toContain('a.ts')
+    expect(text).not.toMatch(/[bc]\.ts/)
+  })
+
   // The same file under another parser: only a `lang` that gets through can break it.
   it('`lang` overrides it, and an unknown one is an error', async () => {
     expect(await run({ pat: 'const $NAME = $VAL', path: 'sample.h', lang: 'typescript' })).toContain('sample.h: parse error')

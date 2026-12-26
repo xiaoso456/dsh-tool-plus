@@ -300,7 +300,7 @@ export function toReadTruncationStats(result: TruncationResult): ReadTruncationS
 }
 
 /** Lines `splitAddressableFileLines` would address: a terminal newline closes the last line. */
-function countSplitLines(text: string): number {
+export function countSplitLines(text: string): number {
 	if (text.length === 0) return 0;
 	return countTextLines(text) - (text.endsWith("\n") ? 1 : 0);
 }

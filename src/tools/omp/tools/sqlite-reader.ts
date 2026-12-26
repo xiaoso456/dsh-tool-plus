@@ -331,7 +331,8 @@ function validateWhereClause(where: string | undefined): string | undefined {
 
 export function parseSqliteSelector(subPath: string, queryString: string): SqliteSelector {
 	const normalizedSubPath = subPath.replace(/^:+/, "").trim();
-	const params = new URLSearchParams(queryString);
+	// A `+` is SQL here, not a form-encoded space; percent escapes still decode.
+	const params = new URLSearchParams(queryString.replaceAll("+", "%2B"));
 	const rawQuery = params.get("q");
 
 	if (rawQuery !== null) {
@@ -448,9 +449,12 @@ export function renderPage(page: SqlitePage, request: Extract<SqliteSelector, { 
 	const nextOffset = request.offset + page.rows.length;
 	const remaining = remainingRows(page.totalCount, nextOffset);
 	if (remaining) {
-		const params = new URLSearchParams({ limit: String(request.limit), offset: String(nextOffset) });
-		if (request.where !== undefined) params.set("where", request.where);
-		if (request.order !== undefined) params.set("order", request.order);
+		// Not URLSearchParams: it writes spaces as `+`, which `parseSqliteSelector` keeps as a plus.
+		const pairs = { limit: request.limit, offset: nextOffset, where: request.where, order: request.order };
+		const params = Object.entries(pairs)
+			.filter(([, value]) => value !== undefined)
+			.map(([key, value]) => `${key}=${encodeURIComponent(value!)}`)
+			.join("&");
 		parts.push(replaceTabs(`[${remaining}; append :${request.table}?${params} to the database path to continue]`));
 	}
 	return parts.join("\n");

@@ -48,9 +48,9 @@ export interface ReadUrlToolDetails {
 
 export interface ReadUrlEntry {
 	details: ReadUrlToolDetails;
-	/** What `read` shows: the body under a `URL:` / `Method:` header, or a raw page exactly as served. */
-	output: string;
-	/** The body alone, as `grep` searches it. */
+	/** The `URL:` / `Method:` lines `read` shows above the body; empty for a raw page, which is shown as served. */
+	header: string;
+	/** The body: what `grep` searches and line numbers count. */
 	content: string;
 }
 
@@ -131,8 +131,8 @@ export async function fetchReadUrl(
 				notes,
 				...(image ? { image } : {}),
 			},
-			// `:raw` line numbers must be the page's own, so a raw page gets no header.
-			output: method === "raw" ? content : `${header.join("\n")}\n\n---\n\n${content}`,
+			// An empty raw page keeps the header, or the result would be blank.
+			header: method === "raw" && content !== "" ? "" : `${header.join("\n")}\n\n---\n\n`,
 			content,
 		};
 	};
@@ -206,8 +206,22 @@ export async function executeReadUrl(
 	params: ReadUrlParams,
 	signal?: AbortSignal,
 ): Promise<AgentToolResult<ReadUrlToolDetails>> {
-	const entry = await fetchReadUrl(session, params, signal);
-	const truncation = truncateHeadOrFirstLine(entry.output, {
+	return readUrlEntryResult(session, await fetchReadUrl(session, params, signal));
+}
+
+/** Whether nothing was fetched: the page failed, or a wall stood in for it. */
+export function isFailedReadUrlMethod(method: string): boolean {
+	return method === "failed" || method === "blocked";
+}
+
+/** Whether an entry has a body, rather than only a header saying why not. */
+export function hasUrlContent({ content, details }: ReadUrlEntry): boolean {
+	return content !== "" && !isFailedReadUrlMethod(details.method);
+}
+
+/** The first page of a fetched entry, as `read` returns it without a line selector. */
+export function readUrlEntryResult(session: ToolSession, entry: ReadUrlEntry): AgentToolResult<ReadUrlToolDetails> {
+	const truncation = truncateHeadOrFirstLine(entry.content, {
 		maxBytes: DEFAULT_MAX_BYTES,
 		// DSH 偏差（拍板 2026-11-22）：上游写死 300；这里跟随 read.defaultLimit（默认值同为 300），
 		// 同一个设置键在本地文件与 URL 上行为一致。
@@ -215,7 +229,7 @@ export async function executeReadUrl(
 	});
 	const details = { ...entry.details, truncated: entry.details.truncated || truncation.truncated === true };
 	const builder = toolResult(details)
-		.content([{ type: "text", text: truncation.truncated ? truncation.content : entry.output }])
+		.content([{ type: "text", text: entry.header + (truncation.truncated ? truncation.content : entry.content) }])
 		.sourceUrl(details.finalUrl);
 	if (truncation.truncated) builder.truncation(truncation, { direction: "head" });
 	return builder.done();

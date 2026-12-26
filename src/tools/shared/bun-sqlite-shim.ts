@@ -138,6 +138,12 @@ export class Statement<T = unknown, B extends unknown[] = unknown[]> {
     this.#s = s
   }
 
+  /** Whether INTEGER columns are read as `bigint`; as `number`, one past 2^53 throws. */
+  safeIntegers(enabled: boolean): this {
+    this.#s.setReadBigInts(enabled)
+    return this
+  }
+
   /** First result row as `T`, or `null` when the query returned no row. */
   get(...params: B): T | null {
     const row = this.#s.get(...(params.map(coerceBinding) as SQLInputValue[]))

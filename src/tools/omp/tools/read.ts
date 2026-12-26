@@ -42,7 +42,7 @@ import {
 	scanConflictLines,
 	scanFileForConflicts,
 } from "../../omp/tools/conflict-detect.ts";
-import { executeReadUrl, fetchReadUrl } from "./fetch";
+import { executeReadUrl, fetchReadUrl, hasUrlContent, isFailedReadUrlMethod, readUrlEntryResult } from "./fetch";
 import { parseReadUrlTarget } from "./url-target";
 import {
 	ImageInputTooLargeError,
@@ -91,6 +91,7 @@ import {
 	buildInMemorySelectorResult,
 	buildInMemoryTextResult,
 	contiguousLineNumbers,
+	countSplitLines,
 	countTextLines,
 	formatLineEntriesWithMode,
 	formatReadHashlineHeader,
@@ -577,6 +578,7 @@ export class ReadTool {
 			// re-streaming the file once per range.
 			let collectedLines: string[];
 			let totalFileLines: number;
+			let scannedToEof = true;
 			let terminated = false;
 			let prefixLines: Map<number, number> | undefined;
 			if (fullLines) {
@@ -594,6 +596,7 @@ export class ReadTool {
 					{ stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES, displayColumns: rawSelector ? 0 : READ_MAX_COLUMNS },
 				);
 				totalFileLines = streamResult.totalFileLines;
+				scannedToEof = streamResult.reachedEof;
 				collectedLines = streamResult.lines;
 				prefixLines = streamResult.prefixLines;
 				terminated = endsTerminated(streamResult, rangeStart);
@@ -605,11 +608,13 @@ export class ReadTool {
 				continue;
 			}
 			// Asked for, in the file, and still not shown: say so rather than let it look complete.
-			const requestedEnd = Math.min(range.endLine ?? totalFileLines, totalFileLines);
 			const nextLine = range.startLine + collectedLines.length;
-			if (range.endLine !== undefined && nextLine <= requestedEnd) {
+			const end = range.endLine ?? "";
+			if (nextLine <= (range.endLine ?? Infinity) && (!scannedToEof || nextLine <= totalFileLines)) {
+				const total = scannedToEof ? `${totalFileLines} lines total` : `${formatBytes(fileSize)} total; not scanned to EOF`;
+				const limit = collectedLines.length === maxLines ? `${maxLines}-line limit (${total})` : "read budget";
 				notices.push(
-					`[Range ${range.startLine}-${range.endLine} stopped before line ${nextLine} at the read budget. Use ${rawSelector ? ":raw" : ""}:${nextLine}-${range.endLine} to continue]`,
+					`[Range ${range.startLine}-${end} stopped before line ${nextLine} at the ${limit}. Use ${rawSelector ? ":raw" : ""}:${nextLine}-${end} to continue]`,
 				);
 			}
 
@@ -664,6 +669,43 @@ export class ReadTool {
 		return { outputText, cuts, displayContent };
 	}
 
+	/**
+	 * Lines of a URL's body, numbered without our header. `…/A8:A1:59` can also name a resource
+	 * rather than its line 59, so the whole string is fetched when the part before the selector has
+	 * no such lines; if that fails too, the result is about the part before the selector.
+	 */
+	async #readUrlSelection(
+		target: string,
+		url: string,
+		selector: Extract<ParsedSelector, { kind: "lines" | "tail" }>,
+		signal?: AbortSignal,
+	): Promise<AgentToolResult<ReadToolDetails>> {
+		const literal = async (reason: string): Promise<AgentToolResult<ReadToolDetails> | undefined> => {
+			const entry = await fetchReadUrl(this.session, { path: target, raw: false }, signal);
+			if (!hasUrlContent(entry)) return undefined;
+			const note = `Read the literal URL ${target} (selector included) because ${url} ${reason}`;
+			const details = { ...entry.details, notes: [note, ...entry.details.notes] };
+			return readUrlEntryResult(this.session, { ...entry, details, header: `[${note}]\n${entry.header}` });
+		};
+		const entry = await fetchReadUrl(this.session, { path: url, raw: isRawSelector(selector) }, signal);
+		if (!hasUrlContent(entry)) {
+			// Nothing to select from: the header says why.
+			const reason = isFailedReadUrlMethod(entry.details.method) ? "could not be fetched" : "returned no content";
+			return (await literal(reason)) ?? readUrlEntryResult(this.session, entry);
+		}
+		const lineCount = countSplitLines(entry.content);
+		if (selector.kind === "lines" && selector.ranges[0].startLine > lineCount) {
+			const found = await literal(`has only ${lineCount} lines`);
+			if (found) return found;
+		}
+		return buildInMemorySelectorResult(this.session, entry.content, selector, {
+			details: { ...entry.details },
+			sourceUrl: entry.details.finalUrl,
+			entityLabel: "URL output",
+			immutable: true,
+		});
+	}
+
 	async execute(
 		params: ReadParams,
 		signal?: AbortSignal,
@@ -695,13 +737,7 @@ export class ReadTool {
 			const urlSel = parsedUrlTarget.sel;
 			const urlRaw = isRawSelector(urlSel);
 			if (urlSel.kind === "lines" || urlSel.kind === "tail") {
-				const entry = await fetchReadUrl(this.session, { path: parsedUrlTarget.path, raw: urlRaw }, signal);
-				return buildInMemorySelectorResult(this.session, entry.output, urlSel, {
-					details: { ...entry.details },
-					sourceUrl: entry.details.finalUrl,
-					entityLabel: "URL output",
-					immutable: true,
-				});
+				return this.#readUrlSelection(readPath, parsedUrlTarget.path, urlSel, signal);
 			}
 			return executeReadUrl(this.session, { path: parsedUrlTarget.path, raw: urlRaw }, signal);
 		}

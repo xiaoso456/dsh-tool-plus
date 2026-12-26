@@ -1,10 +1,11 @@
 // Adapted from markit-ai (MIT). See ../NOTICE.
-import { XMLParser } from "../../utils/xml";
 import { unzip, unzipText } from "../../../shared/archive/index.ts";
 import type { ConversionResult, Converter, StreamInfo } from "../types";
+import { createPartParser, readRelationships } from "./ooxml";
 
 const EXTENSIONS = [".xlsx"];
 const MIMETYPES = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
+const NAMESPACES = [["http://schemas.openxmlformats.org/spreadsheetml/2006/main", ""]] as const;
 
 /** A text value: bare string/number, or a `{ "#text" }` node when the element carries attributes. */
 type XmlText = string | number | { "#text"?: string };
@@ -37,13 +38,6 @@ interface WorkbookDoc {
 interface SharedStringsDoc {
 	sst?: { si?: StringItem | StringItem[] };
 }
-interface Relationship {
-	"@_Id": string;
-	"@_Target": string;
-}
-interface RelationshipsDoc {
-	Relationships?: { Relationship?: Relationship | Relationship[] };
-}
 
 export class XlsxConverter implements Converter {
 	name = "xlsx";
@@ -56,12 +50,7 @@ export class XlsxConverter implements Converter {
 
 	async convert(input: Buffer, _streamInfo: StreamInfo): Promise<ConversionResult> {
 		const entries = await unzip(input);
-		const parser = new XMLParser({
-			ignoreAttributes: false,
-			attributeNamePrefix: "@_",
-			textNodeName: "#text",
-			processEntities: { maxTotalExpansions: 1_000_000 },
-		});
+		const parser = createPartParser(NAMESPACES);
 		// Parse shared strings
 		const ssXml = unzipText(entries, "xl/sharedStrings.xml");
 		const ss = ssXml ? (parser.parse(ssXml) as SharedStringsDoc) : null;
@@ -73,18 +62,12 @@ export class XlsxConverter implements Converter {
 		const wb = parser.parse(wbXml) as WorkbookDoc;
 		const sheets = toArray(wb.workbook?.sheets?.sheet);
 		// Parse workbook rels to map rIds to sheet files
-		const relsXml = unzipText(entries, "xl/_rels/workbook.xml.rels");
-		const rels = relsXml ? (parser.parse(relsXml) as RelationshipsDoc) : null;
-		const relList = toArray(rels?.Relationships?.Relationship);
-		const relMap = new Map<string, string>();
-		for (const r of relList) {
-			relMap.set(r["@_Id"], r["@_Target"]);
-		}
+		const relationships = readRelationships(parser, entries, "xl/_rels/workbook.xml.rels");
 		const sections: string[] = [];
 		for (const sheet of sheets) {
 			const sheetName = sheet["@_name"];
 			const rId = sheet["@_r:id"];
-			const target = relMap.get(rId);
+			const target = relationships.get(rId)?.target;
 			if (!target) continue;
 			const sheetPath = target.startsWith("/") ? target.slice(1) : `xl/${target}`;
 			const sheetXml = unzipText(entries, sheetPath);

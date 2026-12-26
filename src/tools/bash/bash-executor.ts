@@ -25,8 +25,8 @@ export interface ShellConfig {
 	env: Record<string, string>;
 }
 
-/** The native output minimizer, when it is on. Larger outputs pass through raw. */
-const MINIMIZER: MinimizerOptions = { enabled: true, maxCaptureBytes: 512 * 1024 };
+/** The native output minimizer, when it is on. How much it takes is left to the engine, as upstream does. */
+const MINIMIZER: MinimizerOptions = { enabled: true };
 
 function isExecutable(path: string): boolean {
 	try {

@@ -322,7 +322,8 @@ function queryRows(
 	const columns = db.prepare<SqliteRow, []>(`SELECT * FROM ${quoteSqliteIdentifier(table)} LIMIT 0`).columnNames;
 	const whereClause = opts.where ? ` WHERE ${opts.where}` : "";
 	const orderClause = resolveOrderClause(opts.order, columns);
-	const statement = db.prepare<SqliteRow, SQLQueryBindings[]>(
+	const statement = prepareRowQuery<SQLQueryBindings[]>(
+		db,
 		`SELECT * FROM ${quoteSqliteIdentifier(table)}${whereClause}${orderClause} LIMIT ? OFFSET ?`,
 	);
 	if (statement.paramsCount !== 2) {
@@ -348,6 +349,11 @@ function queryRows(
 	return { ...toRows(columns, rows), totalCount };
 }
 
+/** A statement whose rows are shown: integers of any size keep every digit. */
+function prepareRowQuery<P extends SQLQueryBindings[]>(db: Database, sql: string) {
+	return db.prepare<SqliteRow, P>(sql).safeIntegers(true);
+}
+
 function getRowByKey(
 	db: Database,
 	table: string,
@@ -357,19 +363,20 @@ function getRowByKey(
 	getTableMasterRow(db, table);
 	const sql = `SELECT * FROM ${quoteSqliteIdentifier(table)} WHERE ${quoteSqliteIdentifier(pk.column)} = ? LIMIT 1`;
 	const binding = coerceLookupValue(key, pk.type ?? "");
-	return db.prepare<SqliteRow, SQLQueryBindings[]>(sql).get(binding);
+	return prepareRowQuery<SQLQueryBindings[]>(db, sql).get(binding);
 }
 
 function getRowByRowId(db: Database, table: string, key: string): Record<string, unknown> | null {
 	getTableMasterRow(db, table);
 	const binding = coerceIntegerKey(key, "SQLite ROWID");
-	return db
-		.prepare<SqliteRow, SQLQueryBindings[]>(`SELECT * FROM ${quoteSqliteIdentifier(table)} WHERE rowid = ? LIMIT 1`)
-		.get(binding);
+	return prepareRowQuery<SQLQueryBindings[]>(
+		db,
+		`SELECT * FROM ${quoteSqliteIdentifier(table)} WHERE rowid = ? LIMIT 1`,
+	).get(binding);
 }
 
 function executeReadQuery(db: Database, sql: string): SqliteRows & { truncated: boolean } {
-	const statement = db.prepare<SqliteRow, []>(sql);
+	const statement = prepareRowQuery<[]>(db, sql);
 	if (statement.paramsCount > 0) {
 		throw new Error("SQLite raw queries do not support bound parameters");
 	}

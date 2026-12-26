@@ -52,13 +52,18 @@ describe('targets', () => {
     ['`**` patterns are too', 'src;!**/*.test.ts', ['src/a.ts', 'src/deep/b.ts', 'src/gen/c.ts']],
     ['a path excludes only that place', 'src;lib;!src/gen', ['lib/e.md', 'lib/gen/d.ts', 'src/a.test.ts', 'src/a.ts', 'src/deep/b.ts']],
     ['only exclusions search the workspace', '!src', ['a.ts', 'lib/e.md', 'lib/gen/d.ts']],
-  ])('grep: %s', async (_name, target, files) => {
-    expect((await grep(tempDir(TREE), { path: target })).files).toEqual(files)
+  ])('%s', async (_name, target, files) => {
+    const dir = tempDir(TREE)
+    expect((await grep(dir, { path: target })).files).toEqual(files)
+    // glob lists folders as well.
+    expect((await glob(dir, { path: target })).files.filter(file => !file.endsWith('/'))).toEqual(files)
   })
 
-  it('grep: an excluded path does not reach a folder of the same name further down', async () => {
+  it('an excluded path does not reach a folder of the same name further down', async () => {
     const dir = tempDir({ 'src/gen/a.ts': 'needle', 'src/deep/src/gen/b.ts': 'needle', 'src/deep/gen/c.ts': 'needle' })
-    expect((await grep(dir, { path: 'src;!src/gen' })).files).toEqual(['src/deep/gen/c.ts', 'src/deep/src/gen/b.ts'])
+    const files = ['src/deep/gen/c.ts', 'src/deep/src/gen/b.ts']
+    expect((await grep(dir, { path: 'src;!src/gen' })).files).toEqual(files)
+    expect((await glob(dir, { path: 'src/**/*.ts;!src/gen' })).files).toEqual(files)
   })
 
   // Models know the glob as `pattern`; dropped unread, the whole tree came back.
@@ -66,6 +71,8 @@ describe('targets', () => {
     ['alone', { pattern: '*.md' }, ['lib/e.md']],
     ['beside a folder', { path: 'src', pattern: '*.test.ts' }, ['src/a.test.ts']],
     ['several of each', { path: 'src/;lib', pattern: 'a.ts;*.md' }, ['lib/e.md', 'src/a.ts']],
+    ['with exclusions in both', { path: 'src;!**/*.test.ts', pattern: '**/*.ts;!deep/b.ts' }, ['src/a.ts', 'src/gen/c.ts']],
+    ['that only excludes', { path: 'lib', pattern: '!gen' }, ['lib/e.md']],
   ])('glob: `pattern` %s', async (_name, args, files) => {
     expect((await glob(tempDir(TREE), args)).files).toEqual(files)
   })
@@ -74,9 +81,10 @@ describe('targets', () => {
     await expect(glob(tempDir(TREE), { glob: '*.md' })).rejects.toThrow('`glob`')
   })
 
-  it('grep searches a file whose name really starts with `!`', async () => {
+  it('a file whose name really starts with `!` is a file', async () => {
     const dir = tempDir({ '!notes.txt': 'needle', 'other.txt': 'needle' })
     expect((await grep(dir, { path: '!notes.txt' })).files).toEqual(['!notes.txt'])
+    expect((await glob(dir, { path: '!notes.txt' })).files).toEqual(['!notes.txt'])
   })
 
   it('a missing path is an error that says where it looked', async () => {
@@ -129,6 +137,18 @@ describe('grep patterns and files', () => {
 })
 
 describe('nothing is left out silently', () => {
+  it.each([
+    ['a folder', 'src', 'a.ts'],
+    ['several folders', 'src;lib', 'a.ts'],
+    ['a line range', 'src/a.ts:1-2', 'a.ts'],
+    ['a folder without a match', 'lib', undefined],
+  ])('grep says that a broken regex was searched as text, in %s', async (_name, target, found) => {
+    const dir = tempDir({ 'src/a.ts': 'needle|++x\n', 'lib/b.ts': 'hay\n' })
+    const { files, text } = await grep(dir, { pattern: 'needle|++x', path: target })
+    expect(files.map(file => path.basename(file))).toEqual(found ? [found] : [])
+    expect(text).toMatch(/\[Invalid regex \([^]*\); searched as literal text\]/)
+  })
+
   it('grep names a gitignored file that would have matched, unless it is excluded too', async () => {
     const dir = repository({ '.gitignore': 'dist\n', 'dist/out.js': 'needle', 'a.ts': 'hay' })
     expect((await grep(dir, {})).text).toMatch(/No matches found\nGitignored files match \(e\.g\. dist\/out\.js\)/)

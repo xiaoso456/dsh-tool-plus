@@ -1,11 +1,15 @@
 // Adapted from markit-ai (MIT). See ../NOTICE.
 import * as path from "node:path";
-import { XMLParser } from "../../utils/xml";
 import { unzip, unzipText } from "../../../shared/archive/index.ts";
 import type { ConversionResult, Converter, StreamInfo } from "../types";
+import { createPartParser, readRelationships } from "./ooxml";
 
 const EXTENSIONS = [".pptx"];
 const MIMETYPES = ["application/vnd.openxmlformats-officedocument.presentationml.presentation"];
+const NAMESPACES = [
+	["http://schemas.openxmlformats.org/presentationml/2006/main", "p"],
+	["http://schemas.openxmlformats.org/drawingml/2006/main", "a"],
+] as const;
 
 /** A text value: bare string/number, or a `{ "#text" }` node when the element carries attributes. */
 type XmlText = string | number | { "#text"?: string };
@@ -88,13 +92,6 @@ interface SldId {
 interface PresentationDoc {
 	"p:presentation"?: { "p:sldIdLst"?: { "p:sldId"?: SldId | SldId[] } };
 }
-interface Relationship {
-	"@_Id": string;
-	"@_Target": string;
-}
-interface RelationshipsDoc {
-	Relationships?: { Relationship?: Relationship | Relationship[] };
-}
 
 export class PptxConverter implements Converter {
 	name = "pptx";
@@ -107,12 +104,7 @@ export class PptxConverter implements Converter {
 
 	async convert(input: Buffer, streamInfo: StreamInfo): Promise<ConversionResult> {
 		const entries = await unzip(input);
-		const parser = new XMLParser({
-			ignoreAttributes: false,
-			attributeNamePrefix: "@_",
-			textNodeName: "#text",
-			processEntities: { maxTotalExpansions: 1_000_000 },
-		});
+		const parser = createPartParser(NAMESPACES);
 		// Get slide order from presentation.xml
 		const presXml = unzipText(entries, "ppt/presentation.xml");
 		if (!presXml) throw new Error("Invalid PPTX: missing presentation.xml");
@@ -120,20 +112,13 @@ export class PptxConverter implements Converter {
 		const sldIdList = pres["p:presentation"]?.["p:sldIdLst"]?.["p:sldId"];
 		const sldIds = Array.isArray(sldIdList) ? sldIdList : sldIdList ? [sldIdList] : [];
 		// Get relationship mappings
-		const relsXml = unzipText(entries, "ppt/_rels/presentation.xml.rels");
-		const rels = relsXml ? (parser.parse(relsXml) as RelationshipsDoc) : null;
-		const relList = rels?.Relationships?.Relationship;
-		const relArray = Array.isArray(relList) ? relList : relList ? [relList] : [];
-		const relMap = new Map<string, string>();
-		for (const r of relArray) {
-			relMap.set(r["@_Id"], r["@_Target"]);
-		}
+		const relationships = readRelationships(parser, entries, "ppt/_rels/presentation.xml.rels");
 		// Map slide IDs to file paths in order
 		const slidePaths: string[] = [];
 		for (const sld of sldIds) {
 			const rId = sld["@_r:id"];
-			const target = relMap.get(rId);
-			if (target) slidePaths.push(`ppt/${target}`);
+			const target = relationships.get(rId)?.target;
+			if (target) slidePaths.push(partTarget("ppt", target));
 		}
 		// If we couldn't resolve from rels, fall back to finding slide files
 		if (slidePaths.length === 0) {
@@ -155,17 +140,9 @@ export class PptxConverter implements Converter {
 			const slide = parser.parse(slideXml) as SlideDoc;
 			const spTree = slide["p:sld"]?.["p:cSld"]?.["p:spTree"];
 			if (!spTree) continue;
-			// Parse slide-level rels for image references
-			const slideRelsPath = `${slidePaths[i].replace("slides/slide", "slides/_rels/slide")}.rels`;
-			const slideRelsXml = unzipText(entries, slideRelsPath);
-			const slideRelMap = new Map<string, string>();
-			if (slideRelsXml) {
-				const slideRels = parser.parse(slideRelsXml) as RelationshipsDoc;
-				const relItems = toList(slideRels?.Relationships?.Relationship);
-				for (const r of relItems) {
-					slideRelMap.set(r["@_Id"], r["@_Target"]);
-				}
-			}
+			// Slide-level rels name the slide's images and notes
+			const directory = path.posix.dirname(slidePaths[i]);
+			const slideRels = readRelationships(parser, entries, `${directory}/_rels/${path.posix.basename(slidePaths[i])}.rels`);
 			const slideLines = [`<!-- Slide ${i + 1} -->`];
 			const shapes = spTree["p:sp"];
 			const shapeList = Array.isArray(shapes) ? shapes : shapes ? [shapes] : [];
@@ -186,20 +163,10 @@ export class PptxConverter implements Converter {
 				const blipFill = pic["p:blipFill"];
 				const rEmbed = blipFill?.["a:blip"]?.["@_r:embed"];
 				if (!rEmbed) continue;
-				const target = slideRelMap.get(rEmbed);
+				const target = slideRels.get(rEmbed)?.target;
 				if (!target) continue;
-				// Resolve relative target against slide directory
-				const imagePath = target.startsWith("/") ? target.slice(1) : `ppt/slides/${target}`;
-				// Normalize path (e.g. ppt/slides/../media/image1.png → ppt/media/image1.png)
-				const normalizedPath = imagePath
-					.split("/")
-					.reduce<string[]>((parts, seg) => {
-						if (seg === "..") parts.pop();
-						else parts.push(seg);
-						return parts;
-					}, [])
-					.join("/");
-				const buf = entries[normalizedPath];
+				const imagePath = partTarget(directory, target);
+				const buf = entries[imagePath];
 				if (!buf) continue;
 				imageCount++;
 				const name =
@@ -208,7 +175,7 @@ export class PptxConverter implements Converter {
 					`image_${imageCount}`;
 				if (imageDir) {
 					try {
-						const ext = normalizedPath.split(".").pop() || "png";
+						const ext = imagePath.split(".").pop() || "png";
 						const filename = `slide${i + 1}_${imageCount}.${ext}`;
 						const filepath = path.join(imageDir, filename);
 						await Bun.write(filepath, buf);
@@ -227,9 +194,9 @@ export class PptxConverter implements Converter {
 				const table = this.extractTable(gf);
 				if (table) slideLines.push(table);
 			}
-			// Slide notes
-			const noteFile = slidePaths[i].replace("slides/slide", "notesSlides/notesSlide");
-			const noteXml = unzipText(entries, noteFile);
+			// Notes parts are numbered on their own: slide 5's notes can be notesSlide1.xml
+			const notesTarget = [...slideRels.values()].find(({ kind }) => kind === "notesSlide")?.target;
+			const noteXml = notesTarget && unzipText(entries, partTarget(directory, notesTarget));
 			if (noteXml) {
 				const note = parser.parse(noteXml) as NotesDoc;
 				const noteSpTree = note["p:notes"]?.["p:cSld"]?.["p:spTree"];
@@ -317,6 +284,11 @@ export class PptxConverter implements Converter {
 		}
 		return lines.join("\n");
 	}
+}
+
+/** The package path a relationship of a part in `directory` points to. */
+function partTarget(directory: string, target: string): string {
+	return path.posix.resolve("/", directory, target).slice(1);
 }
 
 function toList<T>(val: T | T[] | undefined): T[] {

@@ -6,6 +6,11 @@ import type { ConversionResult, Converter, StreamInfo } from "../types";
 
 const EXTENSIONS = [".epub"];
 const MIMETYPES = ["application/epub", "application/epub+zip", "application/x-epub+zip"];
+const NAMESPACES = new Map([
+	["urn:oasis:names:tc:opendocument:xmlns:container", ""],
+	["http://www.idpf.org/2007/opf", ""],
+	["http://purl.org/dc/elements/1.1/", "dc"],
+]);
 
 /** A metadata value: a bare string, or a node carrying `#text` and/or array children. */
 type MetaValue = string | MetaNode;
@@ -58,6 +63,7 @@ export class EpubConverter implements Converter {
 			attributeNamePrefix: "@_",
 			textNodeName: "#text",
 			processEntities: { maxTotalExpansions: 1_000_000 },
+			namespaces: NAMESPACES,
 		});
 		// Find content.opf path from container.xml
 		const containerXml = unzipText(entries, "META-INF/container.xml");
