@@ -3,15 +3,16 @@
  * about the lines it did not get, and the JSON, image and video readers.
  * URLs are in read-url.spec.ts, the edit tags in native-edit.spec.ts.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { gzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import { resolveConfig, type Config } from '../../src/config/settings.ts'
 import { executeReadTool, registerRead, renderReadOutput } from '../../src/tools/read/adapter/index.ts'
-import { detectImageType, execFor, imageContext, PNG_BYTES, tempDir } from '../support/tool-fixtures.ts'
+import { detectImageType, execFor, imageContext, pdfBytes, pdfText, PNG_BYTES, tempDir } from '../support/tool-fixtures.ts'
 
 /** What the model sees for `args.path` in `dir`. */
 async function read(dir: string, target: string, exec: unknown = execFor(dir)): Promise<string> {
@@ -246,6 +247,99 @@ describe('images', () => {
 
     const noWebp = await readImage({ 'pic.png': pic }, 'pic.png', { imagesResizeMaxSide: 100, imagesResizeMinSide: 50, imagesExcludeWebp: true })
     expect(detectImageType(noWebp.saved[0]!.data)).not.toBe('image/webp')
+  })
+})
+
+describe('a PDF page as a picture', () => {
+  /** A page that is one colour and has no text, like a scan. */
+  const scan = (rgb: string): string => `${rgb} rg 0 0 612 792 re f`
+  const TEXT = 'Quarterly report with enough words in it to count as a converted document'
+  const DOC = pdfBytes([pdfText(TEXT), scan('1 0 0'), scan('0 0 1')])
+  const colourOf = async (data: Uint8Array): Promise<string> => {
+    const { channels } = await sharp(data).stats()
+    const [r, g, b] = channels.map(channel => channel.mean > 128)
+    return r && g && b ? 'white' : r ? 'red' : b ? 'blue' : 'other'
+  }
+
+  it.each([
+    ['doc.pdf:page2.png', 'red'],
+    ['doc.pdf:page3.png', 'blue'],
+    ['doc.pdf:p3-img0.png', 'blue'],
+    ['doc.pdf:PAGE_2.PNG', 'red'],
+    ['doc.pdf:page1.png', 'white'],
+    ['doc.pdf:', 'white'],
+  ])('%s', async (target, colour) => {
+    const { out, saved } = await readImage({ 'doc.pdf': DOC }, target)
+    expect(out.text).toContain('<type>image</type>')
+    expect(saved).toHaveLength(1)
+    expect(await colourOf(saved[0]!.data)).toBe(colour)
+    // What the card opens is the document, not the temporary picture.
+    expect(out.source?.value).toMatch(/doc\.pdf$/)
+    const { width, height } = await sharp(saved[0]!.data).metadata()
+    expect([width, height]).toEqual([675, 874])
+  })
+
+  it('is what reading a scanned PDF points to', async () => {
+    const files = { 'doc.pdf': pdfBytes([scan('1 0 0'), scan('0 0 1')]) }
+    const { out, saved } = await readImage(files, 'doc.pdf')
+    expect(saved).toHaveLength(0)
+    expect(out.text).toContain('PDF pages 1, 2.')
+    const example = out.text.match(/\(e\.g\. `(doc\.pdf:page\d+\.png)`\)/)?.[1]
+    expect(await colourOf((await readImage(files, example!)).saved[0]!.data)).toBe('red')
+  })
+
+  it('leaves line ranges and other files alone', async () => {
+    const lines = await readImage({ 'doc.pdf': DOC }, 'doc.pdf:1-1')
+    expect(lines.out.text).toContain(TEXT)
+    expect(lines.saved).toHaveLength(0)
+    await expect(readImage({ 'a.txt': 'x' }, 'a.txt:page1.png')).rejects.toThrow(/not found/)
+  })
+
+  it('finds the file by its name alone, as other reads do', async () => {
+    const { out, saved } = await readImage({ 'sub/doc.pdf': DOC }, 'doc.pdf:page3.png')
+    expect(out.text).toContain('sub/doc.pdf')
+    expect(await colourOf(saved[0]!.data)).toBe('blue')
+  })
+
+  it('says how many pages there are when asked for one past the end', async () => {
+    await expect(readImage({ 'doc.pdf': DOC }, 'doc.pdf:page9.png')).rejects.toThrow(/page 9 is out of range: the document has 3 pages/)
+  })
+
+  it('explains itself to a text-only model', async () => {
+    const { out, saved } = await readImage({ 'doc.pdf': DOC }, 'doc.pdf:page2.png', {}, imageContext({ vision: false }))
+    expect(out.text).toContain('does not accept image input')
+    expect(saved).toHaveLength(0)
+  })
+
+  describe('of a file the built-in renderer cannot read', () => {
+    const DAMAGED = { 'doc.pdf': '%PDF-1.4 not really' }
+    const saved = { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS }
+    afterEach(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value })
+
+    it('names what could be installed', async () => {
+      process.env.PATH = tempDir()
+      await expect(readImage(DAMAGED, 'doc.pdf:page1.png')).rejects.toThrow(/could not render PDF page 1 \(.+\).*Install poppler-utils/s)
+    })
+
+    it('uses an installed program', async () => {
+      // Node under another name, made to act before it looks at its arguments.
+      const bin = tempDir({
+        'fake.cjs': `const args = process.argv; if (args.at(-1) === '7') { console.error('no such page'); process.exit(3) }
+          require('fs').writeFileSync(args[args.indexOf('-o') + 1], Buffer.from('${PNG_BYTES.toString('base64')}', 'base64')); process.exit(0)`,
+      })
+      fs.copyFileSync(process.execPath, path.join(bin, process.platform === 'win32' ? 'mutool.exe' : 'mutool'))
+      process.env.PATH = bin
+      process.env.NODE_OPTIONS = `--require ${path.join(bin, 'fake.cjs').replaceAll('\\', '/')}`
+      expect((await readImage(DAMAGED, 'doc.pdf:page1.png')).saved).toHaveLength(1)
+      await expect(readImage(DAMAGED, 'doc.pdf:page7.png')).rejects.toThrow(/mutool could not render PDF page 7 \(exit 3\): no such page/)
+    })
+  })
+
+  it('leaves no temporary files behind', async () => {
+    const left = () => fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('omp-pdf-page-'))
+    const before = left()
+    await readImage({ 'doc.pdf': DOC }, 'doc.pdf:page2.png')
+    expect(left()).toEqual(before)
   })
 })
 

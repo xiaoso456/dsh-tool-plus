@@ -15,7 +15,7 @@ import { sharedBrowser } from '../../src/tools/omp/web/browse.ts'
 import { HttpSession } from '../../src/tools/omp/web/http-session.ts'
 import { isPublicUrl } from '../../src/tools/omp/web/public-host.ts'
 import { executeReadTool, renderReadOutput } from '../../src/tools/read/adapter/index.ts'
-import { execFor, imageContext, PNG_BYTES, serve, tempDir } from '../support/tool-fixtures.ts'
+import { execFor, imageContext, pdfBytes, pdfText, PNG_BYTES, serve, tempDir } from '../support/tool-fixtures.ts'
 
 const LINES = Array.from({ length: 400 }, (_, i) => `line${i + 1}`).join('\n') + '\n'
 const ARTICLE = `<!doctype html><html><head><title>Doc</title></head><body><article><h1>Hello URL</h1>
@@ -30,26 +30,6 @@ const NOTEBOOK = JSON.stringify({
   cells: [{ cell_type: 'markdown', metadata: {}, source: ['# From a notebook'] }],
   metadata: {}, nbformat: 4, nbformat_minor: 5,
 })
-
-/** The smallest PDF with a line of text long enough to count as converted. */
-function pdfBytes(text: string): Buffer {
-  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`
-  const objects = [
-    '<</Type/Catalog/Pages 2 0 R>>',
-    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
-    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
-    `<</Length ${stream.length}>>stream\n${stream}\nendstream`,
-    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
-  ]
-  let body = '%PDF-1.4\n'
-  const offsets = objects.map((object, i) => {
-    const offset = body.length
-    body += `${i + 1} 0 obj${object}endobj\n`
-    return String(offset).padStart(10, '0')
-  })
-  const table = ['0000000000 65535 f ', ...offsets.map(offset => `${offset} 00000 n `)].join('\n')
-  return Buffer.from(`${body}xref\n0 6\n${table}\ntrailer<</Size 6/Root 1 0 R>>\nstartxref\n${body.length}\n%%EOF`)
-}
 
 function sqliteBytes(): Buffer {
   const file = path.join(tempDir(), 'x.db')
@@ -75,9 +55,9 @@ beforeAll(async () => {
     '/book.ipynb': ['application/octet-stream', NOTEBOOK],
     '/blob.gz': ['application/gzip', gzipSync('not a tar')],
     '/blob.bin': ['application/octet-stream', new Uint8Array([0, 1, 2, 0, 255, 254])],
-    '/report/42': ['application/pdf', pdfBytes(PDF_TEXT)],
-    '/download': ['application/octet-stream', pdfBytes(PDF_TEXT)],
-    '/attachment': ['application/octet-stream', pdfBytes(PDF_TEXT), { 'content-disposition': 'attachment; filename="=?utf-8?Q?report.pdf?="' }],
+    '/report/42': ['application/pdf', pdfBytes([pdfText(PDF_TEXT)])],
+    '/download': ['application/octet-stream', pdfBytes([pdfText(PDF_TEXT)])],
+    '/attachment': ['application/octet-stream', pdfBytes([pdfText(PDF_TEXT)]), { 'content-disposition': 'attachment; filename="=?utf-8?Q?report.pdf?="' }],
     '/empty.txt': ['text/plain', ''],
     '/structure/A8:59': ['text/plain; charset=utf-8', 'residue 59 of chain A8\n'],
     '/clip.mp4': ['video/mp4', new Uint8Array(4096)],

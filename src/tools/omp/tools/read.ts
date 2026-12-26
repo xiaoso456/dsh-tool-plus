@@ -85,6 +85,7 @@ import {
 import { probeLiteralPathExists, splitPathAndSelPreferringLiteral } from "./win-path-fixes.ts";
 import { readArchive, resolveArchiveReadPath } from "./read-archive";
 import { readJson, resolveJsonReadPath } from "./read-json";
+import { renderPdfPageScreenshot, splitPdfImageReadPath } from "./read-pdf";
 import {
 	BRACKET_CONTEXT_ELLIPSIS,
 	buildInMemoryMultiRangeResult,
@@ -337,6 +338,38 @@ export class ReadTool {
 			await fs.rm(scratch, { force: true });
 		}
 	}
+	/** `doc.pdf:page3.png`: one page as a picture, taken through the same steps as an image file. */
+	async #readPdfPage(
+		absolutePath: string,
+		page: number,
+		suffixResolution: { from: string; to: string } | undefined,
+		signal?: AbortSignal,
+	): Promise<AgentToolResult<ReadToolDetails>> {
+		const pageName = `page${page}.png`;
+		const scratchDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-pdf-page-"));
+		try {
+			const scratch = path.join(scratchDir, `${path.basename(absolutePath, path.extname(absolutePath))}-${pageName}`);
+			await renderPdfPageScreenshot(absolutePath, page, scratch, signal);
+			const imageMetadata = await readImageMetadata(scratch);
+			const result = await this.#loadImageContent({
+				readPath: absolutePath,
+				absolutePath: scratch,
+				mimeType: imageMetadata?.mimeType ?? "image/png",
+				imageMetadata,
+				fileSize: (await fs.stat(scratch)).size,
+				displayPath: `${formatPathRelativeToCwd(absolutePath, this.session.cwd)}:${pageName}`,
+				sourcePath: absolutePath,
+			});
+			if (suffixResolution) {
+				const firstText = result.content.find((entry): entry is TextContent => entry.type === "text");
+				if (firstText) firstText.text = prependSuffixResolutionNotice(firstText.text, suffixResolution);
+			}
+			return result;
+		} finally {
+			await fs.rm(scratchDir, { recursive: true, force: true });
+		}
+	}
+
 	/**
 	 * Image read path — OMP pipeline (loadImageInput → resizeImage) as the
 	 * skeleton, DSH attachment commit as the exit (upstream's inline base64
@@ -369,6 +402,8 @@ export class ReadTool {
 		 * model still sees what the picture is.
 		 */
 		extraNote?: string;
+		/** The file the picture was made from, when that is not `absolutePath`. */
+		sourcePath?: string;
 	}): Promise<AgentToolResult<ReadToolDetails>> {
 		const { readPath, absolutePath, mimeType, imageMetadata, fileSize, displayPath, imageKind, extraNote } = options;
 		const finish = (
@@ -377,7 +412,7 @@ export class ReadTool {
 		): AgentToolResult<ReadToolDetails> => {
 			const details: ReadToolDetails = {};
 			if (image) details.image = image;
-			return toolResult<ReadToolDetails>(details).content(content).sourcePath(absolutePath).done();
+			return toolResult<ReadToolDetails>(details).content(content).sourcePath(options.sourcePath ?? absolutePath).done();
 		};
 		// `images.blockImages` (omp default false): kill switch at the tool entry —
 		// upstream swaps committed images for exactly this sentence at the provider
@@ -780,7 +815,13 @@ export class ReadTool {
 			}
 		}
 
-		const localTarget = await this.#applyVideoSelectorFallback(literalSplit, readPath);
+		const pdfCandidate = literalSplit.sel === undefined ? splitPdfImageReadPath(readPath) : null;
+		const pdfImageRead =
+			pdfCandidate && (await probeLiteralPathExists(readPath, this.session.cwd)) === "missing" ? pdfCandidate : null;
+
+		const localTarget = pdfImageRead
+			? { path: pdfImageRead.pdfPath, sel: undefined }
+			: await this.#applyVideoSelectorFallback(literalSplit, readPath);
 		const localReadPath = localTarget.path;
 		// Video frame selectors (`:412`, `:1h5m42s`, `:0:05`) are not line selectors;
 		// keep them out of the line parser so they reach the video reader intact.
@@ -846,6 +887,10 @@ export class ReadTool {
 
 		if (parsed.kind === "conflicts") {
 			return this.#readFileConflicts(absolutePath, suffixResolution, signal);
+		}
+
+		if (pdfImageRead) {
+			return this.#readPdfPage(absolutePath, pdfImageRead.page, suffixResolution, signal);
 		}
 
 		const imageMetadata = await readImageMetadata(absolutePath);

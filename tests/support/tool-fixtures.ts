@@ -110,3 +110,27 @@ export async function serve(handler: http.RequestListener): Promise<string> {
   servers.push(server)
   return `http://127.0.0.1:${await listen(server)}`
 }
+
+/** A PDF of letter-size pages, each drawn by its own content stream. */
+export function pdfBytes(pages: readonly string[]): Buffer {
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    `<</Type/Pages/Kids[${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}]/Count ${pages.length}>>`,
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    ...pages.flatMap((stream, i) => [
+      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${5 + i * 2} 0 R/Resources<</Font<</F1 3 0 R>>>>>>`,
+      `<</Length ${stream.length}>>stream\n${stream}\nendstream`,
+    ]),
+  ]
+  let body = '%PDF-1.4\n'
+  const offsets = objects.map((object, i) => {
+    const offset = body.length
+    body += `${i + 1} 0 obj${object}endobj\n`
+    return String(offset).padStart(10, '0')
+  })
+  const table = ['0000000000 65535 f ', ...offsets.map(offset => `${offset} 00000 n `)].join('\n')
+  return Buffer.from(`${body}xref\n0 ${objects.length + 1}\n${table}\ntrailer<</Size ${objects.length + 1}/Root 1 0 R>>\nstartxref\n${body.length}\n%%EOF`)
+}
+
+/** Page content: one line of text near the top. */
+export const pdfText = (text: string): string => `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`
