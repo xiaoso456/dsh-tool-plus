@@ -4,6 +4,7 @@
  * only stand-ins.
  */
 import { describe, expect, it, vi } from 'vitest'
+import path from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
@@ -32,9 +33,16 @@ const t = (key: string, params?: Record<string, unknown>): string => {
 function render(tool: CardToolKey, block: Record<string, unknown>, cwd: string): string {
   const row = CARD_ROWS.find(([key]) => key === tool)![1]
   const loadImage = Object.assign(async () => 'blob:image', { peek: () => 'blob:image' })
-  const html = renderToStaticMarkup(createElement(row as never, { t, toolName: tool, block, cwd, openFile: () => {}, loadImage } as never))
+  const useDisclosure = () => ({ expanded: true, setExpanded: () => {}, toggle: () => {} })
+  const html = renderToStaticMarkup(createElement(row as never, { t, toolName: tool, block, cwd, openFile: () => {}, loadImage, useDisclosure } as never))
   return html.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
 }
+
+/** The head as a reader sees it: facts separated by dots, a link in brackets. */
+const headOf = (html: string): string => html.slice(0, html.indexOf('<section>'))
+  .replace(/<button[^>]*twc-link[^>]*>([^]*?)<\/button>/, '[$1]')
+  .replace(/<span class="twc-sep"[^>]*><\/span>/g, ' · ').replace(/<span class="twc-totals[^>]*>/g, ' ')
+  .replace(/<\/?(?:span|div|button|img)[^>]*>/g, '').replaceAll('\\', '/')
 
 const settled = (tool: string, args: unknown, rest: Record<string, unknown>) => ({
   kind: 'tool-result', name: tool, call: { name: tool, argsRaw: JSON.stringify(args) }, content: [], isError: false, ...rest,
@@ -58,44 +66,55 @@ const FILES = { 'src/a.ts': 'const alpha = 1\nconst needle = 2\nconst omega = 3\
 
 /** For every tool: a call, what its collapsed head says, and what its opened body shows. */
 const CALLS: Array<[Exclude<CardToolKey, 'bash'>, Record<string, unknown>, string, string[]]> = [
-  ['read', { path: 'src/a.ts:2:raw' }, 'src/a.ts:2:raw', ['{"number":2,"text":"const needle = 2"}', '"lang":"typescript"']],
-  ['write', { path: 'src/new.ts', content: 'a\nb\n' }, 'src/new.ts</button><span class="twc-summarySuffix">· write.lines(2)', ['"code":"a\\nb\\n"', '"lang":"typescript"']],
-  ['edit', { path: 'src/b.ts', old_string: 'other', new_string: 'changed' }, 'src/b.ts</button><span class="twc-summarySuffix">· +1 -1', ['"oldText":"let other = 9","newText":"let changed = 9"']],
-  ['ast_edit', { ops: [{ pat: 'let $A = 9', out: 'let $A = 10' }], paths: ['src/b.ts'] }, 'src/b.ts</button><span class="twc-summarySuffix">· astEdit.staged · astEdit.replacements(1)', ['let $A = 9 → let $A = 10', 'let other = 10', 'astEdit.stagedNote']],
-  ['grep', { pattern: 'needle', path: 'src' }, 'needle</span><span class="twc-summarySuffix">· search.scope(src) · search.matches(1,1,1)', ['"matches":[{"lineNumber":2,"line":"const needle = 2"}]']],
-  ['glob', { path: 'src/*.ts' }, 'src/*.ts</span><span class="twc-summarySuffix">· search.paths(2,2)', ['src/a.ts', 'src/b.ts']],
-  ['ast_grep', { pat: 'const needle = $A', path: 'src' }, 'const needle = $A</span><span class="twc-summarySuffix">· search.scope(src) · search.matches(1,1,1)', ['"matches":[{"lineNumber":2,"line":"const needle = 2"}]']],
+  ['read', { path: 'src/a.ts:2:raw' }, '[src/a.ts:2:raw]', ['{"number":2,"text":"const needle = 2"}', '"lang":"typescript"']],
+  ['write', { path: 'src/new.ts', content: 'a\nb\n' }, '[src/new.ts] · write.lines(2)', ['"code":"a\\nb\\n"', '"lang":"typescript"']],
+  ['edit', { path: 'src/b.ts', old_string: 'other', new_string: 'changed' }, '[src/b.ts] +1 -1', ['"oldText":"let other = 9","newText":"let changed = 9"']],
+  ['ast_edit', { ops: [{ pat: 'let $A = 9', out: 'let $A = 10' }], paths: ['src/b.ts'] }, '[src/b.ts] · astEdit.staged · astEdit.replacements(1)', ['let $A = 9 → let $A = 10', '"oldText":"let other = 9","newText":"let other = 10"', 'astEdit.stagedNote']],
+  ['grep', { pattern: 'needle', path: 'src' }, 'needle · search.scope(src) · search.matches(1,1,1)', ['"matches":[{"lineNumber":2,"line":"const needle = 2"}]']],
+  ['glob', { path: 'src/*.ts' }, 'src/*.ts · search.paths(2,2)', ['src/a.ts', 'src/b.ts']],
+  ['ast_grep', { pat: 'const needle = $A', path: 'src' }, 'const needle = $A · search.scope(src) · search.matches(1,1,1)', ['"matches":[{"lineNumber":2,"line":"const needle = 2"}]']],
 ]
 
 describe('a finished call', () => {
   it.each(CALLS)('%s %j shows its fact when collapsed and its data when opened', async (tool, args, head, body) => {
     const { cwd, block } = await run(tool, args)
     const html = render(tool, block, cwd)
-    expect(html.replaceAll('\\\\', '/')).toContain(head)
+    expect(headOf(html)).toContain(head)
     for (const text of body) expect(html).toContain(text)
+    // The same call made from a PTC program gets the same card.
+    expect(render(tool, { ...block, parentCallId: 'outer' }, cwd)).toBe(html)
 
     // A call may say what it is for; that comes first.
-    if (tool === 'ast_edit') return
     const described = { name: tool, argsRaw: JSON.stringify({ ...args, description: '为了核对' }) }
-    expect(render(tool, { ...block, call: described }, cwd)).toContain('为了核对 · ')
+    expect(headOf(render(tool, { ...block, call: described }, cwd))).toContain(` · 为了核对 · ${head}`)
   })
 
-  it('bash shows the intent and the command, or the outcome when it was cut short', () => {
+  it('bash shows the intent, the command, and how it ended unless that was well', () => {
     const card = (value: Record<string, unknown>, text = '') => render('bash', settled('bash', { command: 'pnpm test\necho', description: '跑测试' }, { meta: bashCardMeta(value), content: [{ type: 'text', text }] }), '/w')
     const ran = { kind: 'foreground', exitCode: 2, timedOut: false, aborted: false }
-    expect(card(ran, 'out\n[exit code: 2]')).toMatch(/跑测试 · pnpm test<[^]*"output":"out","exitCode":2/)
-    expect(card({ ...ran, exitCode: null, timedOut: true })).toMatch(/<dot warning>[^]*>timedOut</)
-    expect(card({ ...ran, exitCode: null, aborted: true })).toMatch(/<dot warning>[^]*>cancelled</)
-    expect(card({ kind: 'background', jobId: 'bash-7' })).toContain('bash.background(bash-7)')
+    const failed = card(ran, 'out\n[exit code: 2]')
+    expect(headOf(failed)).toContain('跑测试 · pnpm test<badge terminal.exitCode(2)>')
+    expect(failed).toContain('"output":"out","exitCode":2')
+    expect(headOf(card({ ...ran, exitCode: 0 }))).not.toContain('<badge')
+    expect(headOf(card({ ...ran, exitCode: null }, '[killed by signal: SIGKILL]'))).toContain('<badge terminal.signal(SIGKILL)>')
+    expect(headOf(card({ ...ran, exitCode: null, timedOut: true }))).toContain('pnpm test<badge timedOut>')
+    expect(headOf(card({ ...ran, exitCode: null, aborted: true }))).toContain('pnpm test<badge cancelled>')
+    expect(headOf(card({ kind: 'background', jobId: 'bash-7' }))).toContain('pnpm test · bash.background(bash-7)')
   })
 
   it('draws an image read as a picture, also inside another tool\'s call', async () => {
     const { cwd, block, meta } = await run('read', { path: 'pic.png' }, { 'pic.png': PNG_BYTES }, imageContext().ctx)
-    expect(meta).toBeNull()
+    // The link opens the file the engine found, whatever the call called it.
+    expect(meta).toEqual({ kind: 'file', path: path.join(cwd, 'pic.png') })
     const image = { type: 'image', attachment: { attachmentId: 'sha256:1', mediaType: 'image/png', bytes: 9, width: 64, height: 64, name: 'pic.png' } }
     const withImage = { ...block, content: [...block.content.filter((part: any) => part.type === 'text'), image] }
     expect(render('read', withImage, cwd)).toContain('blob:image')
     expect(render('read', { ...withImage, parentCallId: 'outer' }, cwd)).toContain('blob:image')
+    expect(render('read', withImage, cwd)).toContain('image.openFile(pic.png)')
+    // An image from the web has no file to open; the picture still enlarges.
+    const web = render('read', { ...withImage, meta: null, call: { name: 'read', argsRaw: '{"path":"https://example.com/pic.png"}' } }, cwd)
+    expect(web).toContain('image.open(pic.png)')
+    expect(web).not.toContain('twc-link')
   })
 })
 
@@ -121,10 +140,12 @@ describe('a call without a card', () => {
       expect(html, state).not.toContain('sparkle')
     }
     expect(render(tool, states.running, '/w')).toContain('data-state="running"')
-    expect(render(tool, states.interrupted, '/w')).toContain('<dot warning>')
+    expect(headOf(render(tool, states.interrupted, '/w'))).toContain('<badge stopped>')
 
     const failed = render(tool, settled(tool, args, { isError: true, content: text }), '/w')
-    expect(failed).toMatch(/<dot error>[^]*>first line</)
+    // What failed is still named, next to why.
+    expect(headOf(failed)).toContain(fact)
+    expect(headOf(failed)).toContain(' · first line')
     expect(failed).toContain('second line')
   })
 })
@@ -134,9 +155,9 @@ describe('reads that are not a window of lines', () => {
     ['a directory', 'src'],
     ['a document or database', 'data.db'],
     ['a conflict listing', 'conflict.txt:conflicts'],
-  ])('%s has no card', async (_name, target) => {
+  ])('%s only names its file', async (_name, target) => {
     const conflict = 'a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> x\n'
-    expect((await run('read', { path: target }, { ...FILES, 'data.db': 'plain text', 'conflict.txt': conflict })).meta).toBeNull()
+    expect((await run('read', { path: target }, { ...FILES, 'data.db': 'plain text', 'conflict.txt': conflict })).meta).toMatchObject({ kind: 'file' })
   })
 })
 

@@ -209,18 +209,6 @@ export function cardMeta(block: CardBlockView): unknown {
   return isSettled(block) ? block.meta : undefined
 }
 
-/**
- * Whether the call was dispatched by another tool (a Code Dispatch child).
- * The card rows fall back to the generic shell for those, mirroring the
- * shipped rows: a child diff/read/search inside a parent card would nest a
- * surface inside the parent's own body. The read row's image branch is the
- * exception: it stands in for the shipped `read_image` view, which renders
- * its image card at nested PTC calls too.
- */
-export function isSubCall(block: CardBlockView): boolean {
-  return typeof block.parentCallId === 'string'
-}
-
 /** Longest summary the shell renders before it is clipped for the row. */
 const FIRST_LINE_MAX = 200
 
@@ -248,42 +236,59 @@ export function argText(args: Record<string, unknown> | null, name: string): str
 }
 
 /**
- * Prefix a row's own fact with the intent the call states, when it states one.
- *
- * A tool schema may carry a `description` saying what the step is for — bash
- * has it in its own schema, and a layer on top may add it to other tools. The
- * head then states that intent first and the row's fact after it, the rule the
- * bash card has always used (`读前 20 行确认行号 · src/a.ts`). A call without
- * the argument — the normal case — keeps its head exactly as before.
+ * What the call says it is for: the `description` argument bash has in its own
+ * schema and a layer on top may add to other tools.
  * @param args - the call's parsed arguments, or `null`.
- * @param summary - the row's own collapsed fact.
- * @returns `intent · summary`, or `summary` alone.
+ * @returns its first line, or `''` when the call states none.
  */
-export function withIntent(args: Record<string, unknown> | null, summary: string): string {
-  const stated = argText(args, 'description')
-  if (stated === null) return summary
-  const intent = firstLine(stated)
-  return intent === '' ? summary : `${intent} · ${summary}`
+export function callIntent(args: Record<string, unknown> | null): string {
+  return firstLine(argText(args, 'description') ?? '')
 }
 
-/** Options object passed to the owner's `openFile` (a line to land on). */
-export interface CardOpenFileOptions { line?: number }
+/** A Windows drive or UNC path, in either slash style. */
+const WINDOWS_PATH = /^(?:[a-zA-Z]:[\\/]|\\\\)/
+
+/** The part of `path` below `root`, or `null`; both slash-separated. */
+function below(path: string, root: string | undefined): string | null {
+  if (root === undefined || root === '') return null
+  const prefix = `${slashed(root).replace(/\/+$/, '')}/`
+  // Windows names are case-insensitive, and a drive letter comes in both cases.
+  const same = WINDOWS_PATH.test(root)
+    ? path.slice(0, prefix.length).toLowerCase() === prefix.toLowerCase()
+    : path.startsWith(prefix)
+  return same && path.length > prefix.length ? path.slice(prefix.length) : null
+}
+
+/** One slash style for every Windows path; the engine and the model each use their own. */
+function slashed(path: string): string {
+  return WINDOWS_PATH.test(path) ? path.replace(/\\/g, '/') : path
+}
 
 /**
- * Shorten an absolute path against the session workspace so a summary stays
- * readable in a narrow row.
+ * Shorten an absolute path so a summary stays readable in a narrow row.
  * @param path - the path to display.
  * @param cwd - the session workspace root, when known.
- * @returns the path relative to `cwd`, or `path` unchanged.
+ * @param home - the host account's home directory, when known.
+ * @returns the path relative to `cwd`, or below `~`, or itself.
  */
-export function displayPath(path: string, cwd: string | undefined): string {
-  if (cwd === undefined || cwd === '') return path
-  const root = cwd.endsWith('/') || cwd.endsWith('\\') ? cwd : `${cwd}/`
-  const normalized = path.replace(/\\/g, '/')
-  const prefix = root.replace(/\\/g, '/')
-  if (!normalized.startsWith(prefix)) return path
-  const rest = normalized.slice(prefix.length)
-  return rest === '' ? path : rest
+export function displayPath(path: string, cwd: string | undefined, home?: string | undefined): string {
+  const shown = slashed(path)
+  const inHome = below(shown, home)
+  return below(shown, cwd) ?? (inHome === null ? shown : `~/${inHome}`)
+}
+
+/**
+ * Whether the host's file viewer would find the file.
+ *
+ * It joins anything not absolute to the workspace and knows none of the shell's
+ * spellings, so `~/a` and, on Windows, `/tmp/a` or `/c/a` would open a wrong or
+ * missing file. Results name the real file; this guards what only the call says.
+ * @param path - the path a link would open.
+ * @param cwd - the session workspace root, which tells the host's platform.
+ */
+export function isOpenablePath(path: string, cwd: string | undefined): boolean {
+  if (path === '' || /^~(?:[\\/]|$)/.test(path) || /^[a-zA-Z][a-zA-Z0-9+.-]+:\/\//.test(path)) return false
+  return !(path.startsWith('/') && cwd !== undefined && WINDOWS_PATH.test(cwd))
 }
 
 /**

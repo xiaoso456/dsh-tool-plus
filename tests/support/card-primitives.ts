@@ -13,10 +13,13 @@ const data = (name: string) => (props: Record<string, unknown>): ReactNode => {
 const icon = (name: string) => (): ReactNode => `<${name}>`
 
 /** The collapsed head and the body both print: a test wants to see either. */
-export const DisclosureRow = (props: { icon?: ReactNode; title?: string; collapsedContent?: ReactNode; children?: ReactNode }): ReactNode =>
-  createElement('div', null, props.icon, props.title, props.collapsedContent, createElement('section', null, props.children))
+export const DisclosureRow = (props: { icon?: ReactNode; title?: string; collapsedContent?: ReactNode; headerAccessory?: ReactNode; children?: ReactNode }): ReactNode =>
+  createElement('div', null, props.icon, props.title, props.collapsedContent, props.headerAccessory, createElement('section', null, props.children))
 
-export const StateDot = (props: { state: string }): ReactNode => `<dot ${props.state}>`
+export const TextShimmer = (props: { children?: ReactNode }): ReactNode => props.children
+export const Tag = (props: { children?: ReactNode }): ReactNode => ['<badge ', props.children, '>']
+export const InspectButton = (props: { label: string }): ReactNode => createElement('button', null, props.label)
+export const ImageLightbox = (): ReactNode => null
 export const CodeBlock = data('code')
 export const DiffBlock = data('diff')
 export const ReadBlock = data('read')

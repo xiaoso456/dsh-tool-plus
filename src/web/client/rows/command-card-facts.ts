@@ -1,48 +1,14 @@
 /**
- * Collapsed-fact builders for the two command-shaped cards: the command a
- * `bash` description hides, and the rewrite rule an `ast_edit` preview only
- * shows once expanded.
- *
- * Both cards collapse to one head line. `bash`'s head used to be the model's
- * own `description` — a sentence about intent, never the command that ran — so
- * the only way to learn what executed was to expand the card. `ast_edit`'s head
- * names the file and the replacement count, and its body previews the *result*:
- * the rule that produced that result lives only in the call's `ops` argument,
- * which no card showed at all. Each builder recovers one fact from the call's
- * own arguments, so nothing is inferred from output, and a call head that fell
- * outside the session window degrades to the facts the card already holds.
+ * The rewrite rule behind an `ast_edit` preview: the preview shows the result,
+ * and the rule that produced it lives only in the call's `ops` argument.
  * @module @xiaoso/dsh-tool-plus/web/client/rows/command-card-facts
  */
 
-import { argText, firstLine, type CardTranslate } from '../row-utils.ts'
+import { argText, type CardTranslate } from '../row-utils.ts'
 
 /** Whether `value` is a plain object — the only op shape the engine sends. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/**
- * The `bash` card's collapsed summary: what ran, placed after the sentence
- * saying why.
- *
- * The command is the fact the head must carry, so the description can never be
- * the whole summary — it is a prefix at most. Only its first line is used: a
- * summary is one row high, and the rest of a multi-line command belongs to the
- * expanded body, which draws the whole thing.
- * @param description - the model's one-line intent, or `null` when absent.
- * @param command - the command actually executed (never empty).
- * @param outcome - the interruption word (`timedOut` / `cancelled`), or `null`.
- * @returns the outcome alone when the run was interrupted; otherwise the
- *   description joined to the command's first line, or that line alone.
- */
-export function bashCardSummary(description: string | null, command: string, outcome: string | null): string {
-  // An interrupted run has no result to describe: the deadline or the
-  // cancellation IS the outcome, and it must not be pushed out of the row by a
-  // description — that word is the one fact the reader still has to see.
-  if (outcome !== null && outcome !== '') return outcome
-  const intent = description === null ? '' : description.trim()
-  const line = firstLine(command)
-  return intent === '' ? line : `${intent} · ${line}`
 }
 
 /**

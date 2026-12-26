@@ -51,8 +51,8 @@ export type ToolCardLocaleKey =
   // Background bash hand-off (generic shell).
   | 'bash.background'
   // Image card: loader states, the open affordance, and the lightbox chrome.
-  | 'image.loading' | 'image.loadFailed' | 'image.open' | 'image.openNamed'
-  | 'image.dialog' | 'image.close' | 'image.unnamed' | 'image.caption'
+  | 'image.loading' | 'image.loadFailed' | 'image.open' | 'image.openFile'
+  | 'image.dialog' | 'image.close' | 'image.unnamed' | 'image.size' | 'image.sizeDownscaled'
   // Generic shell fallbacks.
   | 'generic.params' | 'generic.noDetail' | 'inspect'
 
@@ -121,15 +121,16 @@ export const zh: Record<ToolCardLocaleKey, string> = {
   'bash.background': '后台任务 {jobId}',
   'image.loading': '加载中',
   'image.loadFailed': '加载失败',
-  'image.open': '查看原图',
-  'image.openNamed': '查看原图：{name}',
+  'image.open': '查看原图：{name}',
+  'image.openFile': '在侧边栏打开 {name}',
   'image.dialog': '原图预览',
   'image.close': '关闭',
   'image.unnamed': '图片',
-  'image.caption': '{name} · {width}×{height} · {size}',
+  'image.size': '{width}×{height} · {size}',
+  'image.sizeDownscaled': '{width}×{height} · {size}，由 {originalWidth}×{originalHeight} 缩小',
   'generic.params': '{count} 个参数',
   'generic.noDetail': '没有更多可展示的细节',
-  inspect: '查看',
+  inspect: '查看轨迹',
 }
 
 /** English dictionary, checked complete against the zh key set. */
@@ -194,15 +195,16 @@ export const en: Record<ToolCardLocaleKey, string> = {
   'bash.background': 'Background job {jobId}',
   'image.loading': 'Loading',
   'image.loadFailed': 'Load failed',
-  'image.open': 'View original',
-  'image.openNamed': 'View original: {name}',
+  'image.open': 'View original: {name}',
+  'image.openFile': 'Open {name} in the side bar',
   'image.dialog': 'Original image',
   'image.close': 'Close',
   'image.unnamed': 'Image',
-  'image.caption': '{name} · {width}×{height} · {size}',
+  'image.size': '{width}×{height} · {size}',
+  'image.sizeDownscaled': '{width}×{height} · {size}, scaled down from {originalWidth}×{originalHeight}',
   'generic.params': '{count} params',
   'generic.noDetail': 'No further detail',
-  inspect: 'Inspect',
+  inspect: 'View trajectory',
 }
 
 /** The bilingual bundle handed to `ctx.locale.register(CARD_LOCALE_NS, …)`. */

@@ -185,26 +185,162 @@
       "text": "MOCK_E2E_IMG_FINAL"
     },
     {
-      "name": "ptcimg-01-run",
-      "match": { "requestIndex": 0, "firstUserMessageContains": "E2E-PTCIMG" },
-      "reasoning": "在 PTC 模式里用 run_code 调 read，读一张图标。",
+      "name": "cards-01-setup",
+      "match": {
+        "requestIndex": 0,
+        "firstUserMessageContains": "E2E-CARDS"
+      },
+      "reasoning": "先放几份示例文件，图片放进 /tmp。",
       "toolCalls": [
         {
-          "id": "call_ptc_read_image",
-          "name": "run_code",
-          "arguments": "{\"code\":\"const r = await tools.read({ path: '<assets>/icon.png' });\\ninspect('PTC_IMAGE_SUBCALL_OK', 'read complete');\",\"description\":\"Read an icon inside a PTC program\"}"
+          "id": "call_cards_01_setup_0",
+          "name": "bash",
+          "arguments": "{\"command\": \"mkdir -p cards-demo/src && cp '<assets>/icon.png' /tmp/tool-plus-cards.png\\ncat > cards-demo/src/cart.ts <<'EOF'\\nimport { priceOf } from './price'\\n\\nexport interface Line {\\n  sku: string\\n  count: number\\n}\\n\\n/** The sum of every line, in cents. */\\nexport function total(lines: Line[]): number {\\n  let sum = 0\\n  for (const line of lines) {\\n    sum += priceOf(line.sku) * line.count\\n  }\\n  return sum\\n}\\nEOF\\ncat > cards-demo/src/price.ts <<'EOF'\\nconst PRICES: Record<string, number> = { tea: 1200, cup: 3500 }\\n\\nexport function priceOf(sku: string): number {\\n  console.log('price', sku)\\n  return PRICES[sku] ?? 0\\n}\\nEOF\\nls cards-demo/src\", \"description\": \"准备示例文件\"}"
         }
       ]
     },
     {
-      "name": "ptcimg-02-final",
+      "name": "cards-02-look",
       "match": {
         "requestIndex": 1,
-        "firstUserMessageContains": "E2E-PTCIMG",
-        "toolResultContains": "PTC_IMAGE_SUBCALL_OK"
+        "firstUserMessageContains": "E2E-CARDS"
       },
-      "reasoning": "PTC 子调用 read 已经返回图片，收尾。",
-      "text": "MOCK_E2E_PTCIMG_FINAL"
+      "reasoning": "看图、看代码、搜一下谁在用它。",
+      "toolCalls": [
+        {
+          "id": "call_cards_02_look_0",
+          "name": "read",
+          "arguments": "{\"path\": \"/tmp/tool-plus-cards.png\"}"
+        },
+        {
+          "id": "call_cards_02_look_1",
+          "name": "read",
+          "arguments": "{\"path\": \"cards-demo/src/cart.ts:8-15\"}"
+        },
+        {
+          "id": "call_cards_02_look_2",
+          "name": "grep",
+          "arguments": "{\"pattern\": \"priceOf\", \"path\": \"cards-demo/src\"}"
+        },
+        {
+          "id": "call_cards_02_look_3",
+          "name": "glob",
+          "arguments": "{\"path\": \"cards-demo/**/*.ts\"}"
+        }
+      ]
+    },
+    {
+      "name": "cards-03-change",
+      "match": {
+        "requestIndex": 2,
+        "firstUserMessageContains": "E2E-CARDS"
+      },
+      "reasoning": "改写求和，补一个格式化函数，再预览一处结构化改写。",
+      "toolCalls": [
+        {
+          "id": "call_cards_03_change_0",
+          "name": "edit",
+          "arguments": "{\"path\": \"cards-demo/src/cart.ts\", \"old_string\": \"  let sum = 0\\n  for (const line of lines) {\\n    sum += priceOf(line.sku) * line.count\\n  }\\n  return sum\", \"new_string\": \"  return lines.reduce((sum, line) => sum + priceOf(line.sku) * line.count, 0)\"}"
+        },
+        {
+          "id": "call_cards_03_change_1",
+          "name": "write",
+          "arguments": "{\"path\": \"cards-demo/src/format.ts\", \"content\": \"/** 1234 -> 12.34 */\\nexport const yuan = (cents: number): string => (cents / 100).toFixed(2)\\n\"}"
+        },
+        {
+          "id": "call_cards_03_change_2",
+          "name": "ast_edit",
+          "arguments": "{\"ops\": [{\"pat\": \"console.log($$$ARGS)\", \"out\": \"logger.debug($$$ARGS)\"}], \"paths\": [\"cards-demo/src/price.ts\"]}"
+        }
+      ]
+    },
+    {
+      "name": "cards-04-apply",
+      "match": {
+        "requestIndex": 3,
+        "firstUserMessageContains": "E2E-CARDS"
+      },
+      "reasoning": "预览没问题，写入。",
+      "toolCalls": [
+        {
+          "id": "call_cards_04_apply_0",
+          "name": "ast_edit_apply",
+          "arguments": "{\"reason\": \"预览符合预期\"}"
+        }
+      ]
+    },
+    {
+      "name": "cards-05-fail",
+      "match": {
+        "requestIndex": 4,
+        "firstUserMessageContains": "E2E-CARDS"
+      },
+      "reasoning": "再来几个会失败的：退出码非 0、找不到原文、文件不存在。",
+      "toolCalls": [
+        {
+          "id": "call_cards_05_fail_0",
+          "name": "bash",
+          "arguments": "{\"command\": \"echo '1 failed, 12 passed'; exit 1\", \"description\": \"跑一遍测试\"}"
+        },
+        {
+          "id": "call_cards_05_fail_1",
+          "name": "edit",
+          "arguments": "{\"path\": \"cards-demo/src/price.ts\", \"old_string\": \"const PRICE = 1\", \"new_string\": \"const PRICE = 2\"}"
+        },
+        {
+          "id": "call_cards_05_fail_2",
+          "name": "read",
+          "arguments": "{\"path\": \"cards-demo/src/missing.ts\"}"
+        }
+      ]
+    },
+    {
+      "name": "cards-06-wait",
+      "match": {
+        "requestIndex": 5,
+        "firstUserMessageContains": "E2E-CARDS"
+      },
+      "reasoning": "最后跑一条慢的，看运行中的样子。",
+      "toolCalls": [
+        {
+          "id": "call_cards_06_wait_0",
+          "name": "bash",
+          "arguments": "{\"command\": \"sleep 6; echo done\", \"description\": \"等 6 秒\"}"
+        }
+      ]
+    },
+    {
+      "name": "cards-07-final",
+      "match": {
+        "requestIndex": 6,
+        "firstUserMessageContains": "E2E-CARDS"
+      },
+      "reasoning": "都走完了。",
+      "text": "MOCK_E2E_CARDS_FINAL"
+    },
+    {
+      "name": "ptccards-01-run",
+      "match": {
+        "requestIndex": 0,
+        "firstUserMessageContains": "E2E-PTCCARDS"
+      },
+      "reasoning": "同样的步骤，放进一段程序里跑。",
+      "toolCalls": [
+        {
+          "id": "call_ptccards_01_run_0",
+          "name": "run_code",
+          "arguments": "{\"code\": \"const attempt = async (call) => { try { return await call() } catch (error) { return String(error) } }\\nawait attempt(() => tools.bash({\\\"command\\\": \\\"mkdir -p cards-demo/src && cp '<assets>/icon.png' /tmp/tool-plus-cards.png\\\\ncat > cards-demo/src/cart.ts <<'EOF'\\\\nimport { priceOf } from './price'\\\\n\\\\nexport interface Line {\\\\n  sku: string\\\\n  count: number\\\\n}\\\\n\\\\n/** The sum of every line, in cents. */\\\\nexport function total(lines: Line[]): number {\\\\n  let sum = 0\\\\n  for (const line of lines) {\\\\n    sum += priceOf(line.sku) * line.count\\\\n  }\\\\n  return sum\\\\n}\\\\nEOF\\\\ncat > cards-demo/src/price.ts <<'EOF'\\\\nconst PRICES: Record<string, number> = { tea: 1200, cup: 3500 }\\\\n\\\\nexport function priceOf(sku: string): number {\\\\n  console.log('price', sku)\\\\n  return PRICES[sku] ?? 0\\\\n}\\\\nEOF\\\\nls cards-demo/src\\\", \\\"description\\\": \\\"准备示例文件\\\"}))\\nawait attempt(() => tools.read({\\\"path\\\": \\\"/tmp/tool-plus-cards.png\\\"}))\\nawait attempt(() => tools.read({\\\"path\\\": \\\"cards-demo/src/cart.ts:8-15\\\"}))\\nawait attempt(() => tools.grep({\\\"pattern\\\": \\\"priceOf\\\", \\\"path\\\": \\\"cards-demo/src\\\"}))\\nawait attempt(() => tools.glob({\\\"path\\\": \\\"cards-demo/**/*.ts\\\"}))\\nawait attempt(() => tools.edit({\\\"path\\\": \\\"cards-demo/src/cart.ts\\\", \\\"old_string\\\": \\\"  let sum = 0\\\\n  for (const line of lines) {\\\\n    sum += priceOf(line.sku) * line.count\\\\n  }\\\\n  return sum\\\", \\\"new_string\\\": \\\"  return lines.reduce((sum, line) => sum + priceOf(line.sku) * line.count, 0)\\\"}))\\nawait attempt(() => tools.write({\\\"path\\\": \\\"cards-demo/src/format.ts\\\", \\\"content\\\": \\\"/** 1234 -> 12.34 */\\\\nexport const yuan = (cents: number): string => (cents / 100).toFixed(2)\\\\n\\\"}))\\nawait attempt(() => tools.ast_edit({\\\"ops\\\": [{\\\"pat\\\": \\\"console.log($$$ARGS)\\\", \\\"out\\\": \\\"logger.debug($$$ARGS)\\\"}], \\\"paths\\\": [\\\"cards-demo/src/price.ts\\\"]}))\\nawait attempt(() => tools.ast_edit_apply({\\\"reason\\\": \\\"预览符合预期\\\"}))\\nawait attempt(() => tools.bash({\\\"command\\\": \\\"echo '1 failed, 12 passed'; exit 1\\\", \\\"description\\\": \\\"跑一遍测试\\\"}))\\nawait attempt(() => tools.edit({\\\"path\\\": \\\"cards-demo/src/price.ts\\\", \\\"old_string\\\": \\\"const PRICE = 1\\\", \\\"new_string\\\": \\\"const PRICE = 2\\\"}))\\nawait attempt(() => tools.read({\\\"path\\\": \\\"cards-demo/src/missing.ts\\\"}))\\ninspect('PTC_CARDS_OK', 'all calls made')\", \"description\": \"在一段程序里走完看、搜、改\"}"
+        }
+      ]
+    },
+    {
+      "name": "ptccards-02-final",
+      "match": {
+        "requestIndex": 1,
+        "firstUserMessageContains": "E2E-PTCCARDS"
+      },
+      "reasoning": "程序跑完了。",
+      "text": "MOCK_E2E_PTCCARDS_FINAL"
     }
   ],
   "fallback": {

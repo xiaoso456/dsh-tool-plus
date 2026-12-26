@@ -3,11 +3,11 @@
  * the pure functions under the rows that web-cards.spec.ts renders.
  */
 import { describe, expect, it } from 'vitest'
-import { cardState, displayPath, firstLine, lineCount, parseShellStatus, withIntent } from '../../src/web/client/row-utils.ts'
+import { cardState, callIntent, displayPath, firstLine, isOpenablePath, lineCount, parseShellStatus } from '../../src/web/client/row-utils.ts'
 import { astEditRuleLine } from '../../src/web/client/rows/command-card-facts.ts'
 import { fallbackCardLink, fallbackCardSummary } from '../../src/web/client/rows/fallback-card-facts.ts'
 import { imageCardMaterial, imageFitBox } from '../../src/web/client/rows/image-card.ts'
-import { searchCardSuffix } from '../../src/web/client/rows/search-card-facts.ts'
+import { searchCardFacts } from '../../src/web/client/rows/search-card-facts.ts'
 import * as contract from '../../src/web/contract.ts'
 import { projectAstEditCardMeta } from '../../src/web/host/ast-edit.ts'
 import { parseNumberedDiffHunks, projectEditCardMeta } from '../../src/web/host/edit.ts'
@@ -20,7 +20,7 @@ describe('the fact a head states', () => {
   it.each<[string, Record<string, unknown> | null, string]>([
     ['read', { path: 'D:/ws/src/a.ts:1-2' }, 'src/a.ts:1-2'],
     ['read', { file_path: 'D:/ws/src/a.ts' }, 'src/a.ts'],
-    ['bash', { command: 'ls', description: '列目录' }, '列目录 · ls'],
+    ['bash', { command: 'ls', description: '列目录' }, 'ls'],
     ['ast_edit', { paths: ['D:/ws/src/a.ts'] }, 'src/a.ts'],
     ['grep', { path: 'src', pattern: 'alpha\nbeta' }, 'alpha'],
     // The engine reads file_path first; naming the other one would be a lie.
@@ -47,13 +47,13 @@ describe('the fact a head states', () => {
   })
 
   it.each([
-    [{ path: '/w/app/a.ts; /w/app/src' }, '· search.scope a.ts; src · search.matches 1 1 1'],
+    [{ path: '/w/app/a.ts; /w/app/src' }, ['search.scope a.ts; src', 'search.matches 1 1 1']],
     // The end of a long path says which directory it was.
-    [{ path: '/w/app/packages/something/deeply/nested/fixtures' }, '· search.scope …/deeply/nested/fixtures · search.matches 1 1 1'],
-    [{}, '· search.matches 1 1 1'],
-  ])('a search scope %j', (args, suffix) => {
+    [{ path: '/w/app/packages/something/deeply/nested/fixtures' }, ['search.scope …/deeply/nested/fixtures', 'search.matches 1 1 1']],
+    [{}, ['search.matches 1 1 1']],
+  ])('a search scope %j', (args, facts) => {
     const meta = { kind: 'search', shape: 'matches', files: [{ path: 'a', matches: [{ lineNumber: 1, line: 'x' }] }], truncated: false, total: 1 } as const
-    expect(searchCardSuffix(args, meta as never, '/w/app', t)).toBe(suffix)
+    expect(searchCardFacts(args, meta as never, '/w/app', t)).toEqual(facts)
   })
 
   it('an ast_edit rule, and how many more there were', () => {
@@ -62,11 +62,33 @@ describe('the fact a head states', () => {
   })
 
   it('small text rules', () => {
-    expect(withIntent({ description: '  \n' }, 'fact')).toBe('fact')
-    expect(displayPath('D:\\w\\app\\src\\a.ts', 'D:\\w\\app')).toBe('src/a.ts')
-    expect(displayPath('/other/a.ts', '/w/app')).toBe('/other/a.ts')
+    expect(callIntent({ description: '  \n' })).toBe('')
     expect(firstLine(`\n${'x'.repeat(500)}\nrest`)).toHaveLength(200)
     expect(['', 'a', 'a\n', 'a\nb'].map(lineCount)).toEqual([0, 1, 1, 2])
+  })
+})
+
+describe('paths', () => {
+  it.each([
+    ['D:\\w\\app\\src\\a.ts', 'src/a.ts'],
+    ['d:/w/app/src/a.ts', 'src/a.ts'],
+    ['C:\\Users\\me\\pic.png', '~/pic.png'],
+    ['E:\\other\\a.ts', 'E:/other/a.ts'],
+    ['D:\\w\\apple\\a.ts', 'D:/w/apple/a.ts'],
+    ['src/a.ts', 'src/a.ts'],
+  ])('%s is shown as %s', (path, shown) => {
+    expect(displayPath(path, 'D:\\w\\app', 'C:\\Users\\me')).toBe(shown)
+  })
+
+  it('a backslash in a POSIX name stays one', () => {
+    expect(displayPath('/w/app/a\\b', '/w/app', '/home/me')).toBe('a\\b')
+  })
+
+  it.each([
+    ['src/a.ts', 'D:\\w', true], ['C:/a.ts', 'D:\\w', true], ['/tmp/a.ts', '/w', true],
+    ['~/a.ts', '/w', false], ['/tmp/a.ts', 'D:\\w', false], ['/c/a.ts', 'D:\\w', false], ['https://x/a', 'D:\\w', false],
+  ])('%s in %s can be opened by the host: %s', (path, cwd, openable) => {
+    expect(isOpenablePath(path, cwd)).toBe(openable)
   })
 })
 

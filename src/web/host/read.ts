@@ -13,7 +13,8 @@
  *    entries carry no file line number and must be dropped, or the card's
  *    "strictly increasing" rule breaks;
  *  - only local, text-like reads take the card. Images, directories,
- *    `conflict://N`, web URLs, SQLite, archives and converted documents all fall back to the generic shell.
+ *    SQLite, archives and converted documents only name the file they came from
+ *    (`{kind:'file', path}`); `conflict://N` and web URLs name nothing.
  *
  * The projection is bounded: past {@link READ_META_MAX_BYTES} whole trailing
  * lines are dropped, and an empty window projects to `null` rather than to an
@@ -24,7 +25,7 @@
 
 import * as path from 'node:path'
 import { READ_META_MAX_BYTES, capTail } from '../contract.ts'
-import type { CardReadLine, ReadCardMeta } from '../contract.ts'
+import type { CardReadLine, ReadCardMeta, ReadFileCardMeta } from '../contract.ts'
 import { getLanguageFromPath } from '../../tools/omp/utils/lang-from-path.ts'
 
 /** `scheme://` — `file://` is still a local read; every other scheme is not. */
@@ -128,6 +129,24 @@ function readWindowLines(text: string, startLine: number, rawNumbers: unknown): 
 }
 
 /**
+ * Project a read result value into card metadata: the line window when there is
+ * one, otherwise the file that was read.
+ * @param args - the tool's arguments (only `path` is read).
+ * @param value - the tool's output value, as the adapter projects it.
+ * @returns the card metadata, or `null` when the read names no local file.
+ */
+export function readCardMeta(args: unknown, value: unknown): ReadCardMeta | ReadFileCardMeta | null {
+  return readWindowMeta(args, value) ?? readFileMeta(value)
+}
+
+/** The file the engine reports as its source; it is already resolved. */
+function readFileMeta(value: unknown): ReadFileCardMeta | null {
+  if (!isRecord(value) || !isRecord(value.source) || value.source.type !== 'path') return null
+  const source = nonBlankString(value.source.value)
+  return source === undefined || !path.isAbsolute(source) ? null : { kind: 'file', path: source }
+}
+
+/**
  * Project a read result value into read-card metadata.
  *
  * Every emitted field is plain JSON and no key is ever `undefined`: the metadata
@@ -138,7 +157,7 @@ function readWindowLines(text: string, startLine: number, rawNumbers: unknown): 
  * @param value - the tool's output value, as the adapter projects it.
  * @returns the card metadata, or `null` when this read does not take the card.
  */
-export function readCardMeta(args: unknown, value: unknown): ReadCardMeta | null {
+function readWindowMeta(args: unknown, value: unknown): ReadCardMeta | null {
   if (!isRecord(value)) return null
   // Images and directories render their own row / tree; several text blocks mean
   // this was a multi-target or enveloped read, not one line window.

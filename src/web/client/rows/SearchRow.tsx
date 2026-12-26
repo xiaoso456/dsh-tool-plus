@@ -8,16 +8,17 @@
  * @module @xiaoso/dsh-tool-plus/web/client/rows/SearchRow
  */
 
+import { useMemo } from 'react'
 import { SearchBlock } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowSearchCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
 import {
-  argText, argsSummary, cardMeta, cardState, cardTitle, isErrorResult, isSubCall, parseCardArgs,
-  searchBlockLabels, withIntent,
+  argText, argsSummary, cardMeta, cardState, cardTitle, displayPath, isErrorResult, parseCardArgs, searchBlockLabels,
 } from '../row-utils.ts'
-import { searchCardSuffix } from './search-card-facts.ts'
+import { searchCardFacts } from './search-card-facts.ts'
+import { Facts } from '../Facts.tsx'
 import { CardBoundary, GenericCard, ToolCardShell } from '../ToolCardShell.tsx'
 
 /** Props the slot hands this row, plus its own locale seat. */
@@ -29,12 +30,12 @@ type RowProps = ToolCallViewProps & PropsLocale<typeof CARD_LOCALE_NS>
  * @returns the search card, or the generic shell with the result text.
  */
 export default function SearchRow(props: RowProps) {
-  const { t, block } = props
+  const { t } = props
   // The same row is registered for grep, glob, and ast_grep; grep is the
   // fallback for a window-truncated call that carries no name at all.
   const title = cardTitle(props.toolName, t, 'title.grep')
   return (
-    <CardBoundary t={t} title={title} block={block}>
+    <CardBoundary {...props} title={title}>
       <SearchCard {...props} title={title} />
     </CardBoundary>
   )
@@ -46,12 +47,13 @@ export default function SearchRow(props: RowProps) {
  * @returns the search card.
  */
 function SearchCard(props: RowProps & { title: string }) {
-  const { t, block, cwd, inspect, title, toolName } = props
+  const { t, block, cwd, home } = props
   const args = parseCardArgs(block)
-  const meta = narrowSearchCardMeta(cardMeta(block))
-  // A Code Dispatch child's result is drawn by its parent card's own body.
-  if (isSubCall(block) || isErrorResult(block) || meta === null) {
-    return <GenericCard t={t} title={title} block={block} args={args} toolName={toolName} cwd={cwd} inspect={inspect} />
+  const meta = useMemo(() => narrowSearchCardMeta(cardMeta(block)), [block])
+  const paths = useMemo(() => meta?.shape === 'paths' ? meta.paths.map(path => displayPath(path, cwd, home)) : [], [meta, cwd, home])
+  const files = useMemo(() => meta?.shape === 'matches' ? meta.files.map(file => ({ ...file, path: displayPath(file.path, cwd, home) })) : [], [meta, cwd, home])
+  if (isErrorResult(block) || meta === null) {
+    return <GenericCard {...props} args={args} />
   }
   // The subject of the search — `pattern` for grep, `pat` for ast_grep, the
   // path for glob — is the most useful summary; the banner inside the block
@@ -61,19 +63,18 @@ function SearchCard(props: RowProps & { title: string }) {
   const labels = searchBlockLabels(t)
   return (
     <ToolCardShell
-      t={t}
+      {...props}
+      args={args}
       state={cardState(block)}
-      title={title}
-      tool={toolName}
-      summary={withIntent(args, subject ?? argsSummary(args, t))}
-      summarySuffix={searchCardSuffix(args, meta, cwd, t)}
-      inspect={inspect}
+      summary={meta.shape === 'paths' && subject !== null ? displayPath(subject, cwd, home) : subject ?? argsSummary(args, t)}
+      summaryKind={meta.shape === 'matches' && subject !== null ? 'code' : 'text'}
+      suffix={<Facts items={searchCardFacts(args, meta, cwd, t)} />}
     >
       {meta.shape === 'matches'
         ? (
           <SearchBlock
             kind="matches"
-            files={meta.files}
+            files={files}
             truncated={meta.truncated}
             total={meta.total}
             labels={labels}
@@ -83,7 +84,7 @@ function SearchCard(props: RowProps & { title: string }) {
         : (
           <SearchBlock
             kind="paths"
-            paths={meta.paths}
+            paths={paths}
             truncated={meta.truncated}
             total={meta.total}
             labels={labels}

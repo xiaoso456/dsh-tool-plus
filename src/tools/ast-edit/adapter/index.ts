@@ -22,7 +22,7 @@ import { AstEditTool } from '../../omp/tools/ast-edit.ts'
 import { APPLY_TOOL_NAME, DISCARD_TOOL_NAME } from '../../omp/tools/resolve.ts'
 // Web 卡片投影（plan web-tool-cards §4.3）：预览取引擎 displayContent，计数取 fileReplacements。
 import { projectAstEditCardMeta } from '../../../web/host/ast-edit.ts'
-import type { AstEditCardMeta } from '../../../web/contract.ts'
+import type { AstEditCardMeta, CardDiffHunk } from '../../../web/contract.ts'
 import astEditMd from '../../omp/prompts/tools/ast-edit.md' with { type: 'text' }
 
 /**
@@ -31,12 +31,14 @@ import astEditMd from '../../omp/prompts/tools/ast-edit.md' with { type: 'text' 
  */
 function astEditCardFields(card: AstEditCardMeta): {
   preview: string
+  diffs?: CardDiffHunk[]
   files: { path: string; count: number }[]
   replacements: number
   applied: boolean
 } {
   return {
     preview: card.preview,
+    ...card.diffs === undefined ? {} : { diffs: card.diffs },
     files: card.files,
     replacements: card.replacements,
     applied: card.applied,
@@ -47,6 +49,7 @@ function astEditCardFields(card: AstEditCardMeta): {
 export interface AstEditToolOutput {
   text: string
   preview?: string
+  diffs?: CardDiffHunk[]
   files?: { path: string; count: number }[]
   replacements?: number
   applied?: boolean
@@ -105,6 +108,18 @@ export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): (
         properties: {
           text: { type: 'string', required: true },
           preview: { type: 'string' },
+          diffs: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                path: { type: 'string', required: true },
+                oldText: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true },
+                newText: { type: 'string', required: true },
+              },
+            },
+          },
           files: {
             type: 'array',
             items: {
@@ -127,7 +142,8 @@ export function registerAstEdit(ctx: Context, getConfig: () => RuntimeConfig): (
         (typeof value?.preview === 'string' && value.preview !== ''
           ? {
               kind: 'ast_edit',
-              preview: value.preview,
+              // 有 diffs 时不再重复带预览原文，两份都带会超出 meta 上限。
+              ...Array.isArray(value.diffs) ? { preview: '', diffs: value.diffs } : { preview: value.preview },
               files: Array.isArray(value.files) ? value.files : [],
               replacements: typeof value.replacements === 'number' ? value.replacements : 0,
               applied: value.applied === true,

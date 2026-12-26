@@ -31,13 +31,15 @@ import { argText, displayPath } from '../row-utils.ts'
  * @param args - the call's parsed arguments, or `null` when its head is gone.
  * @param metaPath - the Host-projected path (already selector-free).
  * @param cwd - the session workspace root, when known.
+ * @param home - the host account's home directory, when known.
  * @returns the workspace-shortened argument path, or the projected path.
  */
 export function readCardSummary(
   args: Record<string, unknown> | null,
   metaPath: string,
   cwd: string | undefined,
+  home?: string | undefined,
 ): string {
   const asked = argText(args, 'path')
-  return displayPath(asked ?? metaPath, cwd)
+  return displayPath(asked ?? metaPath, cwd, home)
 }

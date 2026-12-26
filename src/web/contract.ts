@@ -186,8 +186,10 @@ export type EditCardMeta = {
 /** `ast_edit` card metadata: the engine's change preview plus its counters. */
 export type AstEditCardMeta = {
   kind: 'ast_edit'
-  /** The engine's display text for the applied replacements. */
+  /** The engine's display text; left empty on the wire when `diffs` says the same. */
   preview: string
+  /** The previewed changes; absent when only the text is known. */
+  diffs?: CardDiffHunk[]
   /** Files touched, with their replacement counts. */
   files: { path: string; count: number }[]
   /** Total replacements applied. */
@@ -211,6 +213,20 @@ export type ReadCardMeta = {
   complete?: true
   /** Grammar hint for the file; omitted when the path names no language. */
   lang?: string
+}
+
+/**
+ * `read` metadata for everything that is not a window of lines (an image, a
+ * directory, a document, a database): just the file the engine really opened.
+ *
+ * The call's own spelling cannot stand in for it — `~/a.png`, `/tmp/a.png` and
+ * `/c/x/a.png` are the engine's dialects, and the host's file viewer resolves
+ * none of them.
+ */
+export type ReadFileCardMeta = {
+  kind: 'file'
+  /** The absolute native path, selector already stripped. */
+  path: string
 }
 
 /** `grep` / `ast_grep` search metadata. */
@@ -319,7 +335,12 @@ export function narrowWriteCardMeta(meta: unknown): WriteCardMeta | null {
 export function narrowEditCardMeta(meta: unknown): EditCardMeta | null {
   if (!isRecord(meta) || meta.kind !== 'edit') return null
   if (jsonByteLength(meta) > EDIT_META_MAX_BYTES) return null
-  const raw = meta.diffs
+  const diffs = narrowDiffs(meta.diffs)
+  return diffs === null ? null : { kind: 'edit', diffs }
+}
+
+/** Narrow a non-empty hunk list, or `null` when any hunk is malformed. */
+function narrowDiffs(raw: unknown): CardDiffHunk[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null
   const diffs: CardDiffHunk[] = []
   for (const hunk of raw) {
@@ -331,7 +352,7 @@ export function narrowEditCardMeta(meta: unknown): EditCardMeta | null {
     if (typeof newText !== 'string') return null
     diffs.push({ path, oldText, newText })
   }
-  return { kind: 'edit', diffs }
+  return diffs
 }
 
 /**
@@ -354,7 +375,8 @@ export function narrowAstEditCardMeta(meta: unknown): AstEditCardMeta | null {
     if (path === null || count === null) return null
     files.push({ path, count })
   }
-  return { kind: 'ast_edit', preview: meta.preview, files, replacements, applied: meta.applied }
+  const diffs = narrowDiffs(meta.diffs)
+  return { kind: 'ast_edit', preview: meta.preview, ...diffs === null ? {} : { diffs }, files, replacements, applied: meta.applied }
 }
 
 /**
@@ -386,6 +408,17 @@ export function narrowReadCardMeta(meta: unknown): ReadCardMeta | null {
     lines.push({ number, text: line.text })
   }
   return { kind: 'read', path, offset, lines, totalLines, ...meta.complete === true ? { complete: true } : {}, ...lang(meta.lang) }
+}
+
+/**
+ * Narrow opaque metadata to a {@link ReadFileCardMeta}.
+ * @param meta - the result node's `meta` field.
+ * @returns the narrowed metadata, or `null` when it names no file.
+ */
+export function narrowReadFileCardMeta(meta: unknown): ReadFileCardMeta | null {
+  if (!isRecord(meta) || meta.kind !== 'file') return null
+  const path = nonBlankString(meta.path)
+  return path === null ? null : { kind: 'file', path }
 }
 
 /** Narrow one grouped-matches file entry, or `null` when malformed. */

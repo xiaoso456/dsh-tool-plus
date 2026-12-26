@@ -80,6 +80,15 @@ export function parseNumberedDiffHunks(diff: string): ParsedDiffHunk[] {
   return hunks
 }
 
+/** One file's numbered diff as card hunks. */
+export function projectHunks(file: EditedFileDiff): CardDiffHunk[] {
+  return parseNumberedDiffHunks(file.diff).map(({ oldLines, newLines }) => ({
+    path: file.path,
+    oldText: file.moved || oldLines.length === 0 ? null : oldLines.join('\n'),
+    newText: newLines.join('\n'),
+  }))
+}
+
 /**
  * Card metadata for the changed files, or `null` when there is nothing to draw.
  *
@@ -89,11 +98,7 @@ export function parseNumberedDiffHunks(diff: string): ParsedDiffHunk[] {
  * generic shell.
  */
 export function projectEditCardMeta(files: readonly EditedFileDiff[]): EditCardMeta | null {
-  const hunks: CardDiffHunk[] = files.flatMap(file => parseNumberedDiffHunks(file.diff).map(({ oldLines, newLines }) => ({
-    path: file.path,
-    oldText: file.moved || oldLines.length === 0 ? null : oldLines.join('\n'),
-    newText: newLines.join('\n'),
-  })))
+  const hunks = files.flatMap(projectHunks)
   const diffs = capTail(hunks, EDIT_META_MAX_BYTES, kept => ({ kind: 'edit', diffs: kept }))
   return diffs.length === 0 ? null : { kind: 'edit', diffs }
 }

@@ -17,11 +17,11 @@ import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowTerminalCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
 import {
-  argText, cardMeta, cardState, cardTitle, isErrorResult, parseCardArgs, parseShellStatus, resultText,
+  argText, cardMeta, cardState, cardTitle, firstLine, isErrorResult, parseCardArgs, parseShellStatus, resultText,
   terminalBlockLabels,
 } from '../row-utils.ts'
-import { CardBoundary, GenericCard, ToolCardShell } from '../ToolCardShell.tsx'
-import { bashCardSummary } from './command-card-facts.ts'
+import { Facts } from '../Facts.tsx'
+import { CardBoundary, GenericCard, ToolCardShell, type CardBadge } from '../ToolCardShell.tsx'
 
 /** Props the slot hands this row, plus its own locale seat. */
 type RowProps = ToolCallViewProps & PropsLocale<typeof CARD_LOCALE_NS>
@@ -32,68 +32,41 @@ type RowProps = ToolCallViewProps & PropsLocale<typeof CARD_LOCALE_NS>
  * @returns the terminal card, the job hand-off row, or the generic shell.
  */
 export default function TerminalRow(props: RowProps) {
-  const { t, block } = props
-  const title = cardTitle(props.toolName, t, 'title.bash')
+  const title = cardTitle(props.toolName, props.t, 'title.bash')
   return (
-    <CardBoundary t={t} title={title} block={block}>
+    <CardBoundary {...props} title={title}>
       <TerminalCard {...props} title={title} />
     </CardBoundary>
   )
 }
 
-/**
- * The card itself, inside the boundary.
- * @param props - row props plus the resolved title.
- * @returns the terminal card or the generic shell.
- */
+/** The card itself, inside the boundary. */
 function TerminalCard(props: RowProps & { title: string }) {
-  const { t, block, cwd: sessionCwd, home, inspect, title, toolName } = props
+  const { t, block, cwd: sessionCwd, home } = props
   const args = parseCardArgs(block)
   const meta = narrowTerminalCardMeta(cardMeta(block))
   const command = argText(args, 'command')
   const state = cardState(block)
-  if (isErrorResult(block) || command === null) {
-    return <GenericCard t={t} title={title} block={block} args={args} toolName={toolName} cwd={sessionCwd} inspect={inspect} />
-  }
+  if (isErrorResult(block) || command === null) return <GenericCard {...props} args={args} />
+  // The rest of a multi-line command belongs to the body, which draws all of it.
+  const head = { ...props, args, state, summary: firstLine(command), summaryKind: 'code' as const }
   if (meta !== null && meta.mode === 'background') {
-    return (
-      <ToolCardShell
-        t={t}
-        state={state}
-        title={title}
-        tool={toolName}
-        summary={t('bash.background', { jobId: meta.jobId })}
-        text={resultText(block)}
-        inspect={inspect}
-      />
-    )
+    return <ToolCardShell {...head} suffix={<Facts items={[t('bash.background', { jobId: meta.jobId })]} />} text={resultText(block)} />
   }
   const foreground = meta !== null && meta.mode === 'foreground' ? meta : null
   const status = parseShellStatus(resultText(block))
   const running = state === 'running'
-  const timedOut = status.timedOut || foreground?.timedOut === true
-  const aborted = foreground?.aborted === true
-  const interrupted = timedOut || aborted
+  const interruption = status.timedOut || foreground?.timedOut === true
+    ? t('timedOut')
+    : foreground?.aborted === true ? t('cancelled') : null
   // An interrupted run has no exit status to report: the deadline or the
   // cancellation is the outcome, and the row must not paint it as a clean exit.
-  const exitCode = running || interrupted
-    ? undefined
-    : typeof foreground?.exitCode === 'number'
-      ? foreground.exitCode
-      : typeof status.exitCode === 'number' ? status.exitCode : undefined
-  const requestedCwd = argText(args, 'cwd') ?? foreground?.workingDir ?? sessionCwd
-  // The head states the intent *and* the command: a description alone left the
-  // reader expanding the card to learn what actually ran.
-  const summary = bashCardSummary(
-    argText(args, 'description'),
-    command,
-    interrupted ? (timedOut ? t('timedOut') : t('cancelled')) : null,
-  )
+  const exitCode = running || interruption !== null ? undefined : foreground?.exitCode ?? status.exitCode ?? undefined
   return (
-    <ToolCardShell t={t} state={state} title={title} tool={toolName} summary={summary} inspect={inspect}>
+    <ToolCardShell {...head} badge={outcomeBadge(interruption, exitCode, status.signal, t)}>
       <TerminalBlock
         command={command}
-        cwd={requestedCwd}
+        cwd={argText(args, 'cwd') ?? foreground?.workingDir ?? sessionCwd}
         home={home}
         output={status.output}
         exitCode={exitCode}
@@ -104,4 +77,12 @@ function TerminalCard(props: RowProps & { title: string }) {
       />
     </ToolCardShell>
   )
+}
+
+/** How the command ended, when a closed row would otherwise look like a success. */
+function outcomeBadge(interruption: string | null, exitCode: number | undefined, signal: string | undefined, t: RowProps['t']): CardBadge | null {
+  if (interruption !== null) return { label: interruption, tone: 'warning' }
+  if (signal !== undefined) return { label: t('terminal.signal', { signal }), tone: 'error' }
+  if (exitCode === undefined || exitCode === 0) return null
+  return { label: t('terminal.exitCode', { code: exitCode }), tone: 'error' }
 }

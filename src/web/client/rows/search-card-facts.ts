@@ -8,8 +8,7 @@
  * like a bad pattern rather than like a search of the wrong directory.
  *
  * Two facts therefore ride the head as a trailing fragment, after the summary
- * and outside its ellipsis, because they are the parts a narrow row must never
- * clip:
+ * and outside its ellipsis:
  *  - the scope, taken from the call's own `path` argument. Only `matches`
  *    shapes take it: a glob's `path` argument *is* its pattern, which the
  *    summary already shows, so repeating it as a scope would claim a second
@@ -18,10 +17,9 @@
  *  - the count, or "no results" instead of a zero count (a zero count is what
  *    the empty-state failure reads as, not what it says).
  *
- * The fragment's own box never shrinks (`.twc-summarySuffix` is `flex:none`),
- * so the scope it carries is bounded by {@link clipScope}: an unbounded target
- * path would not clip the fragment, it would take the row and squeeze the
- * subject — the pattern, the one thing the head is for — down to `exp…`.
+ * The scope is bounded by {@link clipScope}: a narrow row clips both in
+ * proportion, so an unbounded target path would squeeze the subject — the
+ * pattern, the one thing the head is for — down to `exp…`.
  *
  * The counting labels are the {@link searchBlockLabels} adapter the block body
  * already uses, so the head and the body say the same thing in the same words,
@@ -32,9 +30,6 @@
 import type { SearchCardMeta } from '../../contract.ts'
 import type { CardTranslate } from '../row-utils.ts'
 import { argText, displayPath, searchBlockLabels } from '../row-utils.ts'
-
-/** Separator between the suffix's facts; the shell adds the summary's own. */
-const FACT_SEPARATOR = ' · '
 
 /**
  * A target may be a `;`-delimited list of paths. Shortening the whole list in
@@ -81,14 +76,14 @@ function clipScope(scope: string): string {
  * @param meta - the Host-projected search metadata (already narrowed).
  * @param cwd - the session workspace root, for shortening an absolute scope.
  * @param t - the card translate seat.
- * @returns the joined fragment, or `null` when there is no fact to add.
+ * @returns the facts, in reading order.
  */
-export function searchCardSuffix(
+export function searchCardFacts(
   args: Record<string, unknown> | null,
   meta: SearchCardMeta,
   cwd: string | undefined,
   t: CardTranslate,
-): string | null {
+): string[] {
   const facts: string[] = []
 
   if (meta.shape === 'matches') {
@@ -107,8 +102,5 @@ export function searchCardSuffix(
     facts.push(searchBlockLabels(t).pathsSummary(meta.paths.length, meta.total, meta.truncated))
   }
 
-  // The fragment opens with the row's own dot: the subject and what came back
-  // are two facts, and the dot is how this head separates its facts. Without it
-  // the subject runs straight into the scope (`export 范围 src`).
-  return facts.length === 0 ? null : `· ${facts.join(FACT_SEPARATOR)}`
+  return facts
 }

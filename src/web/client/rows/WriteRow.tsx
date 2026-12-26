@@ -15,9 +15,9 @@ import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowWriteCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
 import {
-  argText, cardMeta, cardState, cardTitle, displayPath, isErrorResult, lineCount, isSubCall,
-  parseCardArgs, resultText, withIntent,
+  argText, cardMeta, cardState, cardTitle, displayPath, isErrorResult, lineCount, parseCardArgs, resultText,
 } from '../row-utils.ts'
+import { Facts } from '../Facts.tsx'
 import { CardBoundary, GenericCard, ToolCardShell } from '../ToolCardShell.tsx'
 
 /** Props the slot hands this row, plus its own locale seat. */
@@ -29,10 +29,9 @@ type RowProps = ToolCallViewProps & PropsLocale<typeof CARD_LOCALE_NS>
  * @returns the card, or the generic shell when the arguments are unusable.
  */
 export default function WriteRow(props: RowProps) {
-  const { t, block } = props
-  const title = cardTitle(props.toolName, t, 'title.write')
+  const title = cardTitle(props.toolName, props.t, 'title.write')
   return (
-    <CardBoundary t={t} title={title} block={block}>
+    <CardBoundary {...props} title={title}>
       <WriteCard {...props} title={title} />
     </CardBoundary>
   )
@@ -44,30 +43,25 @@ export default function WriteRow(props: RowProps) {
  * @returns the preview card.
  */
 function WriteCard(props: RowProps & { title: string }) {
-  const { t, block, cwd, inspect, openFile, title, toolName } = props
+  const { t, block, cwd, home } = props
   const args = parseCardArgs(block)
   const meta = narrowWriteCardMeta(cardMeta(block))
   const content = typeof args?.content === 'string' ? args.content : null
   const path = meta?.path ?? argText(args, 'path') ?? argText(args, 'file_path')
-  // A Code Dispatch child's write preview is drawn by its parent card's own
-  // body, so it stays on the generic path (as the shipped diff rows do).
-  if (isSubCall(block) || isErrorResult(block) || content === null || path === null) {
-    return <GenericCard t={t} title={title} block={block} args={args} toolName={toolName} cwd={cwd} openFile={openFile} inspect={inspect} />
+  if (isErrorResult(block) || content === null || path === null) {
+    return <GenericCard {...props} args={args} />
   }
-  const lines = t('write.lines', { count: lineCount(content) })
-  const skip = meta?.madeExecutable === true ? ` · ${t('write.madeExecutable')}` : ''
+  const facts = [t('write.lines', { count: lineCount(content) }), ...meta?.madeExecutable === true ? [t('write.madeExecutable')] : []]
   const output = resultText(block)
   return (
     <ToolCardShell
-      t={t}
+      {...props}
+      args={args}
       state={cardState(block)}
-      title={title}
-      tool={toolName}
-      summary={withIntent(args, displayPath(path, cwd))}
-      summarySuffix={`· ${lines + skip}`}
+      summary={displayPath(path, cwd, home)}
+      summaryKind="path"
+      suffix={<Facts items={facts} />}
       filePath={path}
-      openFile={openFile}
-      inspect={inspect}
     >
       <div className="twc-body">
         <CodeBlock

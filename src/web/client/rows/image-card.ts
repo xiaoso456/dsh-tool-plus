@@ -2,10 +2,7 @@
  * Image material for the `read` card, as a pure derivation.
  *
  * A `read` that resolves to an image settles with the reference in the
- * result's own image block, never in `meta`: metadata rides the 256 KiB
- * lossless-JSON budget and is the wrong carrier for a session-authorized
- * resource, so the image branch of the read row is exactly the case where the
- * text card declines (`narrowReadCardMeta` returns `null`).
+ * result's own image block; `meta` only names the file it came from.
  *
  * The derivation is deliberately strict — one block of an unknown type, one
  * malformed reference, or a missing path declines the whole card — because the
@@ -15,14 +12,16 @@
  */
 
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import { narrowReadFileCardMeta } from '../../contract.ts'
 import { displayPath, isSettled, type CardBlockView } from '../row-utils.ts'
+import { fallbackCardLink } from './fallback-card-facts.ts'
 
 /** What the read row needs to draw a result's images, and nothing more. */
 export interface CardImageMaterial {
   /** Display label for the card header: the request path, workspace-shortened. */
   label: string
-  /** The requested path, verbatim — the absolute path the file viewer opens. */
-  path: string
+  /** The file the engine opened, or `null` when the image has none (a URL). */
+  path: string | null
   /** The result's durable references, in result order. */
   images: ImageAttachmentRef[]
 }
@@ -122,9 +121,10 @@ function typedAttachment(value: unknown): ImageAttachmentRef | null {
  * arguments name no path.
  * @param block - the frozen call node.
  * @param cwd - the session workspace root, for shortening the label.
+ * @param home - the host account's home directory, for shortening the label.
  * @returns the material, or `null` to leave the row on its existing path.
  */
-export function imageCardMaterial(block: CardBlockView, cwd: string | undefined): CardImageMaterial | null {
+export function imageCardMaterial(block: CardBlockView, cwd: string | undefined, home?: string | undefined): CardImageMaterial | null {
   if (!isSettled(block) || block.isError === true) return null
   const content = block.content
   if (!Array.isArray(content)) return null
@@ -142,5 +142,10 @@ export function imageCardMaterial(block: CardBlockView, cwd: string | undefined)
   // A blank path names nothing to open: it fails the `{ path: '  ' }` case the
   // same way a missing one does.
   if (typeof path !== 'string' || path.trim() === '') return null
-  return { label: displayPath(path, cwd), path, images }
+  return {
+    label: displayPath(path, cwd, home),
+    // A result recorded before the Host named the file only has the call's own spelling.
+    path: narrowReadFileCardMeta(block.meta)?.path ?? fallbackCardLink('read', { path }),
+    images,
+  }
 }

@@ -4,15 +4,10 @@
  * consumes (plan §4.3).
  *
  * The engine renders a preview (`displayContent`: grouped hits with a `│` line
- * gutter) for exactly the replacements it found, so the card reuses that text
- * verbatim instead of sampling `before`/`after`. The preview is bounded by
- * {@link AST_EDIT_META_MAX_BYTES}: past that budget the text is truncated (the
- * file list and counters survive), and if even an empty preview cannot fit the
- * payload, trailing files are dropped.
- *
- * Zero-dependency by design (no React, no Node built-ins beyond the contract's
- * own helpers), so the Node half can import it from `presentationMeta` without
- * dragging anything into the browser bundle.
+ * gutter) for exactly the replacements it found, so the card reads its hunks
+ * back out of that text. Text it cannot read travels verbatim instead. Both are
+ * bounded by {@link AST_EDIT_META_MAX_BYTES}: past that budget trailing changes
+ * are dropped (the file list and counters survive).
  *
  * Defensive: a card never throws and never emits `undefined` values (the host
  * rejects non-lossless metadata and turns a successful call into an error); no
@@ -22,7 +17,9 @@
  * @module @xiaoso/dsh-tool-plus/web/host/ast-edit
  */
 import { AST_EDIT_META_MAX_BYTES, capTail, capText, jsonByteLength } from '../contract.ts'
-import type { AstEditCardMeta } from '../contract.ts'
+import type { AstEditCardMeta, CardDiffHunk } from '../contract.ts'
+import { classifyGroupedLines } from '../../tools/omp/tools/grouped-file-output.ts'
+import { projectHunks } from './edit.ts'
 
 /** `value` as a plain record, or `null` (arrays, `null` and primitives drop). */
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -103,6 +100,30 @@ function fitAstEditMeta(
   return build(capText(raw, low), retained)
 }
 
+/** The engine's gutter: `-12│text`, padded on the left to align the numbers. */
+const PREVIEW_ROW = /^\s*([+-]\d+)│/
+
+/**
+ * Read the preview's changes back as hunks, file by file.
+ * @param preview - the engine's display text.
+ * @param cwd - the session directory its file headings are relative to.
+ * @param files - the changed files; a single one is previewed without a heading.
+ * @returns the hunks in preview order; empty when the text holds no change row.
+ */
+function previewHunks(preview: string, cwd: string | undefined, files: readonly { path: string }[]): CardDiffHunk[] {
+  const lines = preview.split('\n')
+  const contexts = classifyGroupedLines(lines, cwd, files.length === 1 ? files[0]!.path : undefined)
+  const byPath = new Map<string, string[]>()
+  lines.forEach((line, index) => {
+    const filePath = contexts[index]?.filePath
+    if (typeof filePath !== 'string' || !PREVIEW_ROW.test(line)) return
+    const rows = byPath.get(filePath) ?? []
+    rows.push(line.replace(PREVIEW_ROW, '$1|'))
+    byPath.set(filePath, rows)
+  })
+  return [...byPath].flatMap(([path, rows]) => projectHunks({ path, diff: rows.join('\n'), moved: false }))
+}
+
 /**
  * Project the ast_edit engine's result into card metadata.
  * @param details - the engine's `displayContent` / `fileReplacements` /
@@ -117,7 +138,12 @@ export function projectAstEditCardMeta(details: unknown): AstEditCardMeta | null
   const preview = nonBlankString(record.displayContent)
   if (preview === null) return null
   const files = projectFiles(record.fileReplacements)
+  const applied = record.applied === true
   const replacements = replacementsOf(record, files)
   if (replacements <= 0) return null
-  return fitAstEditMeta(preview, files, replacements, record.applied === true)
+  const card = fitAstEditMeta(preview, files, replacements, applied)
+  if (card === null) return null
+  const hunks = previewHunks(preview, nonBlankString(record.cwd) ?? undefined, files)
+  const diffs = capTail(hunks, AST_EDIT_META_MAX_BYTES, kept => ({ ...card, preview: '', diffs: kept }))
+  return diffs.length === 0 ? card : { ...card, diffs }
 }

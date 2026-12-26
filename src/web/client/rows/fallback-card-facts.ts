@@ -25,8 +25,7 @@
  * @module @xiaoso/dsh-tool-plus/web/client/rows/fallback-card-facts
  */
 
-import { argText, argsSummary, displayPath, firstLine, withIntent, type CardTranslate } from '../row-utils.ts'
-import { bashCardSummary } from './command-card-facts.ts'
+import { argText, argsSummary, displayPath, firstLine, type CardTranslate } from '../row-utils.ts'
 import { readCardSummary } from './read-card-facts.ts'
 
 /**
@@ -120,32 +119,31 @@ function editInputPaths(args: Record<string, unknown> | null): string[] {
  * @param toolName - the call's wire tool name.
  * @param args - the call's parsed arguments, or `null`.
  * @param cwd - the session workspace root, for shortening an absolute path.
+ * @param home - the host account's home directory, for shortening a path.
  * @returns the stated fact, or `null` when this key states nothing usable.
  */
 function statedFact(
   toolName: string | null | undefined,
   args: Record<string, unknown> | null,
   cwd: string | undefined,
+  home: string | undefined,
 ): string | null {
   switch (toolName) {
     case 'read': {
       // The call verbatim — selector, archive member and all — because that is
       // the question the model asked; a URL read has no path at all.
       const asked = pickKeys(args, ['path', 'file_path', 'url'])
-      return asked === null ? null : withIntent(args, readCardSummary(args, asked, cwd))
+      return asked === null ? null : readCardSummary(args, asked, cwd, home)
     }
     case 'bash': {
-      // Same head the real terminal card builds: intent, then what ran.
       const command = argText(args, 'command')
-      const description = argText(args, 'description')
-      if (command === null) return description
-      return bashCardSummary(description, command, null)
+      return command === null ? null : firstLine(command)
     }
     case 'write': {
       // Our write engine reads `path`; the built-in tool's spelling is the
       // fallback for a transcript recorded before the takeover.
       const path = pickKeys(args, ['path', 'file_path'])
-      return path === null ? null : withIntent(args, displayPath(path, cwd))
+      return path === null ? null : displayPath(path, cwd, home)
     }
     case 'edit': {
       // `file_path` FIRST, unlike the shipped table: our edit engine reads
@@ -156,20 +154,35 @@ function statedFact(
       // `input`, so extract the first declared target path when no direct key
       // is present.
       const path = pickKeys(args, ['file_path', 'path']) ?? editInputPaths(args)[0] ?? null
-      return path === null ? null : withIntent(args, displayPath(path, cwd))
+      return path === null ? null : displayPath(path, cwd, home)
     }
     case 'ast_edit': {
       const path = firstPath(args, 'paths')
-      return path === null ? null : withIntent(args, displayPath(path, cwd))
+      return path === null ? null : displayPath(path, cwd, home)
     }
     case 'grep':
     case 'glob':
     case 'ast_grep': {
       const subject = queriesSubject(args) ?? pickKeys(args, ['query', 'pattern', 'pat', 'url', 'path'])
-      return subject === null ? null : withIntent(args, displayPath(subject, cwd))
+      return subject === null ? null : displayPath(subject, cwd, home)
     }
     default:
       return null
+  }
+}
+
+/**
+ * What a card's summary is. A command or a pattern is set in the code font: next
+ * to a sentence of intent, the same font made the two run together.
+ */
+export type SummaryKind = 'text' | 'path' | 'code'
+
+/** The kind of fact each tool's arguments state. */
+export function fallbackSummaryKind(toolName: string | null | undefined): SummaryKind {
+  switch (toolName) {
+    case 'read': case 'write': case 'edit': case 'ast_edit': return 'path'
+    case 'bash': case 'grep': case 'ast_grep': return 'code'
+    default: return 'text'
   }
 }
 
@@ -182,6 +195,7 @@ function statedFact(
  * @param raw - the call's original argument text, for a payload that is not
  *   valid JSON yet (a call still streaming its arguments) or whose only values
  *   are non-strings.
+ * @param home - the host account's home directory, for shortening a path.
  * @returns the collapsed summary text.
  */
 export function fallbackCardSummary(
@@ -190,14 +204,17 @@ export function fallbackCardSummary(
   cwd: string | undefined,
   t: CardTranslate,
   raw: string | null = null,
+  home?: string | undefined,
 ): string {
-  const stated = statedFact(toolName, args, cwd)
+  const stated = statedFact(toolName, args, cwd, home)
   if (stated !== null) return stated
   // The shipped row's last two tries before it gives up: any string at all
   // (first line only — a payload's newlines never reach a one-line head), then
   // the raw argument text (which exists even when the parse does not).
   if (args !== null) {
-    for (const value of Object.values(args)) {
+    for (const [key, value] of Object.entries(args)) {
+      // The head already opens with it.
+      if (key === 'description') continue
       if (typeof value === 'string' && value !== '') return firstLine(value)
     }
   }

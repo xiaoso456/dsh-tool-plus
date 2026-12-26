@@ -10,15 +10,16 @@
  * @module @xiaoso/dsh-tool-plus/web/client/rows/FileMutationRow
  */
 
-import { DiffBlock, diffTotals, type DiffHunk } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useMemo } from 'react'
+import { DiffBlock, type DiffHunk } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowEditCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
 import {
-  argText, cardMeta, cardState, cardTitle, diffBlockLabels, displayPath, isErrorResult, isSubCall,
-  parseCardArgs, withIntent,
+  argText, cardMeta, cardState, cardTitle, diffBlockLabels, displayPath, isErrorResult, parseCardArgs,
 } from '../row-utils.ts'
+import { DiffTotals } from '../Facts.tsx'
 import { CardBoundary, GenericCard, ToolCardShell } from '../ToolCardShell.tsx'
 
 /** Props the slot hands this row, plus its own locale seat. */
@@ -30,10 +31,9 @@ type RowProps = ToolCallViewProps & PropsLocale<typeof CARD_LOCALE_NS>
  * @returns the diff card, or the generic shell for a mode with no diff yet.
  */
 export default function FileMutationRow(props: RowProps) {
-  const { t, block } = props
-  const title = cardTitle(props.toolName, t, 'title.edit')
+  const title = cardTitle(props.toolName, props.t, 'title.edit')
   return (
-    <CardBoundary t={t} title={title} block={block}>
+    <CardBoundary {...props} title={title}>
       <FileMutationCard {...props} title={title} />
     </CardBoundary>
   )
@@ -45,35 +45,26 @@ export default function FileMutationRow(props: RowProps) {
  * @returns the diff card.
  */
 function FileMutationCard(props: RowProps & { title: string }) {
-  const { t, block, cwd, inspect, openFile, title, toolName } = props
+  const { t, block, cwd, home } = props
   const args = parseCardArgs(block)
-  const meta = narrowEditCardMeta(cardMeta(block))
-  const replaceForm = replaceHunks(args)
-  // A Code Dispatch child's diff is drawn by its parent card's own body; the
-  // shipped rows keep those on the generic path and so do we.
-  if (isSubCall(block) || isErrorResult(block) || (meta === null && replaceForm === null)) {
-    return <GenericCard t={t} title={title} block={block} args={args} toolName={toolName} cwd={cwd} openFile={openFile} inspect={inspect} />
+  const diffs = useMemo(() => narrowEditCardMeta(cardMeta(block))?.diffs ?? replaceHunks(args), [block, args])
+  const shown = useMemo(() => diffs?.map(hunk => ({ ...hunk, path: displayPath(hunk.path, cwd, home) })), [diffs, cwd, home])
+  if (isErrorResult(block) || diffs === null || shown === undefined) {
+    return <GenericCard {...props} args={args} />
   }
-  const diffs: DiffHunk[] = meta === null ? replaceForm ?? [] : meta.diffs
   const paths = [...new Set(diffs.map(hunk => hunk.path))]
   const single = paths.length === 1 ? paths[0] : undefined
-  const totals = diffTotals(diffs)
-  const summary = single === undefined
-    ? t('files.other', { count: paths.length })
-    : displayPath(single, cwd)
   return (
     <ToolCardShell
-      t={t}
+      {...props}
+      args={args}
       state={cardState(block)}
-      title={title}
-      tool={toolName}
-      summary={withIntent(args, summary)}
-      summarySuffix={`· +${totals.added} -${totals.removed}`}
+      summary={single === undefined ? t('files.other', { count: paths.length }) : displayPath(single, cwd, home)}
+      summaryKind={single === undefined ? 'text' : 'path'}
+      suffix={<DiffTotals diffs={shown} />}
       filePath={single}
-      openFile={openFile}
-      inspect={inspect}
     >
-      <DiffBlock diffs={diffs} labels={diffBlockLabels(t)} className="twc-body" />
+      <DiffBlock diffs={shown} labels={diffBlockLabels(t)} className="twc-body" />
     </ToolCardShell>
   )
 }

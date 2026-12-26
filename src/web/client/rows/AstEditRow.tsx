@@ -2,22 +2,23 @@
  * `ast_edit` row: the engine's own change preview.
  *
  * The AST engine already renders a grouped preview (file header, replacement
- * count, the first line of each change) and hands it to the Host as
- * `displayContent`; that text is what this card shows, because the exact
- * before/after hunks are dropped inside the ported tool and the write happens
- * in the native engine. No diff is computed here, and no `±` totals are shown.
+ * count, the first line of each change) and the Host reads its changes back as
+ * hunks, which this card draws as a diff. Only first lines are known, so no `±`
+ * totals are shown. A preview without hunks (an older session) is shown as text.
  * The call only stages the change; sessions from before that recorded `applied`.
  * @module @xiaoso/dsh-tool-plus/web/client/rows/AstEditRow
  */
 
-import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useMemo } from 'react'
+import { CodeBlock, DiffBlock } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowAstEditCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
 import {
-  cardMeta, cardState, cardTitle, displayPath, isErrorResult, isSubCall, parseCardArgs, resultText,
+  cardMeta, cardState, cardTitle, diffBlockLabels, displayPath, isErrorResult, parseCardArgs, resultText,
 } from '../row-utils.ts'
+import { Facts } from '../Facts.tsx'
 import { CardBoundary, GenericCard, ToolCardShell } from '../ToolCardShell.tsx'
 import { astEditRuleLine } from './command-card-facts.ts'
 
@@ -33,10 +34,9 @@ const PARSE_ERROR = /parse error/i
  * @returns the preview card, or the generic shell when there is no preview.
  */
 export default function AstEditRow(props: RowProps) {
-  const { t, block } = props
-  const title = cardTitle(props.toolName, t, 'title.astEdit')
+  const title = cardTitle(props.toolName, props.t, 'title.astEdit')
   return (
-    <CardBoundary t={t} title={title} block={block}>
+    <CardBoundary {...props} title={title}>
       <AstEditCard {...props} title={title} />
     </CardBoundary>
   )
@@ -48,12 +48,12 @@ export default function AstEditRow(props: RowProps) {
  * @returns the preview card.
  */
 function AstEditCard(props: RowProps & { title: string }) {
-  const { t, block, cwd, inspect, openFile, title, toolName } = props
+  const { t, block, cwd, home } = props
   const args = parseCardArgs(block)
-  const meta = narrowAstEditCardMeta(cardMeta(block))
-  // A Code Dispatch child's preview is drawn by its parent card's own body.
-  if (isSubCall(block) || isErrorResult(block) || meta === null || meta.preview === '') {
-    return <GenericCard t={t} title={title} block={block} args={args} toolName={toolName} cwd={cwd} openFile={openFile} inspect={inspect} />
+  const meta = useMemo(() => narrowAstEditCardMeta(cardMeta(block)), [block])
+  const diffs = useMemo(() => meta?.diffs?.map(hunk => ({ ...hunk, path: displayPath(hunk.path, cwd, home) })), [meta, cwd, home])
+  if (isErrorResult(block) || meta === null || (diffs === undefined && meta.preview === '')) {
+    return <GenericCard {...props} args={args} />
   }
   const files = meta.files.length
   const single = files === 1 ? meta.files[0]?.path : undefined
@@ -65,22 +65,23 @@ function AstEditCard(props: RowProps & { title: string }) {
   // The body previews the *result*; the rule that produced it is only in the
   // call's own arguments, so it is stated above the preview.
   const rule = astEditRuleLine(args, t)
-  const summary = single !== undefined && single !== '' ? displayPath(single, cwd) : t('astEdit.files', { count: files })
+  // The file count is only news when the head names no file.
+  const facts = [...meta.applied ? [] : [t('astEdit.staged')], t('astEdit.replacements', { count: meta.replacements })]
   return (
     <ToolCardShell
-      t={t}
+      {...props}
+      args={args}
       state={cardState(block)}
-      title={title}
-      tool={toolName}
-      summary={summary}
-      summarySuffix={[...meta.applied ? [] : [t('astEdit.staged')], t('astEdit.replacements', { count: meta.replacements }), t('astEdit.files', { count: files })].map(part => `· ${part}`).join(' ')}
+      summary={single === undefined ? t('astEdit.files', { count: files }) : displayPath(single, cwd, home)}
+      summaryKind={single === undefined ? 'text' : 'path'}
+      suffix={<Facts items={facts} />}
       filePath={single}
-      openFile={openFile}
-      inspect={inspect}
     >
       <div className="twc-body">
         {rule !== null && <p className="twc-note">{rule}</p>}
-        <CodeBlock code={meta.preview} copyLabel={t('copy')} copiedLabel={t('copied')} />
+        {diffs === undefined
+          ? <CodeBlock code={meta.preview} copyLabel={t('copy')} copiedLabel={t('copied')} />
+          : <DiffBlock diffs={diffs} labels={diffBlockLabels(t)} />}
         {!meta.applied && <p className="twc-note">{t('astEdit.stagedNote')}</p>}
         {note !== '' && (
           <p className="twc-note">{parseErrors ? `${t('astEdit.parseErrors')}: ${note}` : note}</p>
