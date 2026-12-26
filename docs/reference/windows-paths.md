@@ -1,6 +1,6 @@
 # Windows 路径方言与 shell 边界
 
-对象：本插件的 `bash` 工具（基于 OMP 19.6.0 / `omp-shell` Bash 5.3 引擎与上游 `omp-vfs`）。
+对象：本插件的 `bash` 工具（基于 OMP 19.8.14 / `omp-shell` Bash 5.3 引擎与上游 `omp-vfs`）。
 内置工具层同时提供 `/tmp` 到系统临时目录的映射（见 §4）。
 
 这份文档回答一个问题：**同一条路径，为什么 `pwd`、`cygpath`、Git Bash、`cmd.exe` 给出的写法不一样，模型应该信哪一个、shell 应该接受哪一个。**
