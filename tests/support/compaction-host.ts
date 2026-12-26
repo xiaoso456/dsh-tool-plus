@@ -97,9 +97,9 @@ export async function mountCompaction({ settings = {}, official = false, window 
   let current = { ...settings }
 
   class ScriptedModel extends LlmAdapter {
-    override async listModels() { return [{ provider: PROVIDER, id: 'main', name: 'Main' }, { provider: PROVIDER, id: 'writer', name: 'Writer' }] }
+    override async listModels() { return [{ provider: PROVIDER, id: 'main', name: 'Main' }, { provider: PROVIDER, id: 'writer', name: 'Writer' }, { provider: PROVIDER, id: 'small', name: 'Small' }] }
     override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-      return { provider, id: model, name: model, context: { contextWindow: window }, defaultMaxTokens: 2_000 }
+      return { provider, id: model, name: model, context: { contextWindow: model === 'small' ? window / 2 : window }, defaultMaxTokens: 2_000 }
     }
     override async* stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
       const kind = kindOf(options)
@@ -153,16 +153,16 @@ export async function mountCompaction({ settings = {}, official = false, window 
   } as never))
   provideCompactionSettings(ctx, () => resolveConfig(current).compaction)
   await mount(official ? ToolResultPruner : ToolPlusResultPruner, { thresholdChars: 8_192, headChars: 4_096, tailChars: 1_024 })
-  await mount(official ? BasicCompactionEngine : ToolPlusCompaction, { headroomTokens: 2_000, maxTokens: 2_000 })
+  await mount(official ? BasicCompactionEngine : ToolPlusCompaction, { headroomTokens: 4_000, maxTokens: 2_000 })
   await mount(CommandCompact)
 
   let sessions = 0
   const conversation = async (seed?: readonly SessionEvent[]) => {
-    const { agent } = await ctx.agents.create({
-      sessionId: SessionId(`compaction-${sessions += 1}`),
-      ...seed === undefined ? {} : { seed },
-      agentOptions: { provider: PROVIDER, model: 'main' },
-    })
+    const sessionId = SessionId(`compaction-${sessions += 1}`)
+    const agentOptions = { provider: PROVIDER, model: 'main' }
+    const { agent } = seed === undefined
+      ? await ctx.agents.create({ sessionId, agentOptions })
+      : await ctx.agents.createFromData(await ctx.sessionData.create(sessionId, {}, { seed }), { agentOptions })
     return {
       agent,
       say: async (text: string, reads: ModelScript['reads'] = []) => {
@@ -170,6 +170,7 @@ export async function mountCompaction({ settings = {}, official = false, window 
         agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
         await agent.whenIdle()
       },
+      switchTo: (model: string) => { agent.model.select({ provider: PROVIDER, model }) },
       compact: async () => (await ctx.commands.execute(agent, '/compact', [], new AbortController().signal))!.result,
       log: () => logOf(agent),
       /** What the next request would show the model. */

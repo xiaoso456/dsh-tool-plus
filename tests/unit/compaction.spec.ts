@@ -87,6 +87,21 @@ describe('switched on', () => {
     expect(kinds()).not.toContain('handoff')
   })
 
+  it.each([
+    ['stays word for word', ON, /^tool: f9\.txt/m, /<recent-messages>/],
+    ['is quoted by the official engine when switched off', { ...ON, compactionEnabled: false }, /<recent-messages>/, /^tool: f/m],
+  ])('before a switch to a smaller model the recent part %s', async (_case, settings, kept, gone) => {
+    const { chat } = await mount(settings)
+    await chat.say('go', paths(10))
+    expect(checkpoints(chat.visible())).toHaveLength(0)
+    chat.switchTo('small')
+    await chat.say('go on')
+    const text = chat.visible().join('\n')
+    expect(checkpoints(chat.visible())).toHaveLength(1)
+    expect(text).toMatch(kept)
+    expect(text).not.toMatch(gone)
+  })
+
   it('follows a changed setting in an open conversation', async () => {
     const { chat, set, kinds } = await mount({ ...ON, compactionEnabled: false })
     const compactedBy = async (change: Partial<ToolPlusSettings>): Promise<string> => {
@@ -104,7 +119,7 @@ describe('switched on', () => {
   it('writes the separate summary with the chosen model, and falls back to the session\'s own', async () => {
     const { chat, requests, script } = await mount({ ...ON, compactionMethods: ['soft'], compactionSoftModel: 'scripted/writer' })
     await chat.say('go', paths(4))
-    script.refuse.push({ kind: 'soft-prefix', how: 'error' })
+    script.refuse.push({ kind: 'soft', how: 'error' })
     await chat.compact()
     const models = requests.filter(({ kind }) => kind !== 'step').map(({ model }) => model)
     expect(models[0]).toBe('writer')
@@ -119,7 +134,7 @@ describe('switched on', () => {
     ['a fixed size', { compactionTrigger: 'tokens', compactionTriggerTokens: 7_000 }, 7_000],
     ['the preset\'s share', {}, THRESHOLD],
     ['the preset\'s share when the number is 0', { compactionTrigger: 'tokens', compactionTriggerTokens: 0 }, THRESHOLD],
-    ['the last point where the answer still fits', { compactionTrigger: 'percent', compactionTriggerPercent: 99 }, WINDOW - 2_000],
+    ['99% of the window', { compactionTrigger: 'percent', compactionTriggerPercent: 99 }, 0.99 * WINDOW],
   ])('starts at %s', async (_case, change, threshold) => {
     const { chat, requests, kinds } = await mount({ ...ON, compactionKeepTokens: 1_000, ...change })
     await chat.say('go', paths(24))
@@ -159,11 +174,11 @@ describe('when a method fails', () => {
 
   it('needs no model for the last one, and keeps the full outputs readable', async () => {
     const { chat, kinds } = await mount({ ...ON, compactionMethods: ['shake'] }, { window: 60_000 })
-    await chat.say('go', paths(50))
+    await chat.say('go', paths(60))
     expect(new Set(kinds())).toEqual(new Set(['step']))
     const text = chat.visible().join('\n')
     expect(text).not.toContain(files('f0.txt'))
-    expect(text).toContain(files('f49.txt'))
+    expect(text).toContain(files('f59.txt'))
     const kept = fs.readFileSync(/recover: (.+?\.txt) \(region 1\)/.exec(text)![1]!, 'utf8')
     expect(kept).toContain(files('f0.txt'))
     // The log still has every output as it was.

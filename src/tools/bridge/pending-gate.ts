@@ -17,7 +17,7 @@ import resolveReminderMd from '../omp/prompts/system/resolve-reminder.md' with {
 import { renderOmpPrompt } from '../shared/omp-prompt.ts'
 import { conversationStateOf } from './session.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'tool-plus': { kind: 'tool-plus', form: 'notice', summary: string }
   }

@@ -26,8 +26,6 @@ export interface LimitOptions {
   readonly contextWindow: number
   /** Compact when the context is larger than this. */
   readonly thresholdTokens: number
-  /** What the host reserves in the window for one answer. */
-  readonly answerTokens: number
   /** Recent conversation to keep word for word. */
   readonly keepTokens: number
   /** How far below the threshold to start writing ahead; 0 takes upstream's rule. */
@@ -47,7 +45,7 @@ export interface Limits {
   readonly graceTokens: number
   /** Growth after which a finished background summary is written again. */
   readonly refreshTokens: number
-  /** The longest prompt the host can still send. */
+  /** What fits after the provider refused a request for its length. */
   readonly promptTokens: number
 }
 
@@ -71,7 +69,7 @@ export function fixedThreshold(contextWindow: number, tokens: number): number {
 }
 
 export function resolveLimits(options: LimitOptions): Limits {
-  const { contextWindow, thresholdTokens, answerTokens } = options
+  const { contextWindow, thresholdTokens } = options
   const recoveryTokens = Math.floor(thresholdTokens * RECOVERY_BAND)
   const summaryTokens = Math.min(reserveTokens(contextWindow), DEFAULT_RESERVE_TOKENS)
   // The kept tail gives way, not the threshold: it gets what the band leaves
@@ -86,8 +84,8 @@ export function resolveLimits(options: LimitOptions): Limits {
     recoveryTokens,
     keepTokens: Math.min(options.keepTokens, Math.max(1, tailTokens)),
     backgroundTokens: thresholdTokens - leadTokens,
-    graceTokens: Math.min(thresholdTokens + leadTokens, contextWindow - Math.max(LEAD_MIN_TOKENS, answerTokens)),
+    graceTokens: Math.min(thresholdTokens + leadTokens, contextWindow - LEAD_MIN_TOKENS),
     refreshTokens: Math.max(options.keepTokens, leadTokens),
-    promptTokens: contextWindow - answerTokens,
+    promptTokens: contextWindow - reserveTokens(contextWindow),
   }
 }

@@ -282,7 +282,7 @@ const FIELDS = [
   // 分组照用户会问的问题排：什么时候压缩（触发条件）、怎么压缩（压缩策略）、保留什么（内容保留）；平时不用动的收进「高级设置」。
   { name: 'compactionEnabled', kind: 'boolean', default: false, labelKey: 'compactionEnabled', hintKey: 'compactionEnabledHint', group: 'compaction', tool: 'compaction' },
   // 上游是两个互相覆盖的数字（thresholdPercent / thresholdTokens）；这里先选一种，再填那一个数。
-  { name: 'compactionTrigger', kind: 'select', default: 'tokens', labelKey: 'compactionTrigger', hintKey: 'compactionTriggerHint', tipKey: 'compactionTriggerTip', group: 'compactionWhen', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' }, options: [
+  { name: 'compactionTrigger', kind: 'select', default: 'tokens', labelKey: 'compactionTrigger', hintKey: 'compactionTriggerHint', group: 'compactionWhen', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' }, options: [
     { value: 'preset', labelKey: 'optTriggerPreset' },
     { value: 'percent', labelKey: 'optTriggerPercent' },
     { value: 'tokens', labelKey: 'optTriggerTokens' },

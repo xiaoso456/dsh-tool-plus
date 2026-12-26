@@ -118,6 +118,18 @@ describe('background jobs', () => {
     expect(await call('job_output', { job_id: id })).toMatchObject({ isError: false, text: expect.stringContaining('late') })
   })
 
+  it('the job list leaves a call out until it moves to the background', async () => {
+    const { conversation } = await pluginHost({ autoBackgroundMs: 2_000 })
+    const { bash, call } = conversation()
+    const listed = async (): Promise<string> => (await call('job_list', {})).text
+    const running = bash('sleep 4; echo done-waiting')
+    await new Promise(resolve => setTimeout(resolve, 700))
+    expect(await listed()).not.toContain('done-waiting')
+    const started = await running
+    expect(started.text).toContain('backgrounded as job')
+    expect(await listed()).toContain('done-waiting')
+  })
+
   it('a call that finishes inside the window leaves no completion notice', async () => {
     const { ctx, conversation } = await pluginHost(WINDOWED)
     const settled: Array<Extract<JobEvent, { type: 'settled' }>> = []

@@ -13,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, TerminalCallView, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-agent'
-import type { JobHandle, JobHooks, JobId, JobSpec } from '@deepseek-ai/dsh-jobs'
+import type { JobHandle, JobHooks, JobId, JobSpec, JobView } from '@deepseek-ai/dsh-jobs'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -285,24 +285,30 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         let managed: ManagedBashJob
         let id: JobId
         try {
-          id = jobs.start(jobSpec((job) => {
+          // Attached to this call: the job list leaves it out until the call lets go of it.
+          id = jobs.start({ ...jobSpec((job) => {
             managed = startManagedJob(job)
             return managed.hooks
-          }))
+          }), attached: true })
         } catch {
           return runForeground()
         }
 
-        let settled = false
+        const isLive = ({ status }: JobView): boolean => status === 'running' || status === 'stopping'
+        let live: boolean
         try {
-          const view = await jobs.wait(id, autoBgWaitMs, owner, exec.signal)
-          settled = view.status !== 'running' && view.status !== 'stopping'
+          live = isLive(await jobs.wait(id, autoBgWaitMs, owner, exec.signal))
         } catch {
           jobs.kill(id, owner, 'tool call aborted')
-          await jobs.wait(id, Math.max(1_000, deadline.effectiveMs), owner)
+          // Nobody else knows this job. One that will not stop has to show up in the list.
+          if (isLive(await jobs.wait(id, Math.max(1_000, deadline.effectiveMs), owner))) jobs.detach(id, owner)
+          else jobs.remove(id, owner)
           throw abortError()
         }
-        if (!settled) return handOff(id, managed!)
+        if (live) {
+          jobs.detach(id, owner)
+          return handOff(id, managed!)
+        }
         const value = await managed!.completion
         jobs.remove(id, owner)
         if (value.workingDir !== undefined) state.cwd = value.workingDir

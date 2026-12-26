@@ -4,12 +4,14 @@
  * @module @xiaoso/dsh-tool-plus/compaction/dsh/types
  */
 
-import type { ContentBlock, Message, TokenUsage, ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, RequestMessage, TokenUsage, ToolSchema } from '@deepseek-ai/dsh-llm'
 
 /** The conversation as the model saw it: system prompt, tools, messages. */
 export interface Conversation {
   readonly tools?: readonly ToolSchema[]
-  readonly messages: readonly Message[]
+  readonly messages: readonly RequestMessage[]
+  /** The host's estimate of both. */
+  readonly inputTokens: number
 }
 
 export interface ModelRoute {

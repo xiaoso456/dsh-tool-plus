@@ -49,7 +49,7 @@ describe('limits', () => {
   })
 
   const limits = (options: Partial<LimitOptions>) =>
-    resolveLimits({ contextWindow: 200_000, thresholdTokens: 160_000, answerTokens: 0, keepTokens: 20_000, leadTokens: 0, ...options })
+    resolveLimits({ contextWindow: 200_000, thresholdTokens: 160_000, keepTokens: 20_000, leadTokens: 0, ...options })
 
   it.each([
     [160_000, 20_000], [32_000, 8_192], [800_000, 32_000],
@@ -61,8 +61,7 @@ describe('limits', () => {
     expect(limits({ leadTokens: 5_000 })).toMatchObject({ backgroundTokens: 155_000, graceTokens: 165_000 })
   })
 
-  it('never lets the grace band run into the answer', () => {
-    expect(limits({ answerTokens: 32_000 }).graceTokens).toBe(168_000)
+  it('never lets the grace band run to the end of the window', () => {
     expect(limits({}).graceTokens).toBe(180_000)
     expect(limits({ thresholdTokens: 190_000 }).graceTokens).toBe(200_000 - 8_192)
   })

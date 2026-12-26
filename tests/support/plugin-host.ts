@@ -99,7 +99,7 @@ export async function mountPlugin(config: Config = {}): Promise<PluginHost> {
         },
       },
     } as unknown as Agent
-    ctx.agents.register(agent)
+    scope.ctx.effect(() => ctx.agents.enter(agent))
 
     const callTogether: Conversation['callTogether'] = async (...calls) => {
       const batch = await ctx.tools.execute({

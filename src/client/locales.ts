@@ -49,7 +49,7 @@ export type BashPlusLocaleKey =
   | 'optCompactHandoff' | 'optCompactHandoffHint'
   | 'optCompactSoft' | 'optCompactSoftHint'
   | 'optCompactShake' | 'optCompactShakeHint'
-  | 'compactionTrigger' | 'compactionTriggerHint' | 'compactionTriggerTip'
+  | 'compactionTrigger' | 'compactionTriggerHint'
   | 'optTriggerPreset' | 'optTriggerPercent' | 'optTriggerTokens'
   | 'compactionTriggerPercent' | 'compactionTriggerPercentHint'
   | 'compactionTriggerTokens' | 'compactionTriggerTokensHint'
@@ -354,8 +354,7 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   optCompactShake: '移出旧输出（shake）',
   optCompactShakeHint: '不调用模型，把旧的长工具输出移到文件里，只留简短说明。',
   compactionTrigger: '触发方式',
-  compactionTriggerHint: '上下文达到多少时开始压缩。官方预设为 80%。',
-  compactionTriggerTip: 'DSH 每次请求都给回答预留固定长度，所以最晚也会在放不下之前触发。',
+  compactionTriggerHint: '上下文达到多少时开始压缩。官方预设为 90%，并至少留出 32768 token。',
   optTriggerPreset: '跟随预设',
   optTriggerPercent: '按窗口百分比',
   optTriggerTokens: '按 token 数',
@@ -915,8 +914,7 @@ export const en: Record<BashPlusLocaleKey, string> = {
   optCompactShake: 'Move old output out (shake)',
   optCompactShakeHint: 'No model involved: old, long tool outputs move to a file and leave an excerpt or a one-line note.',
   compactionTrigger: 'Trigger mode',
-  compactionTriggerHint: 'How full the context gets before compacting. The official presets use 80% of the window.',
-  compactionTriggerTip: 'DSH reserves a fixed length for every answer, so compaction starts at the latest before a request would no longer fit.',
+  compactionTriggerHint: 'How full the context gets before compacting. The official presets use 90% of the window and leave at least 32768 tokens.',
   optTriggerPreset: 'Follow the preset',
   optTriggerPercent: 'Share of the window',
   optTriggerTokens: 'Number of tokens',

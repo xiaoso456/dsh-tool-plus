@@ -1,6 +1,6 @@
 /**
- * The sizes for one model: this host's window and answer reserve, the preset's
- * policy and the user's settings, put into upstream's rules.
+ * The sizes for one model: its window, the preset's policy and the user's
+ * settings, put into upstream's rules.
  * @module @xiaoso/dsh-tool-plus/compaction/dsh/budget
  */
 
@@ -26,17 +26,13 @@ export function presetSummaryModel(config: ResolvedConfig, route: ModelRoute): M
 export function limitsFor(config: ResolvedConfig, header: EpochHeader, info: LlmResolvedModelInfo, settings: CompactionConfig): Limits | undefined {
   const contextWindow = info.context?.contextWindow
   if (contextWindow === undefined) return undefined
-  const answerTokens = header.config.maxTokens ?? info.defaultMaxTokens ?? 0
-  // This host asks for the same answer length every time, where upstream shortens
-  // it near the end of the window. A longer prompt than this would be refused.
-  const longestPrompt = contextWindow - answerTokens
   const wanted = (): number => {
     if (settings.trigger?.unit === 'tokens') return fixedThreshold(contextWindow, settings.trigger.value)
     if (settings.trigger?.unit === 'percent') return percentThreshold(contextWindow, settings.trigger.value)
     const own = policyFor(config, header.config)
-    return Math.floor(Math.min(contextWindow * (own?.thresholdRatio ?? config.thresholdRatio), longestPrompt - (own?.headroomTokens ?? config.headroomTokens)))
+    return Math.floor(Math.min(contextWindow * (own?.thresholdRatio ?? config.thresholdRatio), contextWindow - (own?.headroomTokens ?? config.headroomTokens)))
   }
-  const thresholdTokens = Math.min(wanted(), longestPrompt)
+  const thresholdTokens = wanted()
   if (thresholdTokens <= 0) return undefined
-  return resolveLimits({ contextWindow, thresholdTokens, answerTokens, keepTokens: settings.keepTokens, leadTokens: settings.writeAheadTokens })
+  return resolveLimits({ contextWindow, thresholdTokens, keepTokens: settings.keepTokens, leadTokens: settings.writeAheadTokens })
 }

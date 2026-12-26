@@ -33,7 +33,7 @@ DeepSeek Harness 基础工具增强，内核移植自 [Oh My Pi](https://github.
 
 ### 环境要求
 
-- **dsh**：`>=0.3.0-0 <0.4.0-0`（限 0.3.x，含 pre-release；接口可能变动）
+- **dsh**：`>=0.4.0-0 <0.5.0-0`（限 0.4.x，含 pre-release；接口可能变动）。dsh 0.3.x 请装 `@xiaoso/dsh-tool-plus@0.4.0-beta.7`
 - **Node.js** `^24.22.3 || >=26.13.1`
 - **Git for Windows**（推荐，非必需）：bash 由插件内置，不靠它运行；装了以后，内置命令之外的程序（如 `git`、`less`、`chmod`、`split`）会自动用它带的
 

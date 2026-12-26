@@ -33,7 +33,7 @@ Once installed, pick one of its [two presets](#presets) to swap the official bas
 
 ### Requirements
 
-- **dsh**: `>=0.3.0-0 <0.4.0-0` (0.3.x only, pre-releases included; interfaces may change)
+- **dsh**: `>=0.4.0-0 <0.5.0-0` (0.4.x only, pre-releases included; interfaces may change). On dsh 0.3.x install `@xiaoso/dsh-tool-plus@0.4.0-beta.7`
 - **Node.js** `^24.22.3 || >=26.13.1`
 - **Git for Windows** (recommended, not required): bash is built into the plugin and does not run on it; once installed, programs beyond the built-in commands (such as `git`, `less`, `chmod`, `split`) are taken from it automatically
 

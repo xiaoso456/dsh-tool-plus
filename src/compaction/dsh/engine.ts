@@ -18,7 +18,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { toolPairingBalancedBefore, type CompactionResult, type CompactionTrigger } from '@deepseek-ai/dsh-compaction'
-import { BasicCompactionEngine, type BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
+import { BasicCompactionEngine, type BasicCompactionConfig, type ResolvedConfig } from '@deepseek-ai/dsh-compaction-basic'
 import { SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import type { CompactionConfig } from '../../config/settings.ts'
 import type { Limits } from '../core/limits.ts'
@@ -80,6 +80,15 @@ function liveRoute({ session, options }: Agent): ModelRoute | undefined {
   return provider && model ? { provider, model } : undefined
 }
 
+/**
+ * The official policy with the recent part kept as messages, as upstream does.
+ * On its own the official engine replaces everything and quotes the recent part
+ * inside the checkpoint.
+ */
+function keepingRecentMessages(config: ResolvedConfig): ResolvedConfig {
+  return { ...config, retainTail: true, modelPolicies: config.modelPolicies.map(policy => ({ ...policy, retainTail: true })) }
+}
+
 function checkpointTokens({ summary }: Checkpoint): number {
   return countText(summary.map(block => block.type === 'text' ? block.text : '').join('\n'))
 }
@@ -99,6 +108,11 @@ export class ToolPlusCompaction extends BasicCompactionEngine {
 
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx, config)
+    const official = this.config
+    const ours = keepingRecentMessages(official)
+    // The official code reads its policy from here in every pass, and the
+    // setting can change while the engine is mounted.
+    Object.defineProperty(this, 'config', { get: () => activeCompaction(ctx) === undefined ? official : ours })
     ctx.effect(() => () => { this.background.stop() }, 'tool-plus: summaries in the background')
     if (!this.config.auto) return
     // Before the official listener, so a turn starts without outdated reads when
