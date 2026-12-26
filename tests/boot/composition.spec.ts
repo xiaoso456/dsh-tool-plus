@@ -64,7 +64,7 @@ describe('opt-in settings', () => {
 describe('a call', () => {
   it.each([['persistent', PERSISTENT], ['windowed', WINDOWED]])('%s: reports the exit code or the deadline on the last line, once', async (_label, config) => {
     const { bash } = (await pluginHost(config)).conversation()
-    expect(await bash('echo hello')).toMatchObject({ isError: false, text: expect.stringMatching(/^hello\n+Wall time: [\d.]+ seconds$/) })
+    expect(await bash('echo hello')).toMatchObject({ isError: false, text: expect.stringMatching(/^hello\n+(\[took [\d.]+s\])?$/) })
     expect((await bash('exit 3')).text).toMatch(/\n\[exit code: 3\]$/)
   })
 
@@ -90,7 +90,7 @@ describe('background jobs', () => {
   it('an explicit one hands its output to the job registry', async () => {
     const { bash, jobOutput } = (await pluginHost(PERSISTENT)).conversation()
     const started = await bash('echo from-the-job', { async: true })
-    expect(started).toMatchObject({ isError: false, text: expect.stringContaining('Backgrounded as job') })
+    expect(started).toMatchObject({ isError: false, text: expect.stringMatching(/^\[backgrounded as job \S+, deadline \d+s total; result arrives as follow-up; never poll\]$/) })
     expect(await jobOutput(started)).toBe('from-the-job\n')
   })
 
@@ -100,10 +100,22 @@ describe('background jobs', () => {
   })
 
   it('a call that outlives the window becomes one', async () => {
-    const { bash, jobOutput } = (await pluginHost(NARROW)).conversation()
-    const slow = await bash('sleep 1.5; echo late')
-    expect(slow.text).toContain('Backgrounded as job')
-    expect(await jobOutput(slow)).toBe('late\n')
+    const { ctx, conversation } = await pluginHost(NARROW)
+    const { bash, call, jobOutput } = conversation()
+    let value: unknown
+    ctx.on('tools/execute', async (_exec, next) => {
+      const result = await next()
+      value ??= result.value
+      return result
+    })
+    const slow = await bash('echo early; sleep 1.5; echo late', { timeout: 0 })
+    // It says what was printed so far, and in the value too: a PTC program reads `output.text`.
+    expect(slow.text).toMatch(/^early\n\n\[backgrounded as job \S+, no deadline; result arrives as follow-up; never poll\]$/)
+    expect(value).toMatchObject({ kind: 'background', output: { text: slow.text, truncated: false } })
+    expect(await jobOutput(slow)).toBe('early\nlate\n')
+    // The id is the one dsh's own job tools take.
+    const id = /as job (\S+),/.exec(slow.text)![1]
+    expect(await call('job_output', { job_id: id })).toMatchObject({ isError: false, text: expect.stringContaining('late') })
   })
 
   it('a call that finishes inside the window leaves no completion notice', async () => {

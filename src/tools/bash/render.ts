@@ -11,7 +11,7 @@
 
 import { parseExitStatus } from '@deepseek-ai/dsh-shell'
 import { outputMeta } from '../omp/tools/output-meta.ts'
-import { clampNotice, timedOutText } from './timeout-meta.ts'
+import { clampNotice, timedOutText, type TimeoutDetails } from './timeout-meta.ts'
 import type { BashForegroundOutput, CollectedOutput } from './types.ts'
 
 /** Format a byte count for human-readable display. */
@@ -21,9 +21,33 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`
 }
 
-/** The wall-time line appended to every completed foreground result. */
+/** A shorter run says nothing about its duration (OMP `WALL_TIME_NOTICE_MIN_MS`). */
+const WALL_TIME_NOTICE_MIN_MS = 1_000
+
+/** How long a run took, or nothing when it was quick (OMP `formatWallTimeNotice`). */
 function formatWallTimeNotice(wallTimeMs: number): string {
-  return `Wall time: ${(wallTimeMs / 1000).toFixed(2)} seconds`
+  return wallTimeMs < WALL_TIME_NOTICE_MIN_MS ? '' : `[took ${(wallTimeMs / 1_000).toFixed(2)}s]`
+}
+
+/**
+ * The model-facing text of a call that became a job: its output so far, then the
+ * notice (OMP `#buildBackgroundStartResult`, `formatBackgroundNotice`). "job" is ours:
+ * it is what dsh calls the id in its completion notice and in `job_output`'s `job_id`.
+ */
+export function renderBackgroundStart(jobId: string, soFar: string, deadline: TimeoutDetails): string {
+  const lines: string[] = []
+  const output = soFar.trimEnd()
+  if (output.length > 0) lines.push(output, '')
+  const clamp = clampNotice(deadline)
+  if (clamp !== undefined) lines.push(clamp, '')
+  const limit = deadline.timeoutSeconds === undefined ? 'no deadline' : `deadline ${deadline.timeoutSeconds}s total`
+  lines.push(`[backgrounded as job ${jobId}, ${limit}; result arrives as follow-up; never poll]`)
+  return lines.join('\n')
+}
+
+/** Whether a result's text is such a hand-off; sessions recorded up to 0.4.0-beta.7 begin with another wording. */
+export function isBackgroundStart(text: string): boolean {
+  return /(?:^|\n)\[backgrounded as job [^\n]+; never poll\]$/.test(text) || text.startsWith('Backgrounded as job')
 }
 
 /**
@@ -80,7 +104,7 @@ function formatTruncationNotice(value: CollectedOutput): string[] | undefined {
  * failures (spawn errors, aborts) surface as isError results.
  * @param value - the completed foreground run.
  * @returns the model-facing text: output body (or `(no output)`), then wall
- *   time, minimization/truncation notices, timeout marker, and finally the
+ *   time when it was worth naming, minimization/truncation notices, timeout marker, and finally the
  *   exit-status marker on its own line.
  */
 export function renderBashResult(value: BashForegroundOutput): string {

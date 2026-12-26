@@ -68,4 +68,10 @@ export interface BashForegroundOutput {
 export interface BashBackgroundOutput {
   kind: 'background'
   jobId: string
+  /**
+   * What the command has printed so far, then the hand-off notice. Here and not
+   * only in the rendered text, because a PTC program reads `output.text` of
+   * whatever the call returned.
+   */
+  output: CollectedOutput
 }

@@ -7,14 +7,19 @@
 import { useMemo } from 'react'
 import { TextShimmer, diffTotals, type DiffHunk } from '@deepseek-ai/dsh-client-ui-primitives'
 
-/** A list of short facts, each after the head's separator dot. */
-export function Facts({ items }: { items: readonly string[] }) {
-  return items.map((item, index) => (
-    <span key={index} className="twc-suffix">
+/** One fact after the head's separator dot. `whole` is for a word or two that says nothing once clipped. */
+export function Fact({ text, whole = false }: { text: string; whole?: boolean }) {
+  return (
+    <span className="twc-suffix" data-whole={whole || undefined}>
       <span className="twc-sep" data-shimmer-decoration aria-hidden />
-      <TextShimmer className="twc-clip">{item}</TextShimmer>
+      <TextShimmer className="twc-clip">{text}</TextShimmer>
     </span>
-  ))
+  )
+}
+
+/** A list of short facts. */
+export function Facts({ items }: { items: readonly string[] }) {
+  return items.map((item, index) => <Fact key={index} text={item} />)
 }
 
 /** How many lines a change adds and removes. */

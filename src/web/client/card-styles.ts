@@ -25,6 +25,7 @@ const CSS = `
 .twc-root[data-failed] .twc-intent{max-width:20%}
 .twc-failure{color:var(--dsw-alias-state-error-primary)}
 .twc-suffix{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;white-space:nowrap}
+.twc-suffix[data-whole]{flex:none}
 .twc-totals{flex:none;margin-left:10px;white-space:nowrap;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px)}
 .twc-added{color:var(--dsw-alias-state-success-primary)}
 .twc-removed{color:var(--dsw-alias-state-error-primary)}

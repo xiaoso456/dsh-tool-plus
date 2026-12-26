@@ -7,8 +7,7 @@
  * folded body. That reads worst on an empty result: a bare `Grep · zzz` looks
  * like a bad pattern rather than like a search of the wrong directory.
  *
- * Two facts therefore ride the head as a trailing fragment, after the summary
- * and outside its ellipsis:
+ * Two facts therefore ride the head as a trailing fragment after the summary:
  *  - the scope, taken from the call's own `path` argument. Only `matches`
  *    shapes take it: a glob's `path` argument *is* its pattern, which the
  *    summary already shows, so repeating it as a scope would claim a second
@@ -39,9 +38,9 @@ const SCOPE_MAX = 28
  * Bound an over-long scope to a row-sized maximum, keeping its tail and
  * starting at a path boundary.
  *
- * The fragment sits outside the summary's ellipsis and never shrinks, so an
+ * A narrow row clips the fragment and the summary in proportion, so an
  * unbounded target — an absolute path outside the workspace, the common case
- * in a temp tree — would consume the row and leave the subject at `exp…`. The
+ * in a temp tree — would take most of the row and leave the subject at `exp…`. The
  * tail is the end worth keeping: the leaf names the tree, the drive letter and
  * the user name do not.
  * @param scope - the already workspace-shortened scope.

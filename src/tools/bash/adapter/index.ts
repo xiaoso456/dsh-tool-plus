@@ -28,11 +28,11 @@ import { checkBashInterception, DEFAULT_BASH_INTERCEPTOR_RULES } from '../bash-i
 import { extractCdWorkdir } from '../cd-workdir.ts'
 import { bashToolDescription } from '../description.ts'
 import { runtimeLogger } from '../../shared/logger.ts'
-import { parseExitStatus, renderBashResult } from '../render.ts'
+import { isBackgroundStart, parseExitStatus, renderBackgroundStart, renderBashResult } from '../render.ts'
 import { runBash } from '../run.ts'
 import { cleanupSnapshots } from '../shell-snapshot.ts'
-import { clampNotice, resolveDeadline, timeoutDetails } from '../timeout-meta.ts'
-import type { BashBackgroundOutput, BashForegroundOutput, BashToolArgs } from '../types.ts'
+import { resolveDeadline, timeoutDetails } from '../timeout-meta.ts'
+import type { BashBackgroundOutput, BashForegroundOutput, BashToolArgs, CollectedOutput } from '../types.ts'
 
 const ANONYMOUS_SESSION = 'anonymous'
 
@@ -71,16 +71,6 @@ function optionalDescription(value: unknown): string | undefined {
   return trimmed.length === 0 ? undefined : trimmed
 }
 
-/**
- * Text for an async hand-off. The deadline still governs the job, so a clamped
- * request is named here too — the start reply has no result value to render.
- */
-function backgroundStartText(args: BashToolArgs, jobId: string, cfg: RuntimeConfig): string {
-  const base = `Backgrounded as job ${jobId}; result will be delivered automatically when it finishes. Continue with other work — do not poll for it.`
-  const clamp = clampNotice(timeoutDetails(resolveDeadline(args.timeout, cfg)))
-  return clamp === undefined ? base : `${base}\n${clamp}`
-}
-
 function presentBashCall(args: BashToolArgs): GenericCallView | TerminalCallView {
   const description = optionalDescription(args.description)
   if (args.async === true) {
@@ -105,7 +95,7 @@ function presentBashResult(args: unknown, result: ToolResult): ToolResultView | 
   if (block === undefined || block.type !== 'text') return undefined
   const raw = block.text
   const isBackground = typeof args === 'object' && args !== null && (args as { async?: unknown }).async === true
-  if (isBackground || result.isError || raw.startsWith('Backgrounded as job')) {
+  if (isBackground || result.isError || isBackgroundStart(raw)) {
     return { card: 'generic', content: [{ type: 'text', text: `\`\`\`console\n${raw.replace(/\n+$/, '')}\n\`\`\`` }] }
   }
   const { body, ...exit } = parseExitStatus(raw)
@@ -162,11 +152,11 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
     output: {
       schema: {
         oneOf: [
-          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'background' }, jobId: { type: 'string', required: true } } },
+          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'background' }, jobId: { type: 'string', required: true }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true } } } } },
           { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
         ],
       },
-      render: (args, value) => [{ type: 'text', text: value.kind === 'background' ? backgroundStartText(args, value.jobId, getConfig()) : renderBashResult(value) }],
+      render: (_args, value) => [{ type: 'text', text: value.kind === 'background' ? value.output.text : renderBashResult(value) }],
       presentationMeta: (_args: unknown, value: unknown) => bashCardMeta(value),
     },
     async execute(args: BashToolArgs, exec) {
@@ -228,6 +218,12 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       const startManagedJob = (job: JobHandle): ManagedBashJob =>
         startBashJob({ sessionId, command, cwd: commandCwd, deadline, env, config: liveCfg, job })
 
+      const handedOff = (jobId: string, soFar: Pick<CollectedOutput, 'text' | 'truncated'>): BashBackgroundOutput => ({
+        kind: 'background',
+        jobId,
+        output: { ...soFar, text: renderBackgroundStart(jobId, soFar.text, timeoutDetails(deadline)) },
+      })
+
       const jobSpec = (run: (job: JobHandle) => JobHooks): JobSpec => ({
         kind: 'bash' as const,
         label: command,
@@ -257,7 +253,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         }
         if (exec.signal.aborted) throw abortError()
         const id = jobs.start(jobSpec((job) => startManagedJob(job).hooks))
-        return { kind: 'background', jobId: id } satisfies BashBackgroundOutput
+        return handedOff(id, { text: '', truncated: false })
       }
 
       if (liveCfg.autoBackgroundMs > 0 && jobs !== undefined && backgroundSlotsAvailable() && !exec.signal.aborted) {
@@ -282,7 +278,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
           await jobs.wait(id, Math.max(1_000, deadline.effectiveMs), owner)
           throw abortError()
         }
-        if (!settled) return { kind: 'background', jobId: id } satisfies BashBackgroundOutput
+        if (!settled) return handedOff(id, managed!.outputSoFar())
         const value = await managed!.completion
         jobs.remove(id, owner)
         if (value.workingDir !== undefined) state.cwd = value.workingDir

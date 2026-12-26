@@ -17,7 +17,7 @@ import { createWarmShell } from './bash-executor.ts'
 import { runBash, shellOptions, type BashRun } from './run.ts'
 import { timedOutText } from './timeout-meta.ts'
 import { applyConfiguredTruncation } from './truncate.ts'
-import type { BashForegroundOutput } from './types.ts'
+import type { BashForegroundOutput, CollectedOutput } from './types.ts'
 import { WarmShellPool } from './warm-shell.ts'
 
 /** One warm pool per agent session, replaced when a setting its shells depend on changes. */
@@ -66,6 +66,8 @@ export interface ManagedBashJob {
   hooks: JobHooks
   /** The run as a tool result, for a caller that waited it out. */
   completion: Promise<BashForegroundOutput>
+  /** What the command has printed up to now, cut the way a finished result would be. */
+  outputSoFar: () => Pick<CollectedOutput, 'text' | 'truncated'>
 }
 
 export interface StartBashJobOptions extends Pick<BashRun, 'command' | 'cwd' | 'deadline' | 'env' | 'config'> {
@@ -78,6 +80,7 @@ export interface StartBashJobOptions extends Pick<BashRun, 'command' | 'cwd' | '
 export function startBashJob(options: StartBashJobOptions): ManagedBashJob {
   const { sessionId, job, ...run } = options
   const abortController = new AbortController()
+  const preview = new TailBuffer(run.config.outputMaxBytes)
 
   const execute = async (): Promise<BashForegroundOutput> => {
     // `acquire()` is synchronous, so two parallel jobs can never lease the same shell.
@@ -87,7 +90,6 @@ export function startBashJob(options: StartBashJobOptions): ManagedBashJob {
     // time would build it twice. Later jobs refill as soon as the lease leaves.
     if (warmPool?.initialized === true) warmPool.ensureFilled()
 
-    const preview = new TailBuffer(run.config.outputMaxBytes)
     let value: BashForegroundOutput
     try {
       value = await runBash({
@@ -126,6 +128,11 @@ export function startBashJob(options: StartBashJobOptions): ManagedBashJob {
       })),
     },
     completion,
+    outputSoFar: () => {
+      const printed = preview.text()
+      const text = applyConfiguredTruncation(printed, undefined, run.config.outputTruncate)
+      return { text, truncated: text !== printed }
+    },
   }
 }
 

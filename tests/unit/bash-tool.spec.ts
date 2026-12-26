@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BashExecutorOptions, BashResult } from '../../src/tools/bash/bash-executor.ts'
 import { extractCdWorkdir } from '../../src/tools/bash/cd-workdir.ts'
 import { bashToolDescription } from '../../src/tools/bash/description.ts'
-import { renderBashResult } from '../../src/tools/bash/render.ts'
+import { isBackgroundStart, renderBackgroundStart, renderBashResult } from '../../src/tools/bash/render.ts'
 import { resolveDeadline, timeoutDetails } from '../../src/tools/bash/timeout-meta.ts'
 import type { BashForegroundOutput } from '../../src/tools/bash/types.ts'
 import { resolveConfig } from '../../src/config/settings.ts'
@@ -211,10 +211,19 @@ describe('result text', () => {
     })
 
   it('ends with the marker the host parses, and only when something went wrong', () => {
-    expect(settled({})).toBe('body\n\nWall time: 1.23 seconds')
+    expect(settled({})).toBe('body\n\n[took 1.23s]')
+    expect(settled({ wallTimeMs: 999 })).toBe('body\n')
     expect(settled({ exitCode: 3 })).toMatch(/\n\[exit code: 3\]$/)
     const timeout = timeoutDetails({ requestedMs: 5_000, effectiveMs: 5_000 })
     expect(settled({ exitCode: null, timedOut: true, ...timeout })).toMatch(/\n\[Command timed out after 5 seconds\]$/)
+  })
+
+  it('a hand-off is told from a finished run, in sessions of earlier versions too', () => {
+    const started = renderBackgroundStart('bash-1', 'so far\n', timeoutDetails({ requestedMs: 60_000, effectiveMs: 5_000 }))
+    expect(started).toBe('so far\n\n[Timeout clamped to 5s (requested 60s).]\n\n[backgrounded as job bash-1, deadline 5s total; result arrives as follow-up; never poll]')
+    expect(isBackgroundStart(started)).toBe(true)
+    expect(isBackgroundStart('Backgrounded as job bash-1; result will be delivered automatically when it finishes.')).toBe(true)
+    expect(isBackgroundStart(settled({}, { text: started }))).toBe(false)
   })
 
   it.each<[string, Partial<BashForegroundOutput>, Partial<BashForegroundOutput['output']>, string]>([

@@ -3,8 +3,8 @@
  *
  * A call lands on the generic shell when its own card cannot be built: it is
  * still running, its result carried no text, its metadata fell outside the
- * session window, it is a Code Dispatch child, or the Host projected an
- * interruption the card has no material for. In every one of those cases the
+ * session window, or the Host projected an interruption the card has no
+ * material for. In every one of those cases the
  * call's ARGUMENTS are the only material left, and the shipped generic row
  * answers them with the call's own fact: its variant's summary keys first, then
  * ANY string the payload carries, then the first line of the raw argument text
@@ -12,7 +12,7 @@
  * argument count.
  *
  * That is the rule here. The count it replaces told the reader nothing: a
- * directory read, a `:raw` window, a running `grep` and a child call all
+ * directory read, a `:raw` window and a running `grep` all
  * collapsed to "1 个参数" — the one thing a degraded row must not do, since the
  * head is then the only place the fact exists.
  *

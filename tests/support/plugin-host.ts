@@ -90,7 +90,7 @@ export async function mountPlugin(config: Config = {}): Promise<PluginHost> {
       callTogether,
       bash: (command, args = {}) => call('bash', { command, ...args }),
       jobOutput: async (started) => {
-        const job = started.text.match(/job (bash-[0-9a-z]+)/)?.[1] as JobId | undefined
+        const job = started.text.match(/backgrounded as job (bash-[0-9a-z]+)/)?.[1] as JobId | undefined
         if (job === undefined) throw new Error(`no job id in: ${started.text}`)
         await ctx.jobs.wait(job, 20_000, agent.id)
         return ctx.jobs.readAt(job, 0, agent.id).chunks

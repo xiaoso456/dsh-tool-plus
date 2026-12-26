@@ -19,7 +19,7 @@ import { displayPath } from '../card-paths.ts'
 import {
   cardMeta, cardState, cardTitle, diffBlockLabels, isErrorResult, parseCardArgs, resultText,
 } from '../row-utils.ts'
-import { Facts } from '../Facts.tsx'
+import { Fact } from '../Facts.tsx'
 import { CardBoundary, GenericCard, ToolCardShell } from '../ToolCardShell.tsx'
 import { astEditRuleLine } from './command-card-facts.ts'
 
@@ -66,8 +66,6 @@ function AstEditCard(props: RowProps & { title: string }) {
   // The body previews the *result*; the rule that produced it is only in the
   // call's own arguments, so it is stated above the preview.
   const rule = astEditRuleLine(args, t)
-  // The file count is only news when the head names no file.
-  const facts = [...meta.applied ? [] : [t('astEdit.staged')], t('astEdit.replacements', { count: meta.replacements })]
   return (
     <ToolCardShell
       {...props}
@@ -75,7 +73,12 @@ function AstEditCard(props: RowProps & { title: string }) {
       state={cardState(block)}
       summary={single === undefined ? t('astEdit.files', { count: files }) : displayPath(single, cwd, home)}
       summaryKind={single === undefined ? 'text' : 'path'}
-      suffix={<Facts items={facts} />}
+      suffix={(
+        <>
+          {!meta.applied && <Fact text={t('astEdit.staged')} whole />}
+          <Fact text={t('astEdit.replacements', { count: meta.replacements })} />
+        </>
+      )}
       filePath={single}
     >
       <div className="twc-body">
