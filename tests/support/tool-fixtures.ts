@@ -17,7 +17,8 @@ const servers: http.Server[] = []
 
 afterAll(async () => {
   for (const dir of directories.splice(0)) {
-    fs.rmSync(dir, { recursive: true, force: true })
+    // A process a spec cancelled may hold its file open a moment longer.
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     // Written by a shell whose $DSH_HOME was this directory.
     fs.rmSync(initLogPath(defaultInitScriptPath({ DSH_HOME: dir })), { force: true })
   }
