@@ -58,7 +58,11 @@ test('read 一张真图会走图像路径，而不是降级成一段元数据', 
    * 能断、也值得断的是「插件有没有把它当图处理」：非视觉路由会 soft-refuse 成一段说明文字
    * （用户拍板 2026-08-28），那时既不会有归一化尺寸、也不会有附件引用。
    */
-  const row = await waitForModelRequest(mockUrl, (candidate) => toolTextOf(candidate).includes('tiny.png'))
+  // 请求记录是所有用例共用的，别的用例也会列出这个文件，所以先认本次对话。
+  const row = await waitForModelRequest(
+    mockUrl,
+    (candidate) => JSON.stringify(candidate.body).includes(nonce) && toolTextOf(candidate).includes('tiny.png'),
+  )
   const text = toolTextOf(row)
   expect(text).toContain('e2e/fixtures/tiny.png')
   expect(text).toContain('original 16x16')

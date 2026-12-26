@@ -143,7 +143,8 @@ export function readCardMeta(args: unknown, value: unknown): ReadCardMeta | Read
 function readFileMeta(value: unknown): ReadFileCardMeta | null {
   if (!isRecord(value) || !isRecord(value.source) || value.source.type !== 'path') return null
   const source = nonBlankString(value.source.value)
-  return source === undefined || !path.isAbsolute(source) ? null : { kind: 'file', path: source }
+  if (source === undefined || !path.isAbsolute(source)) return null
+  return { kind: 'file', path: source, ...value.isDirectory === true ? { directory: true } : {} }
 }
 
 /**

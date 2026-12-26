@@ -70,7 +70,7 @@ describe('mock model server', () => {
 
   it('loads the shipped scenario with its placeholders filled in', () => {
     const file = fileURLToPath(new URL('./scenarios/tool-plus-all-tools.json', import.meta.url))
-    const scenario = loadScenarioFile(file, { tokens: { '<scratch>': 'C:/scratch', '<fixtures>': 'C:/fixtures', '<assets>': 'C:/assets' } })
+    const scenario = loadScenarioFile(file, { tokens: { '<scratch>': 'C:/scratch', '<fixtures>': 'C:/fixtures', '<assets>': 'C:/assets', '<bashRepo>': '/c/repo', '<BASHRepo>': '/C/repo', '<bashScratch>': '/c/scratch' } })
     const calls = scenario.turns.flatMap(turn => turn.toolCalls ?? []).map(call => JSON.stringify(JSON.parse(call.arguments)))
     expect(calls.join('\n')).toContain('C:/scratch/fixture.ts')
     expect(calls.join('\n')).not.toMatch(/<\w+>/)

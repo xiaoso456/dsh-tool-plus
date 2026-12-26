@@ -245,52 +245,6 @@ export function callIntent(args: Record<string, unknown> | null): string {
   return firstLine(argText(args, 'description') ?? '')
 }
 
-/** A Windows drive or UNC path, in either slash style. */
-const WINDOWS_PATH = /^(?:[a-zA-Z]:[\\/]|\\\\)/
-
-/** The part of `path` below `root`, or `null`; both slash-separated. */
-function below(path: string, root: string | undefined): string | null {
-  if (root === undefined || root === '') return null
-  const prefix = `${slashed(root).replace(/\/+$/, '')}/`
-  // Windows names are case-insensitive, and a drive letter comes in both cases.
-  const same = WINDOWS_PATH.test(root)
-    ? path.slice(0, prefix.length).toLowerCase() === prefix.toLowerCase()
-    : path.startsWith(prefix)
-  return same && path.length > prefix.length ? path.slice(prefix.length) : null
-}
-
-/** One slash style for every Windows path; the engine and the model each use their own. */
-function slashed(path: string): string {
-  return WINDOWS_PATH.test(path) ? path.replace(/\\/g, '/') : path
-}
-
-/**
- * Shorten an absolute path so a summary stays readable in a narrow row.
- * @param path - the path to display.
- * @param cwd - the session workspace root, when known.
- * @param home - the host account's home directory, when known.
- * @returns the path relative to `cwd`, or below `~`, or itself.
- */
-export function displayPath(path: string, cwd: string | undefined, home?: string | undefined): string {
-  const shown = slashed(path)
-  const inHome = below(shown, home)
-  return below(shown, cwd) ?? (inHome === null ? shown : `~/${inHome}`)
-}
-
-/**
- * Whether the host's file viewer would find the file.
- *
- * It joins anything not absolute to the workspace and knows none of the shell's
- * spellings, so `~/a` and, on Windows, `/tmp/a` or `/c/a` would open a wrong or
- * missing file. Results name the real file; this guards what only the call says.
- * @param path - the path a link would open.
- * @param cwd - the session workspace root, which tells the host's platform.
- */
-export function isOpenablePath(path: string, cwd: string | undefined): boolean {
-  if (path === '' || /^~(?:[\\/]|$)/.test(path) || /^[a-zA-Z][a-zA-Z0-9+.-]+:\/\//.test(path)) return false
-  return !(path.startsWith('/') && cwd !== undefined && WINDOWS_PATH.test(cwd))
-}
-
 /**
  * The collapsed summary for a call whose card could not be built: how many
  * arguments the model sent, so the row is not blank.

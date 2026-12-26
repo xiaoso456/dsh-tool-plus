@@ -83,6 +83,15 @@ const TOKENS = {
   '<scratch>': path.join(RUNTIME_ROOT, 'scratch').replace(/\\/g, '/'),
   '<fixtures>': path.join(REPO_ROOT, 'e2e', 'fixtures').replace(/\\/g, '/'),
   '<assets>': path.join(REPO_ROOT, 'assets').replace(/\\/g, '/'),
+  // Git Bash 的盘符写法，大小写各一份：模型两种都会用。其他系统上就是原路径。
+  '<bashRepo>': bashPath(REPO_ROOT),
+  '<BASHRepo>': bashPath(REPO_ROOT, drive => drive.toUpperCase()),
+  '<bashScratch>': bashPath(path.join(RUNTIME_ROOT, 'scratch')),
+}
+
+/** `D:\x` → `/d/x`。 */
+function bashPath(target, spell = drive => drive.toLowerCase()) {
+  return target.replace(/\\/g, '/').replace(/^([a-zA-Z]):/, (_, drive) => `/${spell(drive)}`)
 }
 const READY_TIMEOUT_MS = Number(process.env.START_APP_TIMEOUT_MS ?? '180000')
 const TOKEN_URL = /http:\/\/127\.0\.0\.1:\d+\/\?token=\S+/u

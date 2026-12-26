@@ -78,7 +78,7 @@
 | `\tmp`、`//tmp`、`//server/share/tmp` | 原样不动 |
 | `/tmpfoo`、`/TMP`、`///tmp` | 原样不动 |
 
-非 Windows 零改动。`C:\tmp` 是真实目录时不会被 `/tmp` 别名遮蔽；要访问它请直接写原生路径。
+非 Windows 零改动。盘符别名（`/c`、`/mnt/c`）的规则只有一份，在 `src/tools/shared/windows-drive-alias.ts`，文件工具、安全 `rm` 和工具卡片共用。`C:\tmp` 是真实目录时不会被 `/tmp` 别名遮蔽；要访问它请直接写原生路径。
 
 ## 5. 明确不支持 / 例外
 

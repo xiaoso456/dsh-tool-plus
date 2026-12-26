@@ -16,6 +16,7 @@ import { editTargets } from "./edit-targets.ts";
 import { getEditStore } from "./file-snapshot-store.ts";
 import { buildNativeEditPolicy } from "./native-policy.ts";
 import { createEditWriter } from "./native-writer.ts";
+import { withNativePaths } from "./payload-paths.ts";
 
 export interface ExecuteNativeEditOptions {
 	session: ToolSession;
@@ -46,10 +47,10 @@ function withLandedSections(message: string, landedPaths: readonly string[]): st
 }
 
 export async function executeNativeEdit(options: ExecuteNativeEditOptions): Promise<EditResult> {
-	const { session, mode, args, signal, mutations } = options;
-	const argsJson = JSON.stringify(args);
-	const targets = await editTargets(session, mode, argsJson, signal);
-	return mutations.hold(targets, files => applyEdit(session, mode, argsJson, files), signal);
+	const { session, mode, signal, mutations } = options;
+	const args = withNativePaths(mode, options.args);
+	const targets = await editTargets(session, mode, args, signal);
+	return mutations.hold(targets, files => applyEdit(session, mode, JSON.stringify(args), files), signal);
 }
 
 async function applyEdit(session: ToolSession, mode: EditMode, argsJson: string, files: HeldFiles): Promise<EditResult> {

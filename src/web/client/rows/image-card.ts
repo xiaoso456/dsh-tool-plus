@@ -13,7 +13,8 @@
 
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { narrowReadFileCardMeta } from '../../contract.ts'
-import { displayPath, isSettled, type CardBlockView } from '../row-utils.ts'
+import { displayPath } from '../card-paths.ts'
+import { isSettled, type CardBlockView } from '../row-utils.ts'
 import { fallbackCardLink } from './fallback-card-facts.ts'
 
 /** What the read row needs to draw a result's images, and nothing more. */

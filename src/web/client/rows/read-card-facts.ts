@@ -17,7 +17,8 @@
  * @module @xiaoso/dsh-tool-plus/web/client/rows/read-card-facts
  */
 
-import { argText, displayPath } from '../row-utils.ts'
+import { displayPath } from '../card-paths.ts'
+import { argText } from '../row-utils.ts'
 
 /**
  * The `read` card's collapsed summary: the path the model asked for, keeping

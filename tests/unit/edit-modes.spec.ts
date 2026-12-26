@@ -7,6 +7,7 @@ import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { resolveConfig, type Config } from '../../src/config/settings.ts'
 import { executeEditTool, registerEdit } from '../../src/tools/edit/adapter/index.ts'
+import { executeReadTool } from '../../src/tools/read/adapter/index.ts'
 import { execFor, tempDir } from '../support/tool-fixtures.ts'
 
 function definition(editMode: Config['editMode']): any {
@@ -121,5 +122,44 @@ describe('sloppy and apply_patch', () => {
       input: '*** Begin Patch\n*** Add File: new.txt\n+hello\n*** Update File: a.txt\n@@\n-alpha\n+ALPHA\n*** Delete File: gone.txt\n*** End Patch',
     })
     expect(result.files).toEqual({ 'a.txt': 'ALPHA\n', 'new.txt': 'hello\n' })
+  })
+})
+
+// `write` and `read` take these spellings, so an edit of the same file must too.
+describe.skipIf(process.platform !== 'win32')('Windows path spellings', () => {
+  const OLD = 'alpha\nbeta\n'
+  const forms: [string, (file: string, tag: string) => Record<string, unknown>][] = [
+    ['replace', file => ({ path: file, old_string: 'beta', new_string: file })],
+    ['patch', file => ({ path: file, edits: [{ rename: `${file}.moved`, diff: `@@\n-beta\n+${file}\n` }] })],
+    ['apply_patch', file => ({ input: `*** Begin Patch\n*** Update File: ${file}\n*** Move to: ${file}.moved\n@@\n alpha\n-beta\n+${file}\n*** End Patch` })],
+    ['sloppy', file => sloppy(`@@:open ${file}`, '@@:find', 'beta', '@@:rep', file)],
+    ['quoted sloppy', file => sloppy(`@@:open ${JSON.stringify(file)}`, '@@:find', 'beta', '@@:rep', file)],
+    ['hashline', (file, tag) => ({ input: `[${file}#${tag}]\nPUT 2-2:\n+${file}\nMV ${file}.moved` })],
+  ]
+  const spellings: [string, (file: string) => string][] = [
+    ['/c/x', file => `/${file[0]!.toLowerCase()}${file.slice(2)}`],
+    ['/C/x', file => `/${file[0]!.toUpperCase()}${file.slice(2)}`],
+    ['/mnt/c/x', file => `/mnt/${file[0]!.toLowerCase()}${file.slice(2)}`],
+    ['/tmp/x', file => `/tmp/${file.split('/').slice(-3).join('/')}`],
+  ]
+
+  it.each(forms.flatMap(([form, call]) => spellings.map(([name, spell]) => [form, name, call, spell] as const)))(
+    '%s edits %s, and leaves the same text in the content alone', async (_form, _name, call, spell) => {
+      const dir = tempDir({ 'my dir/a.txt': OLD })
+      const file = path.join(dir, 'my dir', 'a.txt')
+      const cfg = resolveConfig({ editMode: 'hashline' })
+      const exec = execFor(tempDir())
+      const alias = spell(file.replaceAll('\\', '/'))
+      const tag = /#([0-9A-F]{4})\]/.exec((await executeReadTool(exec, cfg, { path: alias }, undefined as never)).text)![1]!
+      await executeEditTool(exec, cfg, call(alias, tag))
+      const [left] = fs.readdirSync(path.dirname(file))
+      expect(fs.readFileSync(path.join(path.dirname(file), left!), 'utf8')).toBe(`alpha\n${alias}\n`)
+    })
+
+  it.each([
+    ['a payload the engine cannot parse', { input: '[/c/nowhere/a.txt#0000]\nnot a hunk' }, /payload line/],
+    ['a file that is not there', { path: '/c/nowhere/a.txt', old_string: 'a', new_string: 'b' }, /not found/i],
+  ])('%s still gets the engine\'s own message', async (_name, args, message) => {
+    expect((await edit({}, args, { editMode: 'hashline' })).error).toMatch(message)
   })
 })

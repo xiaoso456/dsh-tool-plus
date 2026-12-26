@@ -16,8 +16,9 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowEditCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
+import { displayPath } from '../card-paths.ts'
 import {
-  argText, cardMeta, cardState, cardTitle, diffBlockLabels, displayPath, isErrorResult, parseCardArgs,
+  argText, cardMeta, cardState, cardTitle, diffBlockLabels, isErrorResult, parseCardArgs,
 } from '../row-utils.ts'
 import { DiffTotals } from '../Facts.tsx'
 import { CardBoundary, GenericCard, ToolCardShell } from '../ToolCardShell.tsx'

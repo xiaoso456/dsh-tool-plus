@@ -25,7 +25,8 @@
  * @module @xiaoso/dsh-tool-plus/web/client/rows/fallback-card-facts
  */
 
-import { argText, argsSummary, displayPath, firstLine, type CardTranslate } from '../row-utils.ts'
+import { displayPath } from '../card-paths.ts'
+import { argText, argsSummary, firstLine, type CardTranslate } from '../row-utils.ts'
 import { readCardSummary } from './read-card-facts.ts'
 
 /**

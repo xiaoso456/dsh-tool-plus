@@ -159,6 +159,15 @@ describe('reads that are not a window of lines', () => {
     const conflict = 'a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> x\n'
     expect((await run('read', { path: target }, { ...FILES, 'data.db': 'plain text', 'conflict.txt': conflict })).meta).toMatchObject({ kind: 'file' })
   })
+
+  it('a file can be opened, a directory cannot', async () => {
+    const link = async (target: string) => {
+      const { cwd, block } = await run('read', { path: target }, { ...FILES, 'data.db': 'plain text' })
+      return render('read', block, cwd).includes('twc-link')
+    }
+    expect(await link('data.db')).toBe(true)
+    expect(await link('src')).toBe(false)
+  })
 })
 
 it('an empty search still gets a card, saying there is nothing', async () => {

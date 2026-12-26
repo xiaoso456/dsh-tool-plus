@@ -227,6 +227,8 @@ export type ReadFileCardMeta = {
   kind: 'file'
   /** The absolute native path, selector already stripped. */
   path: string
+  /** Set for a directory, which the host's file viewer cannot show. */
+  directory?: true
 }
 
 /** `grep` / `ast_grep` search metadata. */
@@ -418,7 +420,7 @@ export function narrowReadCardMeta(meta: unknown): ReadCardMeta | null {
 export function narrowReadFileCardMeta(meta: unknown): ReadFileCardMeta | null {
   if (!isRecord(meta) || meta.kind !== 'file') return null
   const path = nonBlankString(meta.path)
-  return path === null ? null : { kind: 'file', path }
+  return path === null ? null : { kind: 'file', path, ...meta.directory === true ? { directory: true } : {} }
 }
 
 /** Narrow one grouped-matches file entry, or `null` when malformed. */

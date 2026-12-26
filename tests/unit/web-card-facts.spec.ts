@@ -3,7 +3,8 @@
  * the pure functions under the rows that web-cards.spec.ts renders.
  */
 import { describe, expect, it } from 'vitest'
-import { cardState, callIntent, displayPath, firstLine, isOpenablePath, lineCount, parseShellStatus } from '../../src/web/client/row-utils.ts'
+import { displayPath, openablePath } from '../../src/web/client/card-paths.ts'
+import { cardState, callIntent, firstLine, lineCount, parseShellStatus } from '../../src/web/client/row-utils.ts'
 import { astEditRuleLine } from '../../src/web/client/rows/command-card-facts.ts'
 import { fallbackCardLink, fallbackCardSummary } from '../../src/web/client/rows/fallback-card-facts.ts'
 import { imageCardMaterial, imageFitBox } from '../../src/web/client/rows/image-card.ts'
@@ -75,9 +76,18 @@ describe('paths', () => {
     ['C:\\Users\\me\\pic.png', '~/pic.png'],
     ['E:\\other\\a.ts', 'E:/other/a.ts'],
     ['D:\\w\\apple\\a.ts', 'D:/w/apple/a.ts'],
+    ['/d/w/app/src/a.ts:1-9', 'src/a.ts:1-9'],
+    ['/D/w/app', 'D:/w/app'],
+    ['/mnt/e/other/a.ts', 'E:/other/a.ts'],
+    ['/data/a.ts', '/data/a.ts'],
     ['src/a.ts', 'src/a.ts'],
   ])('%s is shown as %s', (path, shown) => {
     expect(displayPath(path, 'D:\\w\\app', 'C:\\Users\\me')).toBe(shown)
+  })
+
+  // Without a workspace root the platform is unknown, so nothing is guessed.
+  it.each(['', '/', '/d/a.ts', '//server/a', 'D:', '/tmp/a.ts'])('%j is shown as given when the workspace is unknown', path => {
+    expect(displayPath(path, undefined)).toBe(path)
   })
 
   it('a backslash in a POSIX name stays one', () => {
@@ -85,10 +95,11 @@ describe('paths', () => {
   })
 
   it.each([
-    ['src/a.ts', 'D:\\w', true], ['C:/a.ts', 'D:\\w', true], ['/tmp/a.ts', '/w', true],
-    ['~/a.ts', '/w', false], ['/tmp/a.ts', 'D:\\w', false], ['/c/a.ts', 'D:\\w', false], ['https://x/a', 'D:\\w', false],
-  ])('%s in %s can be opened by the host: %s', (path, cwd, openable) => {
-    expect(isOpenablePath(path, cwd)).toBe(openable)
+    ['src/a.ts', 'D:\\w', 'src/a.ts'], ['C:/a.ts', 'D:\\w', 'C:/a.ts'], ['/tmp/a.ts', '/w', '/tmp/a.ts'], ['/c/a.ts', '/w', '/c/a.ts'],
+    ['/c/a.ts', 'D:\\w', 'C:/a.ts'], ['/mnt/c/a.ts', 'D:\\w', 'C:/a.ts'],
+    ['~/a.ts', '/w', null], ['/tmp/a.ts', 'D:\\w', null], ['https://x/a', 'D:\\w', null],
+  ])('%s in %s is opened as %s', (path, cwd, opened) => {
+    expect(openablePath(path, cwd)).toBe(opened)
   })
 })
 

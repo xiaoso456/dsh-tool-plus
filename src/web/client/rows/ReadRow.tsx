@@ -14,8 +14,9 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowReadCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
+import { openablePath } from '../card-paths.ts'
 import {
-  cardMeta, cardState, cardTitle, isErrorResult, isOpenablePath, parseCardArgs, readBlockLabels, resultText,
+  cardMeta, cardState, cardTitle, isErrorResult, parseCardArgs, readBlockLabels, resultText,
 } from '../row-utils.ts'
 import { CardBoundary, GenericCard, ToolCardShell } from '../ToolCardShell.tsx'
 import { CardImage, type CardImageProps } from './CardImages.tsx'
@@ -81,8 +82,9 @@ function ImageReadCard(props: RowProps & { title: string; args: Record<string, u
   const { images, path } = material
   // The envelope is for the model; the size line already says all it does.
   const text = resultText(block).replace(IMAGE_ENVELOPE, '').trim()
+  const target = path === null ? null : openablePath(path, cwd)
   const shared: Pick<CardImageProps, 't' | 'loadImage' | 'openFile'> = {
-    t, loadImage, openFile: path === null || !isOpenablePath(path, cwd) ? undefined : () => { openFile(path) },
+    t, loadImage, openFile: target === null ? undefined : () => { openFile(target) },
   }
   return (
     <ToolCardShell

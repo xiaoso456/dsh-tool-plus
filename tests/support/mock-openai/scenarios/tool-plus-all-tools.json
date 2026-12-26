@@ -341,6 +341,134 @@
       },
       "reasoning": "程序跑完了。",
       "text": "MOCK_E2E_PTCCARDS_FINAL"
+    },
+    {
+      "name": "paths-01-look",
+      "match": {
+        "requestIndex": 0,
+        "firstUserMessageContains": "E2E-PATHS"
+      },
+      "reasoning": "用 Git Bash 的盘符写法读图、读代码、列目录、搜索，/d 和 /D 都试。",
+      "toolCalls": [
+        {
+          "id": "call_paths_01_look_0",
+          "name": "read",
+          "arguments": "{\"path\": \"<bashRepo>/assets/icon.png\"}"
+        },
+        {
+          "id": "call_paths_01_look_1",
+          "name": "read",
+          "arguments": "{\"path\": \"<BASHRepo>/assets/icon.png\"}"
+        },
+        {
+          "id": "call_paths_01_look_2",
+          "name": "read",
+          "arguments": "{\"path\": \"<bashRepo>/src/web/client/Facts.tsx:1-14\"}"
+        },
+        {
+          "id": "call_paths_01_look_3",
+          "name": "read",
+          "arguments": "{\"path\": \"<BASHRepo>/tsconfig.json\"}"
+        },
+        {
+          "id": "call_paths_01_look_4",
+          "name": "read",
+          "arguments": "{\"path\": \"<bashRepo>/e2e/fixtures\"}"
+        },
+        {
+          "id": "call_paths_01_look_5",
+          "name": "grep",
+          "arguments": "{\"pattern\": \"diffTotals\", \"path\": \"<bashRepo>/src/web/client\"}"
+        },
+        {
+          "id": "call_paths_01_look_6",
+          "name": "glob",
+          "arguments": "{\"path\": \"<BASHRepo>/src/web/client/*.ts\"}"
+        }
+      ]
+    },
+    {
+      "name": "paths-02-write",
+      "match": {
+        "requestIndex": 1,
+        "firstUserMessageContains": "E2E-PATHS"
+      },
+      "reasoning": "写也用这种写法。",
+      "toolCalls": [
+        {
+          "id": "call_paths_02_write_0",
+          "name": "write",
+          "arguments": "{\"path\": \"<bashScratch>/bash-paths.ts\", \"content\": \"export const where = 'written'\\n\"}"
+        }
+      ]
+    },
+    {
+      "name": "paths-03-edit",
+      "match": {
+        "requestIndex": 2,
+        "firstUserMessageContains": "E2E-PATHS"
+      },
+      "reasoning": "再改一处。",
+      "toolCalls": [
+        {
+          "id": "call_paths_03_edit_0",
+          "name": "edit",
+          "arguments": "{\"path\": \"<bashScratch>/bash-paths.ts\", \"old_string\": \"'written'\", \"new_string\": \"'edited'\"}"
+        }
+      ]
+    },
+    {
+      "name": "paths-04-fail",
+      "match": {
+        "requestIndex": 3,
+        "firstUserMessageContains": "E2E-PATHS"
+      },
+      "reasoning": "改不成的、读不到的各来一个。",
+      "toolCalls": [
+        {
+          "id": "call_paths_04_fail_0",
+          "name": "edit",
+          "arguments": "{\"path\": \"<bashScratch>/bash-paths.ts\", \"old_string\": \"const nothing = 1\", \"new_string\": \"const nothing = 2\"}"
+        },
+        {
+          "id": "call_paths_04_fail_1",
+          "name": "read",
+          "arguments": "{\"path\": \"<bashRepo>/missing.png\"}"
+        }
+      ]
+    },
+    {
+      "name": "paths-05-final",
+      "match": {
+        "requestIndex": 4,
+        "firstUserMessageContains": "E2E-PATHS"
+      },
+      "reasoning": "走完了。",
+      "text": "MOCK_E2E_PATHS_FINAL"
+    },
+    {
+      "name": "ptcpaths-01-run",
+      "match": {
+        "requestIndex": 0,
+        "firstUserMessageContains": "E2E-PTCPATHS"
+      },
+      "reasoning": "同样的路径写法，放进程序里。",
+      "toolCalls": [
+        {
+          "id": "call_ptcpaths_01_run_0",
+          "name": "run_code",
+          "arguments": "{\"code\": \"const attempt = async (call) => { try { return await call() } catch (error) { return String(error) } }\\nawait attempt(() => tools.read({\\\"path\\\": \\\"<bashRepo>/assets/icon.png\\\"}))\\nawait attempt(() => tools.read({\\\"path\\\": \\\"<BASHRepo>/assets/icon.png\\\"}))\\nawait attempt(() => tools.read({\\\"path\\\": \\\"<bashRepo>/src/web/client/Facts.tsx:1-14\\\"}))\\nawait attempt(() => tools.read({\\\"path\\\": \\\"<BASHRepo>/tsconfig.json\\\"}))\\nawait attempt(() => tools.read({\\\"path\\\": \\\"<bashRepo>/e2e/fixtures\\\"}))\\nawait attempt(() => tools.grep({\\\"pattern\\\": \\\"diffTotals\\\", \\\"path\\\": \\\"<bashRepo>/src/web/client\\\"}))\\nawait attempt(() => tools.glob({\\\"path\\\": \\\"<BASHRepo>/src/web/client/*.ts\\\"}))\\nawait attempt(() => tools.write({\\\"path\\\": \\\"<bashScratch>/bash-paths.ts\\\", \\\"content\\\": \\\"export const where = 'written'\\\\n\\\"}))\\nawait attempt(() => tools.edit({\\\"path\\\": \\\"<bashScratch>/bash-paths.ts\\\", \\\"old_string\\\": \\\"'written'\\\", \\\"new_string\\\": \\\"'edited'\\\"}))\\nawait attempt(() => tools.edit({\\\"path\\\": \\\"<bashScratch>/bash-paths.ts\\\", \\\"old_string\\\": \\\"const nothing = 1\\\", \\\"new_string\\\": \\\"const nothing = 2\\\"}))\\nawait attempt(() => tools.read({\\\"path\\\": \\\"<bashRepo>/missing.png\\\"}))\\ninspect('PTC_PATHS_OK', 'all calls made')\", \"description\": \"用 /d 和 /D 写法读写文件\"}"
+        }
+      ]
+    },
+    {
+      "name": "ptcpaths-02-final",
+      "match": {
+        "requestIndex": 1,
+        "firstUserMessageContains": "E2E-PTCPATHS"
+      },
+      "reasoning": "程序跑完了。",
+      "text": "MOCK_E2E_PTCPATHS_FINAL"
     }
   ],
   "fallback": {

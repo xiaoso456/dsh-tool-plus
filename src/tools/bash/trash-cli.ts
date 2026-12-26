@@ -14,6 +14,7 @@
  * @module @xiaoso/dsh-tool-plus/bash/trash-cli
  */
 import * as fs from 'node:fs'
+import { windowsDriveAliasPath } from '../shared/windows-drive-alias.ts'
 
 /** 解析后的 rm 参数。 */
 export interface ParsedRmArgs {
@@ -58,34 +59,6 @@ const LONG_OPTIONS: Record<string, { field: keyof Omit<ParsedRmArgs, 'paths' | '
 
 /** --interactive=WHEN 的合法取值（GNU rm 语义）。 */
 const INTERACTIVE_WHEN = new Set(['once', 'always', 'never'])
-
-// MSYS drive-alias normalization, verbatim from `../omp/tools/path-utils.ts`
-// (read/write/grep/glob resolve paths through it; the CLI keeps a local copy
-// to stay dependency-free — it runs as a spawned per-rm process).
-function isAsciiDriveLetter(value: string): boolean {
-  if (value.length !== 1) return false
-  const code = value.charCodeAt(0)
-  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
-}
-
-function windowsDriveAliasPath(filePath: string): string | undefined {
-  if (!filePath.startsWith('/')) return undefined
-  const parts = filePath.split('/')
-  if (parts[0] !== '') return undefined
-
-  let drive: string | undefined
-  let tailStart = 2
-  if (parts.length >= 2 && isAsciiDriveLetter(parts[1] ?? '')) {
-    drive = parts[1]!.toUpperCase()
-  } else if (parts.length >= 3 && (parts[1] ?? '').toLowerCase() === 'mnt' && isAsciiDriveLetter(parts[2] ?? '')) {
-    drive = parts[2]!.toUpperCase()
-    tailStart = 3
-  }
-  if (!drive) return undefined
-
-  const tail = parts.slice(tailStart).filter(Boolean).join('\\')
-  return tail ? `${drive}:\\${tail}` : `${drive}:\\`
-}
 
 /** MSYS 驱动器别名（`/d/…`、`/mnt/d/…`）转原生 Windows 路径；非 win32 原样返回。 */
 function normalizeWindowsDriveAliasPath(filePath: string, platform: NodeJS.Platform = process.platform): string {

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as url from "node:url";
 import { glob } from "@oh-my-pi/pi-natives";
 import { hasFsCode, isEnoent, isEnotdir, stripWindowsExtendedLengthPathPrefix, untilAborted } from "@oh-my-pi/pi-utils";
+import { windowsDriveAliasPath } from "../../shared/windows-drive-alias";
 import { normalizeWindowsUnixTmpPath } from "../../shared/windows-tmp-path";
 import { ToolAbortError, ToolError } from "./tool-errors";
 
@@ -117,34 +118,14 @@ export function expandPath(filePath: string): string {
 	return expandTilde(normalized);
 }
 
-function isAsciiDriveLetter(value: string): boolean {
-	if (value.length !== 1) return false;
-	const code = value.charCodeAt(0);
-	return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-}
-
-function windowsDriveAliasPath(filePath: string): string | undefined {
-	if (!filePath.startsWith("/")) return undefined;
-	const parts = filePath.split("/");
-	if (parts[0] !== "") return undefined;
-
-	let drive: string | undefined;
-	let tailStart = 2;
-	if (parts.length >= 2 && isAsciiDriveLetter(parts[1] ?? "")) {
-		drive = parts[1]!.toUpperCase();
-	} else if (parts.length >= 3 && (parts[1] ?? "").toLowerCase() === "mnt" && isAsciiDriveLetter(parts[2] ?? "")) {
-		drive = parts[2]!.toUpperCase();
-		tailStart = 3;
-	}
-	if (!drive) return undefined;
-
-	const tail = parts.slice(tailStart).filter(Boolean).join("\\");
-	return tail ? `${drive}:\\${tail}` : `${drive}:\\`;
-}
-
 export function normalizeWindowsDriveAliasPath(filePath: string, platform: NodeJS.Platform = process.platform): string {
 	if (platform !== "win32") return filePath;
 	return windowsDriveAliasPath(filePath) ?? filePath;
+}
+
+/** The shell's Windows spellings (`/d/x`, `/mnt/d/x`, `/tmp/x`) as native paths; anything else unchanged. */
+export function normalizeWindowsPathAlias(filePath: string): string {
+	return normalizeWindowsUnixTmpPath(normalizeWindowsDriveAliasPath(filePath));
 }
 
 /**
@@ -340,7 +321,7 @@ export function isReadableUrlPath(value: string): boolean {
  * filesystem root is almost never what they intended.
  */
 export function resolveToCwd(filePath: string, cwd: string): string {
-	const expanded = normalizeWindowsUnixTmpPath(normalizeWindowsDriveAliasPath(expandPath(filePath)));
+	const expanded = normalizeWindowsPathAlias(expandPath(filePath));
 
 	assertFilesystemPath(expanded, filePath);
 
@@ -362,7 +343,7 @@ export interface MissingPathDisplay {
 
 /** True when the original argument is a relative filesystem path. */
 function isRelativePathInput(filePath: string): boolean {
-	const expanded = normalizeWindowsUnixTmpPath(normalizeWindowsDriveAliasPath(expandPath(filePath)));
+	const expanded = normalizeWindowsPathAlias(expandPath(filePath));
 	return !path.isAbsolute(expanded);
 }
 
@@ -390,7 +371,7 @@ export function formatPathRelativeToCwd(
 	options: { trailingSlash?: boolean } = {},
 ): string {
 	const resolvedCwd = path.resolve(cwd);
-	const expanded = expandPath(normalizeWindowsUnixTmpPath(filePath));
+	const expanded = normalizeWindowsPathAlias(expandPath(filePath));
 	const resolvedPath = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(cwd, expanded);
 	const relative = path.relative(resolvedCwd, resolvedPath);
 	const isWithinCwd = relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));

@@ -20,7 +20,6 @@ import { projectEditCardMeta } from '../../../web/host/edit.ts'
 import { executeNativeEdit } from '../../omp/edit/native-execute.ts'
 import type { EditMode } from '../../omp/utils/edit-mode.ts'
 import { type PromptAdaptation, renderOmpPrompt } from '../../shared/omp-prompt.ts'
-import { normalizeWindowsUnixTmpPath } from '../../shared/windows-tmp-path.ts'
 
 /** The native description of `mode`, naming only tools DSH has registered. */
 function editDescriptionForMode(mode: EditMode, astEditEnabled: boolean): string {
@@ -105,21 +104,15 @@ function resolveEditCall(args: any, configuredMode: EditMode): ResolvedEditCall 
     }
   }
 
-  const rawPath: string = args.file_path ?? args.path ?? ''
-  if (!rawPath || typeof rawPath !== 'string' || rawPath.trim().length === 0) {
+  const filePath: string = args.file_path ?? args.path ?? ''
+  if (!filePath || typeof filePath !== 'string' || filePath.trim().length === 0) {
     throw new Error('path (or file_path) must be a non-empty string')
   }
-  const filePath = normalizeWindowsUnixTmpPath(rawPath)
 
   if (Array.isArray(args.edits) && args.edits.length > 0) {
-    const edits = args.edits.map((entry: any) =>
-      entry && typeof entry === 'object' && typeof entry.rename === 'string'
-        ? { ...entry, rename: normalizeWindowsUnixTmpPath(entry.rename) }
-        : entry,
-    )
     return {
       mode: 'patch',
-      payload: { path: filePath, edits },
+      payload: { path: filePath, edits: args.edits },
     }
   }
 

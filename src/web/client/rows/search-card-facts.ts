@@ -29,7 +29,8 @@
 
 import type { SearchCardMeta } from '../../contract.ts'
 import type { CardTranslate } from '../row-utils.ts'
-import { argText, displayPath, searchBlockLabels } from '../row-utils.ts'
+import { displayPath } from '../card-paths.ts'
+import { argText, searchBlockLabels } from '../row-utils.ts'
 
 /**
  * A target may be a `;`-delimited list of paths. Shortening the whole list in

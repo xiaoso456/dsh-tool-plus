@@ -8,36 +8,28 @@
  */
 import * as fs from "node:fs";
 import { untilAborted } from "@oh-my-pi/pi-utils";
-import { EditSession, editInspect, type EditInspection } from "@oh-my-pi/pi-natives";
+import { EditSession } from "@oh-my-pi/pi-natives";
 import type { ToolSession } from "../sdk.ts";
 import { resolveToCwd } from "../tools/path-utils.ts";
 import type { EditMode } from "../utils/edit-mode.ts";
 import { getEditStore } from "./file-snapshot-store.ts";
 import { buildNativeEditPolicy } from "./native-policy.ts";
+import { inspectEditPayload } from "./payload-paths.ts";
 
 /** Absolute paths of every section and of the destinations of moves (upstream `#writtenTargets`). */
 export async function editTargets(
 	session: ToolSession,
 	mode: EditMode,
-	argsJson: string,
+	args: Record<string, unknown>,
 	signal?: AbortSignal,
 ): Promise<string[]> {
-	const { paths, fileOps } = inspect(mode, argsJson);
+	const { paths, fileOps } = inspectEditPayload(mode, args);
 	const sections = filesystemPaths(paths, session.cwd);
 	const destinations = filesystemPaths(fileOps.flatMap(op => op.to ?? []), session.cwd);
 	const corrected = sections.every(section => fs.existsSync(section))
 		? []
-		: filesystemPaths(await previewedPaths(session, mode, argsJson, signal), session.cwd);
+		: filesystemPaths(await previewedPaths(session, mode, JSON.stringify(args), signal), session.cwd);
 	return [...sections, ...destinations, ...corrected];
-}
-
-/** A payload the inspector cannot parse names no files; the engine says what is wrong with it. */
-function inspect(mode: EditMode, argsJson: string): EditInspection {
-	try {
-		return editInspect(mode, argsJson);
-	} catch {
-		return { paths: [], entries: [], fileOps: [] };
-	}
 }
 
 /** A target that is not a filesystem path is left out; the engine refuses it with its own message. */

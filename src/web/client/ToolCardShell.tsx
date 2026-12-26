@@ -28,9 +28,10 @@ import {
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowReadFileCardMeta } from '../contract.ts'
 import { injectCardStyles } from './card-styles.ts'
+import { openablePath } from './card-paths.ts'
 import {
-  callIntent, cardArgsRaw, cardMeta, cardState, firstLine, isOpenablePath, resultText, stateStatus,
-  type CardBlockView, type CardState, type CardTranslate,
+  callIntent, cardArgsRaw, cardMeta, cardState, firstLine, resultText, stateStatus, type CardBlockView,
+  type CardState, type CardTranslate,
 } from './row-utils.ts'
 import { leadingGlyph, type CardLeadingGlyph } from './rows/card-leading.ts'
 import { fallbackCardLink, fallbackCardSummary, fallbackSummaryKind, type SummaryKind } from './rows/fallback-card-facts.ts'
@@ -133,12 +134,13 @@ export function ToolCardShell(props: ToolCardShellProps) {
   const intent = callIntent(props.args ?? null)
   const summary = typeof props.summary === 'string' ? props.summary : ''
   const failure = props.failure ?? ''
-  const link = typeof filePath === 'string' && openFile !== undefined && isOpenablePath(filePath, props.cwd)
+  const target = typeof filePath === 'string' ? openablePath(filePath, props.cwd) : null
+  const link = target !== null && openFile !== undefined
     ? (event: MouseEvent<HTMLButtonElement>): void => {
       event.stopPropagation()
       const line = props.filePathLine
-      if (typeof line === 'number') openFile(filePath, { line })
-      else openFile(filePath)
+      if (typeof line === 'number') openFile(target, { line })
+      else openFile(target)
     }
     : null
   const subject = <Subject text={summary} kind={props.summaryKind ?? 'text'} />
@@ -220,10 +222,10 @@ export function GenericCard(props: GenericCardProps) {
   const { t, block, args, toolName, cwd, home } = props
   const state = cardState(block)
   const output = resultText(block)
+  const file = narrowReadFileCardMeta(cardMeta(block))
   // A failed read has usually named a file that is not there; a failed edit has not.
-  const link = state === 'error' && toolName === 'read'
-    ? null
-    : narrowReadFileCardMeta(cardMeta(block))?.path ?? fallbackCardLink(toolName, args)
+  const unopenable = file?.directory === true || (state === 'error' && toolName === 'read')
+  const link = unopenable ? null : file?.path ?? fallbackCardLink(toolName, args)
   return (
     <ToolCardShell
       {...props}

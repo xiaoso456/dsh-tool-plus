@@ -49,3 +49,27 @@ for (const { preset, prompt, final, label } of [
     await expectNoPageErrors(browser)
   })
 }
+
+test('用 /d/… 和 /D/… 写的路径也能读、改，并在侧边栏打开', { tags: ['smoke'] }, async ({ app, screen, browser }) => {
+  await openReady(app, screen, browser)
+  await sendPrompt(screen, `E2E-PATHS ${String(Date.now())} 端到端验收：看路径写法。`)
+  await expect(screen.getByText('MOCK_E2E_PATHS_FINAL')).toBeVisible({ timeout: 60_000 })
+  await waitForTurnEnd(screen)
+
+  const cards = await browser.evaluate(() => [...document.querySelectorAll('.twc-row')].map(row => ({
+    head: row.textContent ?? '', linked: row.querySelector('.twc-link') !== null,
+  })))
+  const edits = cards.filter(card => card.head.includes('bash-paths.ts') && card.head.includes('编辑'))
+  expect(edits.map(card => card.linked)).toEqual([true, true])
+  expect(edits[0]!.head).toContain('+1')
+  // 目录在侧边栏里没有内容可看。
+  expect(cards.find(card => card.head.includes('e2e/fixtures'))?.linked).toBe(false)
+
+  // 第二张图是 /D/… 写法读的。
+  await browser.locator('.twc-image[data-variant=row]').nth(1).click()
+  await expect.poll(async () => browser.evaluate(() =>
+    [...document.querySelectorAll('img')].some(image => image.closest('.twc-root') === null && image.naturalWidth === 384),
+  ), { timeout: 15_000 }).toBe(true)
+  await app.screenshot('cards-drive-paths')
+  await expectNoPageErrors(browser)
+})
