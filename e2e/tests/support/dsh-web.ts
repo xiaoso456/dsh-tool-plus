@@ -338,7 +338,9 @@ export const TOOL_SCRIPT: ReadonlyArray<{ turn: string; tool: string; expect?: R
   { turn: '11-read-after-apply', tool: 'read', expect: /name \+ GREETING/u },
   { turn: '12-bash-make-database', tool: 'bash', expect: /MOCK_E2E_DB_OK/u },
   { turn: '13-read-sqlite', tool: 'read', expect: /\| 42 /u },
-  { turn: '14-final', tool: '(final)' },
+  { turn: '14-bash-child', tool: 'bash', expect: /MOCK_E2E_PARENT_OK[^]*Still running:\n- job bash-/u },
+  { turn: '15-bash-meanwhile', tool: 'bash', expect: /MOCK_E2E_MEANWHILE_OK/u },
+  { turn: '16-final', tool: '(final)' },
 ]
 
 /**

@@ -40,6 +40,14 @@ export interface CollectedOutput {
   elidedBytes?: number
 }
 
+/** A `cmd &` child still running when its command ended. */
+export interface BackgroundChild {
+  /** Absent when the host would not take another job; the process runs on all the same. */
+  jobId?: string
+  command: string
+  pid?: number
+}
+
 /** Foreground completion of one bash call. */
 export interface BashForegroundOutput {
   kind: 'foreground'
@@ -61,6 +69,8 @@ export interface BashForegroundOutput {
   minimized?: MinimizedOutputInfo
   /** True when the rmSafe injection failed: `rm` deletes permanently. */
   rmSafeInjectionFailed?: boolean
+  /** Children the command left running; absent when there are none. */
+  backgroundJobs?: BackgroundChild[]
   output: CollectedOutput
 }
 

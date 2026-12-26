@@ -139,8 +139,24 @@
       ]
     },
     {
-      "name": "14-final",
+      "name": "14-bash-child",
       "match": { "requestIndex": 13, "firstUserMessageContains": "E2E-RUN" },
+      "reasoning": "留一个还在跑的后台命令，看它有没有自己的任务号。",
+      "toolCalls": [
+        { "id": "call_bash_child", "name": "bash", "arguments": "{\"command\":\"(sleep 1; echo MOCK_E2E_CHILD_$((40+2))) & echo MOCK_E2E_PARENT_OK\",\"description\":\"Leave a command running\"}" }
+      ]
+    },
+    {
+      "name": "15-bash-meanwhile",
+      "match": { "requestIndex": 14, "firstUserMessageContains": "E2E-RUN" },
+      "reasoning": "期间做别的事；后台命令跑完，结果应当自己送上门。",
+      "toolCalls": [
+        { "id": "call_bash_meanwhile", "name": "bash", "arguments": "{\"command\":\"sleep 3; echo MOCK_E2E_MEANWHILE_OK\",\"description\":\"Do something else\"}" }
+      ]
+    },
+    {
+      "name": "16-final",
+      "match": { "requestIndex": 15, "firstUserMessageContains": "E2E-RUN" },
       "reasoning": "每条路都走完了，收尾。",
       "text": "MOCK_E2E_FINAL"
     },

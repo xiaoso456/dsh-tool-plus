@@ -8,6 +8,7 @@
 import type { Shell } from '@oh-my-pi/pi-natives'
 import type { RuntimeConfig } from '../../config/settings.ts'
 import { executeBash } from './bash-executor.ts'
+import { registerChildJobs, type ChildJobHost } from './child-jobs.ts'
 import { allocateSpillFile, saveOriginalText } from './spill.ts'
 import { timeoutDetails, type Deadline } from './timeout-meta.ts'
 import type { BashForegroundOutput } from './types.ts'
@@ -36,6 +37,8 @@ export interface BashRun {
   onChunk?: (chunk: string) => void
   /** A shell leased from the warm pool, for `:async:` keys only. */
   warmShell?: Shell
+  /** Where `cmd &` children go that outlive the command; without it they run on unseen. */
+  childJobs?: ChildJobHost
 }
 
 /** Run a command to its end. Interruptions are reported in the value, not thrown. */
@@ -56,7 +59,9 @@ export async function runBash(run: BashRun): Promise<BashForegroundOutput> {
     onMinimizedSave: saveOriginalText,
     ...run.onChunk !== undefined ? { onChunk: run.onChunk } : {},
     ...run.warmShell !== undefined ? { warmShell: run.warmShell } : {},
+    observeJobs: run.childJobs !== undefined,
   })
+  const backgroundJobs = run.childJobs === undefined ? [] : registerChildJobs(run.childJobs, result.jobs ?? [])
   const timedOut = result.timedOut === true
   return {
     kind: 'foreground',
@@ -68,6 +73,7 @@ export async function runBash(run: BashRun): Promise<BashForegroundOutput> {
     ...result.workingDir !== undefined ? { workingDir: result.workingDir } : {},
     ...result.minimized !== undefined ? { minimized: result.minimized } : {},
     ...result.rmSafeInjectionFailed === true ? { rmSafeInjectionFailed: true } : {},
+    ...backgroundJobs.length > 0 ? { backgroundJobs } : {},
     output: {
       text: result.output,
       truncated: result.truncated,

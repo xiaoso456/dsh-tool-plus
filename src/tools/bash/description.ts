@@ -69,6 +69,9 @@ function autoBackgroundGuidance(cfg: RuntimeConfig): string {
 /** 输出说明，两种配置共用。 */
 const TAIL = 'No `head`/`tail`/redirection; output trunc by default, full result saved to a log file whose path is printed with the result. '
 
+/** `cmd &` 留下的子进程会登记成作业（child-jobs.ts），模型得知道去哪找它们。 */
+const CHILD_JOBS = 'Each `cmd &` still running when the call returns gets its own job id; `nohup`/`disown` do not hide it. '
+
 /**
  * 显式后台的说明，只在设置页允许模型主动转后台时成立（schema 同时才会带 `async`）。
  * 省略 `timeout` 时的死线由 defaultTimeoutMs 与 maxTimeoutMs 共同决定，必须写出来：
@@ -95,6 +98,7 @@ export function bashToolDescription(cfg: RuntimeConfig): string {
   return (facts.perCallShell ? PER_CALL : PERSISTENT)
     + COMMAND_STYLE
     + TAIL
+    + CHILD_JOBS
     + (facts.explicitAsync ? explicitAsyncGuidance(cfg) : '')
     + (facts.autoBackground ? autoBackgroundGuidance(cfg) : '')
 }

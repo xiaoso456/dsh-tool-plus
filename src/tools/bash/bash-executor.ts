@@ -13,6 +13,7 @@ import { type MinimizerOptions, Shell, type ShellOptions, type ShellRunResult } 
 import { runtimeLogger } from "../shared/logger.ts";
 import { buildNonInteractiveEnv } from "./non-interactive-env.ts";
 import { shellStartup, type ShellStartupOptions } from "./shell-startup.ts";
+import { leftShellJobs, observeShellJobs, type ShellJob } from "./shell-jobs.ts";
 import { quoteShellArg } from "./shell-quote.ts";
 import { OutputSink } from "../omp/session/streaming-output.ts";
 import { resolveWindowsShell } from "./windows-shell.ts";
@@ -101,6 +102,8 @@ export interface BashExecutorOptions extends ShellStartupOptions {
 	 * so the model can recover what the minimizer discarded.
 	 */
 	onMinimizedSave?: (originalText: string) => string | undefined | Promise<string | undefined>;
+	/** Track the `cmd &` children the command leaves running; see {@link BashResult.jobs}. */
+	observeJobs?: boolean;
 }
 
 export interface BashResult {
@@ -126,6 +129,8 @@ export interface BashResult {
 	workingDir?: string;
 	/** True when the rmSafe injection failed: `rm` stays the system command and deletes permanently. */
 	rmSafeInjectionFailed?: boolean;
+	/** Children still running at the end, with {@link BashExecutorOptions.observeJobs}. */
+	jobs?: ShellJob[];
 }
 
 const shellSessions = new Map<string, Shell>();
@@ -423,6 +428,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	let resetSession = false;
 
 	try {
+		if (options?.observeJobs === true) observeShellJobs(executionShell);
 		const runPromise = executionShell.run(
 			{
 				command: prepared.command,
@@ -430,6 +436,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				env: commandEnv,
 				timeoutMs: nativeTimeoutMs,
 				signal: runAbortController.signal,
+				observeJobs: options?.observeJobs === true,
 			},
 			(err, chunk) => {
 				if (!err) {
@@ -527,6 +534,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				: undefined,
 			originalOutputPath,
 			workingDir: winner.result.workingDir,
+			...(options?.observeJobs === true ? { jobs: leftShellJobs(executionShell, winner.result.jobs ?? []) } : {}),
 			...(await settle()),
 		};
 	} catch (err) {

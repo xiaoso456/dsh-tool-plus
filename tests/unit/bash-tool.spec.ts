@@ -257,6 +257,6 @@ describe('description', () => {
 
   it('does not mention `async` when the schema has no such parameter', () => {
     expect(describe_()).toContain('`async`')
-    expect(describe_({ enableRunInBackground: false })).not.toMatch(/`async`|job id/)
+    expect(describe_({ enableRunInBackground: false })).not.toContain('`async`')
   })
 })

@@ -14,6 +14,7 @@ import type { JobHandle, JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import type { RuntimeConfig } from '../../config/settings.ts'
 import { TailBuffer } from '../omp/session/streaming-output.ts'
 import { createWarmShell } from './bash-executor.ts'
+import { childJobsNotice } from './child-jobs.ts'
 import { runBash, shellOptions, type BashRun } from './run.ts'
 import { timedOutText } from './timeout-meta.ts'
 import { applyConfiguredTruncation } from './truncate.ts'
@@ -70,7 +71,7 @@ export interface ManagedBashJob {
   outputSoFar: () => Pick<CollectedOutput, 'text' | 'truncated'>
 }
 
-export interface StartBashJobOptions extends Pick<BashRun, 'command' | 'cwd' | 'deadline' | 'env' | 'config'> {
+export interface StartBashJobOptions extends Pick<BashRun, 'command' | 'cwd' | 'deadline' | 'env' | 'config' | 'childJobs'> {
   sessionId: string
   /** The registry's producer face: everything appended here is what the model reads. */
   job: Pick<JobHandle, 'append'>
@@ -115,6 +116,8 @@ export function startBashJob(options: StartBashJobOptions): ManagedBashJob {
     const text = preview.text()
     const report = applyConfiguredTruncation(text, value.output.spillPath, run.config.outputTruncate)
     if (report !== text) job.append(report)
+    const children = childJobsNotice(value.backgroundJobs ?? [])
+    if (children !== undefined) job.append(`${report.length === 0 || report.endsWith('\n') ? '' : '\n'}${children}\n`)
     return value
   }
 

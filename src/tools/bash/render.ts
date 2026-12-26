@@ -11,6 +11,7 @@
 
 import { parseExitStatus } from '@deepseek-ai/dsh-shell'
 import { outputMeta } from '../omp/tools/output-meta.ts'
+import { childJobsNotice } from './child-jobs.ts'
 import { clampNotice, timedOutText, type TimeoutDetails } from './timeout-meta.ts'
 import type { BashForegroundOutput, CollectedOutput } from './types.ts'
 
@@ -128,6 +129,8 @@ export function renderBashResult(value: BashForegroundOutput): string {
   // The model must know which deadline actually governed the run.
   const clamp = clampNotice(value)
   if (clamp !== undefined) notices.push(clamp)
+  const children = childJobsNotice(value.backgroundJobs ?? [])
+  if (children !== undefined) notices.push(children)
 
   const markers: string[] = []
   if (value.timedOut) {

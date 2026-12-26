@@ -153,7 +153,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       schema: {
         oneOf: [
           { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'background' }, jobId: { type: 'string', required: true }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true } } } } },
-          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
+          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, backgroundJobs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { jobId: { type: 'string' }, command: { type: 'string', required: true }, pid: { type: 'integer' } } } }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
         ],
       },
       render: (_args, value) => [{ type: 'text', text: value.kind === 'background' ? value.output.text : renderBashResult(value) }],
@@ -215,8 +215,18 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         return live < liveCfg.maxBackgroundJobs
       }
 
-      const startManagedJob = (job: JobHandle): ManagedBashJob =>
-        startBashJob({ sessionId, command, cwd: commandCwd, deadline, env, config: liveCfg, job })
+      const jobOwnership = {
+        ...owner !== undefined ? { owner } : {},
+        ...Number.isSafeInteger(liveCfg.outputMaxBytes) && liveCfg.outputMaxBytes > 0
+          ? { outputLimitBytes: liveCfg.outputMaxBytes }
+          : {},
+      }
+      const run = {
+        command, cwd: commandCwd, deadline, env, config: liveCfg,
+        ...jobs === undefined ? {} : { childJobs: { jobs, spec: jobOwnership } },
+      }
+
+      const startManagedJob = (job: JobHandle): ManagedBashJob => startBashJob({ ...run, sessionId, job })
 
       const handedOff = (jobId: string, soFar: Pick<CollectedOutput, 'text' | 'truncated'>): BashBackgroundOutput => ({
         kind: 'background',
@@ -224,18 +234,11 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         output: { ...soFar, text: renderBackgroundStart(jobId, soFar.text, timeoutDetails(deadline)) },
       })
 
-      const jobSpec = (run: (job: JobHandle) => JobHooks): JobSpec => ({
-        kind: 'bash' as const,
-        label: command,
-        ...owner !== undefined ? { owner } : {},
-        ...Number.isSafeInteger(liveCfg.outputMaxBytes) && liveCfg.outputMaxBytes > 0
-          ? { outputLimitBytes: liveCfg.outputMaxBytes }
-          : {},
-        run,
-      })
+      const jobSpec = (start: (job: JobHandle) => JobHooks): JobSpec =>
+        ({ ...jobOwnership, kind: 'bash' as const, label: command, run: start })
 
       const runForeground = async (): Promise<BashForegroundOutput> => {
-        const value = await runBash({ command, cwd: commandCwd, deadline, env, config: liveCfg, sessionKey: sessionId, signal: exec.signal })
+        const value = await runBash({ ...run, sessionKey: sessionId, signal: exec.signal })
         if (value.exitCode === null && exec.signal.aborted) throw abortError()
         if (value.workingDir !== undefined) state.cwd = value.workingDir
         return value

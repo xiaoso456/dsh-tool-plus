@@ -35,9 +35,10 @@ const TIMEOUT_MS = Number(process.env.E2E_TIMEOUT_MS ?? '300000')
 
 /**
  * 每一步的期望：`turn` 是场景里的轮次名，`expect` 是**工具结果里必须出现**的东西。
+ * `delivered` 是**下一次请求里**、任何工具结果之外必须出现的东西（后台任务的完成通知）。
  * 断言的是效果（文件真被写了、真被改了），不是工具的措辞。
  */
-const EXPECTATIONS: ReadonlyArray<{ turn: string; tool: string; expect?: RegExp }> = [
+const EXPECTATIONS: ReadonlyArray<{ turn: string; tool: string; expect?: RegExp; delivered?: RegExp }> = [
   {
     turn: '01-bash',
     tool: 'bash',
@@ -58,7 +59,10 @@ const EXPECTATIONS: ReadonlyArray<{ turn: string; tool: string; expect?: RegExp 
   { turn: '11-read-after-apply', tool: 'read', expect: /name \+ GREETING/ },
   { turn: '12-bash-make-database', tool: 'bash', expect: /MOCK_E2E_DB_OK/ },
   { turn: '13-read-sqlite', tool: 'read', expect: /\| 42 / },
-  { turn: '14-final', tool: '(final)' },
+  { turn: '14-bash-child', tool: 'bash', expect: /MOCK_E2E_PARENT_OK[^]*Still running:\n- job bash-/ },
+  // The child's own output reaches the model without a call of its own.
+  { turn: '15-bash-meanwhile', tool: 'bash', expect: /MOCK_E2E_MEANWHILE_OK/, delivered: /MOCK_E2E_CHILD_42/ },
+  { turn: '16-final', tool: '(final)' },
 ]
 
 interface ChatBody {
@@ -134,6 +138,11 @@ async function main(): Promise<void> {
         expectation.expect.test(result ?? ''),
         firstLine(result),
       ])
+    }
+    if (expectation.delivered !== undefined) {
+      const messages = (next?.body as ChatBody | undefined)?.messages ?? []
+      const others = messages.filter((message) => message.role !== 'tool').map((message) => JSON.stringify(message.content)).join('\n')
+      checks.push(['        通知自己送到', expectation.delivered.test(others), others.slice(-400)])
     }
   }
 
