@@ -8,7 +8,7 @@ import { bundledCommandsView } from '../../src/client/native-status-text.ts'
 import { resolveConfig } from '../../src/config/settings.ts'
 import { browseDirectory } from '../../src/host/command-browse.ts'
 import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
-import { buildCatalog, debugCommand, inspectShellEnv, probeCommand, scanCommands } from '../../src/tools/bash/command-catalog.ts'
+import { buildCatalog, debugCommand, inspectShellEnv, scanCommands } from '../../src/tools/bash/command-catalog.ts'
 import { DOUBLE_SLASH_FUNCTIONS } from '../../src/tools/bash/double-slash.ts'
 import { buildCommandScript, parseCommandSettings, writeCommandSettings, type CommandOverride } from '../../src/tools/bash/command-config.ts'
 import { bundledCommandsStatus, bundledCommandsStatusFromFacts, renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
@@ -141,9 +141,8 @@ describe('in a real shell', () => {
     expect(without.entries.find(({ name }) => name === 'from_init')).toBeUndefined()
   }, 30_000)
 
-  it('explains one name, tries it out, and reports the environment', async () => {
-    expect((await probeCommand(config, 'awk')).resolutions[0]).toMatchObject({ kind: 'builtin', active: true })
-    expect((await probeCommand(config, 'from_init')).resolutions[0]).toMatchObject({ kind: 'function', detail: expect.stringContaining('echo init-ran') })
+  it('tries a command out, and reports the environment', async () => {
+    expect((await debugCommand(config, { name: 'from_init' })).primary).toMatchObject({ exitCode: 0, output: 'init-ran\n' })
     const tried = await debugCommand(config, { name: 'awk', args: "'{s+=$2} END{print s}'", stdin: 'a 10\nb 25\n' })
     expect(tried.primary).toMatchObject({ exitCode: 0, output: '35\n' })
     const env = await inspectShellEnv(config)

@@ -6,9 +6,6 @@
 /** Endpoint that lists every command the shell can resolve right now. */
 export const COMMAND_LIST_ENDPOINT = 'command/list'
 
-/** Endpoint that probes one command (type -a / command -v / --version). */
-export const COMMAND_PROBE_ENDPOINT = 'command/probe'
-
 /** Endpoint that runs a command or short shell pipeline in a read-only debug shell. */
 export const COMMAND_DEBUG_ENDPOINT = 'command/debug'
 
@@ -77,23 +74,6 @@ export interface CommandListValue {
   counts: { builtin: number; system: number; function: number; custom: number; total: number }
   /** How long the scan itself took (ms), shown next to the refresh button. */
   scanMs: number
-}
-
-/** One resolution candidate returned by `type -a`. */
-export interface CommandResolutionStep {
-  kind: 'alias' | 'function' | 'builtin' | 'file' | 'keyword' | 'other'
-  detail: string
-  active: boolean
-}
-
-/** command/probe result: structured resolution chain + raw lines fallback. */
-export interface CommandProbeValue {
-  lines: string[]
-  resolutions: CommandResolutionStep[]
-  resolved: string
-  versionLines: string[]
-  versionExitCode: number | null
-  durationMs: number
 }
 
 /** One execution result from command/debug. */

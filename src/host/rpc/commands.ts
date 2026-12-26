@@ -1,5 +1,5 @@
 /**
- * Command panel endpoints: enumerate, probe, debug and write the per-command
+ * Command panel endpoints: enumerate, debug and write the per-command
  * overrides. The catalog logic lives in `tools/bash/command-catalog.ts` and the
  * file format in `command-config.ts`; this module narrows the payloads and owns
  * the one write.
@@ -14,14 +14,13 @@ import {
   COMMAND_DEBUG_ENDPOINT,
   COMMAND_ENV_ENDPOINT,
   COMMAND_LIST_ENDPOINT,
-  COMMAND_PROBE_ENDPOINT,
   type CommandApplyPayload,
   type CommandApplyValue,
   type CommandBrowsePayload,
   type CommandDebugPayload,
   type CommandListValue,
 } from '../../rpc/commands.ts'
-import { debugCommand, inspectShellEnv, invalidateCommandCatalog, probeCommand, scanCommands } from '../../tools/bash/command-catalog.ts'
+import { debugCommand, inspectShellEnv, invalidateCommandCatalog, scanCommands } from '../../tools/bash/command-catalog.ts'
 import { readCommandSettings, writeCommandSettings, type CommandSettings } from '../../tools/bash/command-config.ts'
 import { cleanupSnapshots } from '../../tools/bash/shell-snapshot.ts'
 import { browseDirectory } from '../command-browse.ts'
@@ -91,11 +90,6 @@ export function commandEndpoints(config: () => RuntimeConfig): RpcEndpoints {
     [COMMAND_LIST_ENDPOINT]: async (payload): Promise<CommandListValue> => {
       const { entries, counts, scanMs } = await scanCommands(config(), asRecord(payload)?.refresh === true)
       return { entries, counts, scanMs }
-    },
-    [COMMAND_PROBE_ENDPOINT]: (payload) => {
-      const name = asRecord(payload)?.name
-      if (typeof name !== 'string') throw new RpcBadRequest('缺少命令名')
-      return probeCommand(config(), name)
     },
     [COMMAND_DEBUG_ENDPOINT]: payload => debugCommand(config(), (asRecord(payload) ?? {}) as CommandDebugPayload),
     [COMMAND_ENV_ENDPOINT]: () => inspectShellEnv(config()),

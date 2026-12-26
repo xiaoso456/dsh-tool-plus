@@ -31,8 +31,6 @@ import type {
   CommandDebugRunResult,
   CommandDebugValue,
   CommandEnvValue,
-  CommandProbeValue,
-  CommandResolutionStep,
 } from '../../rpc/commands.ts'
 
 /** Where a command comes from without the user's choice; `custom` exists only because of one. */
@@ -245,129 +243,9 @@ export async function scanCommands(config: RuntimeConfig, force = false): Promis
   return catalog
 }
 
-const PROBE_MARK = {
-  typeAll: '__TP_T__',
-  resolved: '__TP_V__',
-  version: '__TP_X__',
-  code: '__TP_C__',
-  end: '__TP_END__',
-} as const
-
 const COMMAND_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
 const DEBUG_TIMEOUT_MS = 10_000
 const DEBUG_MAX_OUTPUT_BYTES = 64 * 1024
-
-/** The probe script for one name; `--version` is best-effort and capped. */
-function probeScript(name: string): string {
-  const quoted = quoteShellArg(name)
-  return [
-    `printf '%s\\n' '${PROBE_MARK.typeAll}'`,
-    `type -a ${quoted} 2>&1 || true`,
-    `printf '%s\\n' '${PROBE_MARK.resolved}'`,
-    `command -v ${quoted} 2>&1 || true`,
-    `printf '%s\\n' '${PROBE_MARK.version}'`,
-    `${quoted} --version 2>&1 | head -3; printf '\\n${PROBE_MARK.code}%s\\n' "\${PIPESTATUS[0]:-$?}"`,
-    `printf '%s\\n' '${PROBE_MARK.end}'`,
-  ].join('\n')
-}
-
-function classifyResolutionLine(line: string, index: number): CommandResolutionStep {
-  let kind: CommandResolutionStep['kind'] = 'other'
-  if (/\bis a shell builtin\b/i.test(line)) kind = 'builtin'
-  else if (/\bis aliased to\b/i.test(line)) kind = 'alias'
-  else if (/\bis a function\b/i.test(line)) kind = 'function'
-  else if (/\bis a shell keyword\b/i.test(line)) kind = 'keyword'
-  else if (/\bis\s+([A-Za-z]:[\\/]|\/)/.test(line)) kind = 'file'
-  return { kind, detail: line, active: index === 0 }
-}
-
-/**
- * Group multi-line bash function definitions emitted by `type -a`
- * (`name is a function` + `name () { ... }`) into a single resolution step.
- */
-function groupTypeAllLines(typeLines: string[]): CommandResolutionStep[] {
-  const steps: CommandResolutionStep[] = []
-  let i = 0
-  while (i < typeLines.length) {
-    const line = typeLines[i]!
-    const step = classifyResolutionLine(line, steps.length)
-    i += 1
-
-    if (step.kind === 'function' && i < typeLines.length && /\(\)\s*$/.test(typeLines[i]!.trim())) {
-      i += 1 // consume `name ()`
-      const bodyLines: string[] = []
-      if (i < typeLines.length && typeLines[i]!.trim() === '{') {
-        let depth = 0
-        while (i < typeLines.length) {
-          const cur = typeLines[i]!
-          const trimmed = cur.trim()
-          for (const ch of trimmed) {
-            if (ch === '{') depth += 1
-            else if (ch === '}') depth -= 1
-          }
-          i += 1
-          if (trimmed !== '{' && trimmed !== '}') {
-            bodyLines.push(trimmed)
-          }
-          if (depth <= 0) break
-        }
-      }
-      if (bodyLines.length === 1) {
-        step.detail = `${line} → ${bodyLines[0]}`
-      } else if (bodyLines.length > 1) {
-        step.detail = `${line} { ${bodyLines.join('; ')} }`
-      }
-    }
-
-    steps.push(step)
-  }
-  return steps
-}
-
-/** Parse structured probe output into resolution chain, resolved identity, and version lines. */
-function parseProbeOutput(output: string, durationMs: number): CommandProbeValue {
-  const sections: Record<string, string[]> = {
-    [PROBE_MARK.typeAll]: [],
-    [PROBE_MARK.resolved]: [],
-    [PROBE_MARK.version]: [],
-  }
-  let current: string[] | undefined
-  let versionExitCode: number | null = null
-  for (const raw of output.split(/\r?\n/)) {
-    const line = raw.trimEnd()
-    if (line === PROBE_MARK.end) break
-    if (line.startsWith(PROBE_MARK.code)) {
-      const parsed = Number.parseInt(line.slice(PROBE_MARK.code.length), 10)
-      if (!Number.isNaN(parsed)) versionExitCode = parsed
-      continue
-    }
-    if (line in sections) {
-      current = sections[line]
-      continue
-    }
-    if (current !== undefined && line.trim().length > 0) current.push(line)
-  }
-  const typeLines = sections[PROBE_MARK.typeAll] ?? []
-  const resolvedLines = sections[PROBE_MARK.resolved] ?? []
-  const versionLines = sections[PROBE_MARK.version] ?? []
-  const resolutions = groupTypeAllLines(typeLines)
-  return {
-    lines: [...typeLines, ...resolvedLines, ...versionLines],
-    resolutions,
-    resolved: resolvedLines[0] ?? '',
-    versionLines,
-    versionExitCode,
-    durationMs,
-  }
-}
-
-/** Run the probe for one name and return structured resolution + version info. */
-export async function probeCommand(config: RuntimeConfig, name: string): Promise<CommandProbeValue> {
-  if (!COMMAND_NAME_RE.test(name)) throw new Error('命令名不合法')
-  const started = Date.now()
-  const output = await runScript(config, probeScript(name), 15_000)
-  return parseProbeOutput(output, Date.now() - started)
-}
 
 function wrapWithStdin(command: string, stdin?: string): string {
   if (stdin === undefined || stdin.length === 0) return command
