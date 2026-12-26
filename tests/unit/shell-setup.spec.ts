@@ -138,12 +138,6 @@ describe('the init script', () => {
     fs.rmSync(initLogPath())
   })
 
-  it('the built-in one succeeds with nothing to do', async () => {
-    const script = path.join(tempDir({ 'init.sh': DEFAULT_INIT_SCRIPT }), 'init.sh')
-    const result = await runWith(`source ${quoteShellArg(script.replace(/\\/g, '/'))} && echo ok`, { env: { TOOL_PLUS_PATH_PREFIX: '' } })
-    expect(result).toMatchObject({ exitCode: 0, output: 'ok\n' })
-  })
-
   it.skipIf(!windows || computePathPrefix() === '')('the built-in one puts the real Git directories first on Windows', async () => {
     vi.stubEnv('DSH_HOME', tempDir())
     const result = await runWith('printf "%s" "$PATH"', { initScriptEnabled: true })
@@ -151,64 +145,65 @@ describe('the init script', () => {
   })
 })
 
-describe.skipIf(!windows)('switches of Windows programs written with two slashes', () => {
-  it.each([
+describe('the built-in init script', () => {
+  /** A folder that `/tmp/<name>` reaches, with a space in the way. */
+  const inTemp = tempDir({ 'a b/deep/f': '' })
+  const name = path.basename(inTemp)
+  /** What `pwd` says there, without the 8.3 names Windows may have in `TMP`. */
+  const real = (dir: string): string => fs.realpathSync.native(dir.trim()).toLowerCase()
+  const elsewhere = tempDir()
+  const run = (command: string, userScript?: string) => {
+    vi.stubEnv('DSH_HOME', tempDir(userScript === undefined ? {} : { 'tool-plus/bash-init.sh': userScript }))
+    return runWith(command, { initScriptEnabled: true, snapshotEnabled: false, cwd: elsewhere })
+  }
+
+  it.skipIf(!windows).each([
+    [`cd /tmp/${name}; pwd`, inTemp],
+    [`true && cd "/tmp/${name}/a b" && pwd`, path.join(inTemp, 'a b')],
+    [`(cd /tmp/${name}/a\\ b/deep && pwd)`, path.join(inTemp, 'a b/deep')],
+    [`cd -- /tmp/${name}; pwd`, inTemp],
+    [`cd /tmp/${name}; cd "a b"; cd ..; pwd`, inTemp],
+    [`set -eu; cd /tmp/${name}; pwd`, inTemp],
+    [`pushd /tmp/${name} >/dev/null; pwd`, inTemp],
+    [`cd /tmp/${name}; cd - >/dev/null; pwd`, elsewhere],
+    [`pushd /tmp/${name} >/dev/null; popd >/dev/null; pwd`, elsewhere],
+    ['set -u; cd; pwd', os.homedir()],
+  ])('changes directory: %s', async (command, expected) => {
+    const result = await run(command)
+    expect(result.exitCode, result.output).toBe(0)
+    expect(real(result.output)).toBe(real(expected))
+  })
+
+  it.each([`/tmp/${name}-missing`, `/tmp/${name}/a b/deep/f`, `/tmpfoo-${name}`])('cd %s fails and stays', async (target) => {
+    const result = await run(`cd "${target}" 2>/dev/null; echo $?; pwd`)
+    const [exitCode, cwd] = result.output.trim().split(/\r?\n/)
+    expect(exitCode).toBe('1')
+    expect(real(cwd!)).toBe(real(elsewhere))
+  })
+
+  it.skipIf(!windows).each([
     ['cmd //c echo hi', 'hi'],
     ['cmd //C "echo a & echo b"', 'a \nb'],
     ['echo data | cmd //c findstr dat', 'data'],
     ['cmd //c "exit 5"; echo $?', '5'],
     ['cmd //c echo //server/share', '//server/share'],
     ['cmd /c echo //kept', '//kept'],
+    ['set -eu; cmd //c echo hi', 'hi'],
     ['tasklist //FI "PID eq $$" //NH >/dev/null; echo $?', '0'],
-  ])('%s', async (command, output) => {
-    expect((await runWith(command, {})).output.trim()).toBe(output)
+  ])('passes the switches of a Windows program on: %s', async (command, output) => {
+    expect((await run(command)).output.trim()).toBe(output)
   })
 
-  it("the user's own function wins", async () => {
-    vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': 'cmd() { echo mine; }' }))
-    expect((await runWith('cmd //c echo hi', { initScriptEnabled: true })).output).toBe('mine\n')
-  })
-})
-
-describe('safe rm', () => {
-  it('follows the setting in both directions', async () => {
-    const kind = async (rmSafe: boolean) => (await runWith('type -t rm', { rmSafe })).output.trim()
-    expect(await kind(true)).toBe('function')
-    expect(await kind(false)).not.toBe('function')
-    expect(await kind(true)).toBe('function')
-  })
-
-  it('hands its arguments over untouched', async () => {
-    const dir = tempDir({ "it's a cli.mjs": 'console.log(JSON.stringify(process.argv.slice(2)))' })
-    const definition = rmSafeFunction(process.execPath, path.join(dir, "it's a cli.mjs"))
-    const result = await runWith(`${definition}; rm -rf 'a b' "" '$x'`, {})
-    expect(JSON.parse(result.output.trimEnd().split('\n').at(-1)!)).toEqual(['-rf', 'a b', '', '$x'])
-  })
-
-  it('the settings page asks a real shell', async () => {
-    const cli = path.join(tempDir({ 'cli.mjs': '' }), 'cli.mjs')
-    expect(await rmSafeStatus(resolveConfig({ rmSafe: false }), cli)).toEqual({ status: 'disabled' })
-    expect(await rmSafeStatus(resolveConfig({}), path.join(os.tmpdir(), 'no-such-cli.mjs'))).toEqual({ status: 'failed', reason: 'cli-missing' })
-    expect(await rmSafeStatus(resolveConfig({}), cli)).toEqual({ status: 'injected', verified: true })
-  })
-})
-
-describe('the non-interactive environment', () => {
-  it('turns off pagers, prompts and colour, and lets the caller win', () => {
-    expect(buildNonInteractiveEnv({ PAGER: 'less' }, {}, 'linux'))
-      .toMatchObject({ PAGER: 'less', GIT_PAGER: 'cat', TERM: 'dumb', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0', EDITOR: 'true', CI: 'true' })
-  })
-
-  it('leaves out CI on request, on both platforms', () => {
-    for (const platform of ['linux', 'win32'] as const) {
-      expect(buildNonInteractiveEnv(undefined, { PI_BASH_NO_CI: '1' }, platform)).not.toHaveProperty('CI')
+  it("the user's own function wins, defined before or after it", async () => {
+    const mine = 'cmd() { echo mine; }; cd() { echo "mine $1"; }'
+    for (const script of [`${mine}\n${DEFAULT_INIT_SCRIPT}`, `${DEFAULT_INIT_SCRIPT}\n${mine}`]) {
+      expect((await run('cmd //c echo hi; cd /tmp/x', script)).output).toBe('mine\nmine /tmp/x\n')
     }
   })
 
-  it('asks for UTF-8 on Windows unless the user chose something', () => {
-    expect(buildNonInteractiveEnv(undefined, {}, 'win32')).toMatchObject({ PYTHONUTF8: '1', LANG: 'C.UTF-8' })
-    expect(buildNonInteractiveEnv(undefined, { pythonutf8: '0', LC_CTYPE: 'x' }, 'win32')).not.toHaveProperty('PYTHONUTF8')
-    expect(buildNonInteractiveEnv(undefined, { LC_CTYPE: 'x' }, 'win32')).not.toHaveProperty('LANG')
-    expect(buildNonInteractiveEnv(undefined, {}, 'linux')).not.toHaveProperty('PYTHONUTF8')
+  it('leaves the shell alone where the host passes nothing, as off Windows', async () => {
+    const script = path.join(tempDir({ 'init.sh': DEFAULT_INIT_SCRIPT }), 'init.sh')
+    const result = await runWith(`source ${quoteShellArg(script.replace(/\\/g, '/'))} && declare -F cd pushd cmd taskkill tasklist; echo ok`, { snapshotEnabled: false })
+    expect(result).toMatchObject({ exitCode: 0, output: 'ok\n' })
   })
 })

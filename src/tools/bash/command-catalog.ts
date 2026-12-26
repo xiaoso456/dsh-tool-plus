@@ -20,10 +20,9 @@ import { shellBuiltins } from '@oh-my-pi/pi-natives'
 import type { RuntimeConfig } from '../../config/settings.ts'
 import { createWarmShell } from './bash-executor.ts'
 import { readCommandSettings, type CommandOverride } from './command-config.ts'
-import { DOUBLE_SLASH_FUNCTIONS } from './double-slash.ts'
 import { DSH_CMDS_COMMANDS, fallbackAnswers } from './dsh-cmds.ts'
 import { quoteShellArg } from './shell-quote.ts'
-import { defaultInitScriptPath } from './init-script.ts'
+import { DEFAULT_INIT_FUNCTIONS, defaultInitScriptPath } from './init-script.ts'
 import { readPathPrograms, splitPathEntries } from './path-programs.ts'
 import { shellOptions } from './run.ts'
 import type {
@@ -134,7 +133,7 @@ export function buildCatalog(
   const builtins = new Set([...raw.builtins, ...omp])
   const disabled = new Set(raw.disabled)
   // Those only pass a call on: what answers is still the program of that name.
-  const functions = new Set(raw.functions.filter(name => !DOUBLE_SLASH_FUNCTIONS.includes(name)))
+  const functions = new Set(raw.functions.filter(name => !DEFAULT_INIT_FUNCTIONS.includes(name)))
   const bundled = new Set(DSH_CMDS_COMMANDS.filter(name => functions.has(name)))
 
   /** A choice is itself a shell function or a disabled builtin, so a chosen name is read past what it did to the shell. */

@@ -19,7 +19,7 @@ import {
   type BashInitTestValue,
 } from '../../rpc/bash-init.ts'
 import { executeBash } from '../../tools/bash/bash-executor.ts'
-import { defaultInitScriptPath, initLogPath, readInitScript } from '../../tools/bash/init-script.ts'
+import { defaultInitScriptPath, initLogPath, initScriptEnv, readInitScript } from '../../tools/bash/init-script.ts'
 import { quoteShellArg } from '../../tools/bash/shell-quote.ts'
 import { asRecord, RpcBadRequest, type RpcEndpoints } from './endpoints.ts'
 
@@ -55,7 +55,8 @@ function scriptContent(value: unknown): string {
 
 /**
  * 试运行 = 原样执行这段脚本（source），把它的输出交回去，不附加任何探针。
- * initScriptEnabled 关掉，免得同一份脚本在建 shell 时再跑一次（那次输出会被丢弃）。
+ * initScriptEnabled 关掉，免得同一份脚本在建 shell 时再跑一次（那次输出会被丢弃）；
+ * 脚本要读的环境变量因此要自己带上，否则 Windows 那几段会被跳过。
  */
 async function runScript(content: string): Promise<BashInitTestValue> {
   const started = Date.now()
@@ -64,6 +65,7 @@ async function runScript(content: string): Promise<BashInitTestValue> {
     fs.writeFileSync(tempPath, content, { mode: 0o600 })
     const result = await executeBash(`source ${quoteShellArg(tempPath)}`, {
       cwd: os.homedir(),
+      env: initScriptEnv(),
       timeout: 15_000,
       initScriptEnabled: false,
       snapshotEnabled: false,

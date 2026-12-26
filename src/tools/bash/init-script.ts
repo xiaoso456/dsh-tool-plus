@@ -2,11 +2,9 @@
  * Bash session init script: the user-editable seam that runs once per shell
  * creation, after the user's rc snapshot and before the command.
  *
- * This is the general fix for issue #5 (a bare bash resolving to Windows'
- * WSL relay stub): the built-in default prepends the real Git Bash directories
- * from {@link INIT_PATH_PREFIX_ENV}, which the host computes per platform and
- * hands to the shell through sessionEnv. Nothing platform-specific is ever
- * written into the script file itself, so one default works everywhere.
+ * What depends on the machine reaches the script through the environment
+ * ({@link initScriptSetup}); nothing of it is written into the script itself, so
+ * one default works everywhere.
  * @module @xiaoso/dsh-tool-plus/bash/init-script
  */
 
@@ -15,6 +13,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
+import { resolveWindowsTempDir } from '../shared/windows-tmp-path.ts'
 import { quoteShellArg } from './shell-quote.ts'
 import { resolveGitBashDirs } from './windows-shell.ts'
 
@@ -25,21 +24,77 @@ export const INIT_PATH_PREFIX_ENV = 'TOOL_PLUS_PATH_PREFIX'
 const INIT_DIR = 'tool-plus'
 const INIT_FILE = 'bash-init.sh'
 
+/** Env var that carries the Windows temp directory into the shell; absent elsewhere. */
+export const INIT_TEMP_DIR_ENV = 'TOOL_PLUS_TMP'
+
 /**
  * Built-in default script, shown by the settings dialog and sourced whenever no
- * user copy exists. Deliberately platform-neutral: the Windows-only PATH fix is
- * driven by {@link INIT_PATH_PREFIX_ENV}, which is empty on POSIX.
+ * user copy exists. It holds what this plugin does to a shell and has no switch
+ * of its own for, so the user can read, change or delete it; its comments are
+ * written for them.
+ *
+ * Deliberately platform-neutral: the Windows-only parts are driven by
+ * {@link INIT_PATH_PREFIX_ENV} and {@link INIT_TEMP_DIR_ENV}, which only a
+ * Windows host sets. Why `cd` and `cmd` need help: `docs/reference/windows-paths.md` §4, §6.
+ *
+ * `function name {`, not `name() {`: with an alias of that name the latter does
+ * not parse. The locals are prefixed because one that shadows an exported
+ * variable would reach the program with its new value.
  */
 export const DEFAULT_INIT_SCRIPT = [
   '# Tool Plus · bash 初始化：每次建 shell 时执行（rc 之后、命令之前），出错不中断。',
   '# 日志与编辑入口：设置 → Tool Plus → Bash；保存后生成本文件的个人副本，删掉即回到内置默认。',
+  '# 下面三段只在 Windows 上生效，其它平台自动跳过；不需要哪一段，直接删掉即可。',
   '',
-  '# Windows 上把真实 Git Bash 排到 System32 的 WSL stub 之前；其它平台自动跳过。',
+  '# 【1】优先用真正的 Git Bash',
+  '# 不处理的话，命令里写 bash 会先找到 System32 里的 WSL 启动器。',
   'if [ -n "${TOOL_PLUS_PATH_PREFIX:-}" ]; then export PATH="${TOOL_PLUS_PATH_PREFIX}${PATH}"; fi',
   '',
-  '# 自己的 export / alias 写在下面：',
+  'if [ -n "${TOOL_PLUS_TMP:-}" ]; then',
+  '  # 【2】让 cd、pushd 认识 /tmp',
+  '  # 其它命令会把 /tmp 当成系统临时目录，只有 cd 和 pushd 不会，于是 cd /tmp/x 报目录不存在，',
+  '  # 后面的命令就留在原目录里执行。这里先把 /tmp 换成真实目录，再交给原来的 cd。',
+  '  # 含 .. 的路径不处理；你自己定义过 cd 或 pushd 时用你的。',
+  '  function __tool_plus_tmp_args {',
+  '    local __tool_plus_arg',
+  '    __tool_plus_args=()',
+  '    for __tool_plus_arg in "$@"; do',
+  '      case $__tool_plus_arg in',
+  '        */../* | */..) ;;',
+  '        /tmp | /tmp/*) __tool_plus_arg="${TOOL_PLUS_TMP:-/tmp}${__tool_plus_arg#/tmp}" ;;',
+  '      esac',
+  '      __tool_plus_args+=("$__tool_plus_arg")',
+  '    done',
+  '  }',
+  '  declare -F cd >/dev/null || function cd { __tool_plus_tmp_args "$@"; builtin cd "${__tool_plus_args[@]}"; }',
+  '  declare -F pushd >/dev/null || function pushd { __tool_plus_tmp_args "$@"; builtin pushd "${__tool_plus_args[@]}"; }',
+  '',
+  '  # 【3】让 cmd //c、taskkill //F、tasklist //FI 能用',
+  '  # Git Bash 里要写两条斜杠，这里的 shell 却会原样传过去：cmd 不执行命令，taskkill 报参数错误。',
+  '  # 只有第一个参数是双斜杠开关时才改成单斜杠；//server/share 这类网络路径不动。',
+  '  function __tool_plus_switch_args {',
+  '    local __tool_plus_arg',
+  '    __tool_plus_args=("$@")',
+  '    [[ ${1-} == //?* && $1 != //*/* ]] || return 0',
+  '    __tool_plus_args=()',
+  '    for __tool_plus_arg in "$@"; do',
+  '      [[ $__tool_plus_arg == //?* && $__tool_plus_arg != //*/* ]] && __tool_plus_arg=${__tool_plus_arg#/}',
+  '      __tool_plus_args+=("$__tool_plus_arg")',
+  '    done',
+  '  }',
+  '  declare -F cmd >/dev/null || function cmd { __tool_plus_switch_args "$@"; command cmd "${__tool_plus_args[@]}"; }',
+  '  declare -F taskkill >/dev/null || function taskkill { __tool_plus_switch_args "$@"; command taskkill "${__tool_plus_args[@]}"; }',
+  '  declare -F tasklist >/dev/null || function tasklist { __tool_plus_switch_args "$@"; command tasklist "${__tool_plus_args[@]}"; }',
+  'fi',
+  '',
+  '# 自己的 export / alias 写在下面，同名的以后写的为准：',
   '# export EDITOR=vim',
 ].join('\n')
+
+/** The functions the built-in script defines on this machine; they only pass a call on. */
+export const DEFAULT_INIT_FUNCTIONS: readonly string[] = process.platform === 'win32'
+  ? [...DEFAULT_INIT_SCRIPT.matchAll(/\bfunction (\S+) \{/g)].map(match => match[1]!)
+  : []
 
 /** Default script path: $DSH_HOME/tool-plus/bash-init.sh. */
 export function defaultInitScriptPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -193,18 +248,27 @@ export interface InitScriptSetup {
   env: Record<string, string>
 }
 
+/** What the built-in script reads about this machine; empty on POSIX. */
+export function initScriptEnv(): Record<string, string> {
+  if (process.platform !== 'win32') return {}
+  const prefix = computePathPrefix()
+  return {
+    ...(prefix.length > 0 ? { [INIT_PATH_PREFIX_ENV]: prefix } : {}),
+    [INIT_TEMP_DIR_ENV]: resolveWindowsTempDir().replace(/\\/g, '/').replace(/\/+$/, ''),
+  }
+}
+
 /**
  * Resolve the init-script wiring for one shell: the line that sources it and
- * the platform env its default content consumes (the Windows Git PATH prefix).
+ * the platform env its default content consumes (see {@link initScriptEnv}).
  * Off means neither, so switching it off cannot leave a changed PATH behind.
  */
 export function initScriptSetup(enabled: boolean): InitScriptSetup {
   if (!enabled) return { env: {} }
   const sourceable = materializeInitScript(defaultInitScriptPath())
-  const prefix = computePathPrefix()
   return {
     ...(sourceable !== undefined ? { sourceLine: buildInitSourceLine(sourceable) } : {}),
-    ...(prefix.length > 0 ? { env: { [INIT_PATH_PREFIX_ENV]: prefix } } : { env: {} }),
+    env: initScriptEnv(),
   }
 }
 

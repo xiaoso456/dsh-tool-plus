@@ -9,7 +9,6 @@ import { resolveConfig } from '../../src/config/settings.ts'
 import { browseDirectory } from '../../src/host/command-browse.ts'
 import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
 import { buildCatalog, debugCommand, inspectShellEnv, scanCommands } from '../../src/tools/bash/command-catalog.ts'
-import { DOUBLE_SLASH_FUNCTIONS } from '../../src/tools/bash/double-slash.ts'
 import { buildCommandScript, parseCommandSettings, writeCommandSettings, type CommandOverride } from '../../src/tools/bash/command-config.ts'
 import { bundledCommandsStatus, bundledCommandsStatusFromFacts, renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
 import { readPathPrograms, splitPathEntries } from '../../src/tools/bash/path-programs.ts'
@@ -133,12 +132,17 @@ describe('in a real shell', () => {
     expect(count('omp')).toBeGreaterThanOrEqual(80)
     expect(count('sys')).toBeGreaterThan(50)
     expect(entries.find(({ name }) => name === 'from_init')).toMatchObject({ origin: 'fn' })
-    // Nor does it take a function of ours for the user's.
-    expect(entries.filter(({ origin }) => origin === 'fn').map(({ name }) => name)).toEqual(['from_init'])
-    for (const name of DOUBLE_SLASH_FUNCTIONS) expect(entries.find(entry => entry.name === name), name).toMatchObject({ origin: 'sys', active: 'path' })
     // A settings change is a different shell: the cached list must not answer for it.
     const without = await scanCommands(resolveConfig({ bashInitEnabled: false }))
     expect(without.entries.find(({ name }) => name === 'from_init')).toBeUndefined()
+  }, 30_000)
+
+  it('does not take what the built-in init script defines for a function of the user', async () => {
+    vi.stubEnv('DSH_HOME', tempDir())
+    const { entries } = await scanCommands(resolveConfig({ snapshotEnabled: false }))
+    expect(entries.filter(({ origin }) => origin === 'fn')).toEqual([])
+    expect(entries.find(({ name }) => name === 'cd')).toMatchObject({ active: 'builtin' })
+    if (process.platform === 'win32') expect(entries.find(({ name }) => name === 'cmd')).toMatchObject({ origin: 'sys', active: 'path' })
   }, 30_000)
 
   it('tries a command out, and reports the environment', async () => {

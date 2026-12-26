@@ -64,7 +64,7 @@
 
 ## 4. `/tmp`：shell 与内置工具统一映射
 
-`/tmp` 是唯一被单独改写的 `/` 根。`omp-shell` 与插件内置工具（read/write/edit/grep/glob/ast_edit/ast_grep、安全 `rm`，以及 bash 的 `cwd` 和前导 `cd`）走同一套规则，避免 `bash` 写 `%TEMP%`、read 却去 `C:\tmp` 找。
+`/tmp` 是唯一被单独改写的 `/` 根。`omp-shell` 与插件内置工具（read/write/edit/grep/glob/ast_edit/ast_grep、安全 `rm`，以及 bash 的 `cwd` 和前导 `cd`）走同一套规则（命令中间的 `cd` 见 §6），避免 `bash` 写 `%TEMP%`、read 却去 `C:\tmp` 找。
 
 临时目录的取值顺序与 Rust `env::temp_dir()` 一致：`TMP` → `TEMP` → 操作系统默认。只有字面小写 `/tmp` 根会映射，且先按 POSIX 语义折叠 `.`/`..`：
 
@@ -97,18 +97,24 @@
 | `/dev/zero`、`/dev/urandom` | 不支持 | 只有 `/dev/null` 可用 |
 | `/tmp` 之外的 `/foo` | 当前盘根 | 只有字面 `/tmp` 映射到系统临时目录；访问盘根 `\tmp` 请写 `C:\tmp` 或 `C:/tmp` |
 
-## 6. 临时方案：`cmd //c` 的双斜杠
+## 6. 临时方案：`cd /tmp` 和 `cmd //c`
 
-**这是临时方案，等上游处理后就删。**
+**两处都是临时方案，等上游处理后就删。** 都写在内置的默认初始化脚本里（`src/tools/bash/init-script.ts` 的 `DEFAULT_INIT_SCRIPT`），只在 Windows 上生效，用户在设置页能看到、能改。
 
-- **问题**：在 Git Bash 里，`cmd //c dir`、`taskkill //F` 的双斜杠会先变成单斜杠再交给 Windows 程序，模型习惯这么写。内置 shell 原样传过去，`cmd` 只打开一个提示符，不执行命令；`taskkill` 报参数错误。
-- **正解**：在 shell 启动程序的地方转换，那是上游的 Rust 代码，截至 19.8.14 还没有。
-- **现在的做法**：建 shell 时给 `cmd`、`taskkill`、`tasklist` 各定义一个函数，把 `//c` 改成 `/c` 再交给原程序。代码在 `src/tools/bash/double-slash.ts`。
-- **只在第一个参数就是双斜杠时转换**，所以 `cmd /c echo //x` 不受影响；`//server/share` 这类网络路径也不动。
-- **管不到的地方**：用文件运行的脚本、`xargs`、`cmd.exe //c` 这种带扩展名的写法，以及其他程序（如 `reg //…`）。不要往名单里加没见过模型写错的程序。
+上游的缺口（截至 19.8.14 都还在）：
+
+- **`cd`、`pushd` 不认 `/tmp`**：只转换盘符别名，其他内建命令都认。`cd /tmp/x` 因此报目录不存在；写成 `cd /tmp/x; rm -rf *` 时，后面的命令会在原目录里执行。
+- **双斜杠原样传给 Windows 程序**：在 Git Bash 里，`cmd //c dir`、`taskkill //F` 会先变成单斜杠，模型习惯这么写。内置 shell 不转换，`cmd` 只打开一个提示符，`taskkill` 报参数错误。
+
+现在的做法：给 `cd`、`pushd`、`cmd`、`taskkill`、`tasklist` 各定义一个函数，改好参数再交给原命令。
+
+- **`/tmp`**：临时目录由宿主通过 `TOOL_PLUS_TMP` 传入。含 `..` 的路径不处理。
+- **双斜杠**：只在第一个参数就是双斜杠时转换，所以 `cmd /c echo //x` 不受影响；`//server/share` 这类网络路径也不动。不要往名单里加没见过模型写错的程序。
+- **管不到的地方**：`bash -c`、用文件运行的脚本、`xargs`、`cmd.exe //c` 这种带扩展名的写法。
 - **副作用**：这几个名字在 shell 里成了函数，`command -v cmd` 输出 `cmd` 而不是路径；要路径用 `which cmd`。
-- **用户优先**：用户在初始化脚本或命令面板里定义的同名命令会盖过它。
-- **怎么删**：升级上游后，删掉名单跑 `tests/unit/shell-setup.spec.ts` 里双斜杠那组测试；仍然通过，就删 `double-slash.ts`、`shell-startup.ts` 和 `command-catalog.ts` 里引用它的地方，以及本节。
+- **用户优先**：用户在 rc、初始化脚本或命令面板里定义的同名命令会盖过它。
+- **拿不到的情况**：用户保存过自己的脚本，或关掉了初始化脚本。默认脚本的更新不会合并进用户的副本。
+- **怎么删**：升级上游后，从默认脚本删掉对应那段，再跑 `tests/unit/shell-setup.spec.ts` 里 `the built-in init script` 那组测试；仍然通过，就说明不再需要。
 
 ## 7. 给模型的规则
 

@@ -11,7 +11,6 @@
  */
 
 import { commandOverridesSnippet } from './command-config.ts'
-import { doubleSlashSnippet } from './double-slash.ts'
 import { dshCmdsFallbackSnippet } from './dsh-cmds.ts'
 import { initScriptSetup } from './init-script.ts'
 import { rmSafeFunction } from './rm-safe.ts'
@@ -54,8 +53,6 @@ export async function shellStartup(
   const init = initScriptSetup(options.initScriptEnabled === true)
   // Later lines win.
   const additions = [
-    // Before anything the user wrote, so their own `cmd` replaces it.
-    doubleSlashSnippet(),
     init.sourceLine,
     // Only where nothing on this machine provides the command.
     dshCmdsFallbackSnippet(),
