@@ -11,7 +11,7 @@ export type BashPlusLocaleKey =
   | 'nav' | 'pageTitle' | 'pageDescription'
   | 'tabWeb' | 'tabBash' | 'tabRead' | 'tabWriteEdit' | 'tabSearch'
   | 'groupCards' | 'groupTiming' | 'groupWarmShell' | 'groupOutput' | 'groupTruncation' | 'groupBehavior'
-  | 'groupReading' | 'groupSummary' | 'groupImages' | 'groupEditMode' | 'groupGuard' | 'groupWriting' | 'groupGrep' | 'groupGlob' | 'groupFetch' | 'groupAst'
+  | 'groupReading' | 'groupSummary' | 'groupImages' | 'groupEditMode' | 'groupGuard' | 'groupWriting' | 'groupGrep' | 'groupGlob' | 'groupFetch' | 'groupAst' | 'groupPerformance'
   | 'groupPresets' | 'groupOtherPresets' | 'groupOtherPresetsHint' | 'presetsOn'
   | 'presetOk' | 'presetOfficialUpdated' | 'presetOriginalUpdated' | 'presetDiffers' | 'presetPartlyOfficial'
   | 'presetBroken' | 'presetUnreadable' | 'presetMissing' | 'presetMissingDetail' | 'presetUserMade' | 'presetBuiltIn'
@@ -83,8 +83,19 @@ export type BashPlusLocaleKey =
   | 'fetchMaxTimeoutSeconds' | 'fetchMaxTimeoutSecondsHint'
   | 'fetchReader' | 'fetchReaderHint'
   | 'browserReaderEnabled' | 'browserReaderEnabledHint'
-  | 'browserProbe' | 'browserProbeHint' | 'browserProbeRunning'
-  | 'browserProbeNone' | 'browserProbeUnavailable'
+  | 'actionStart' | 'actionAgain' | 'actionRunning' | 'actionUnavailable'
+  | 'browserProbe' | 'browserProbeHint' | 'browserProbeFound' | 'browserProbeNone'
+  | 'fileOpenProbe'
+  | 'fileOpenAboutPurpose' | 'fileOpenAboutPurposeText' | 'fileOpenAboutMethod' | 'fileOpenAboutMethodText'
+  | 'fileOpenAboutCases' | 'fileOpenCaseFirst' | 'fileOpenCaseFirstCause' | 'fileOpenCaseAlways'
+  | 'fileOpenCaseAlwaysCause' | 'fileOpenAboutTools' | 'fileOpenToolsMost' | 'fileOpenToolsMostNames'
+  | 'fileOpenToolsSome' | 'fileOpenToolsSomeNames' | 'fileOpenToolsLeast' | 'fileOpenToolsLeastNames'
+  | 'fileOpenAboutLimits' | 'fileOpenAboutLimitsText'
+  | 'fileOpenFine' | 'fileOpenFineDetail' | 'fileOpenFirstSlow' | 'fileOpenFirstSlowDetail'
+  | 'fileOpenAlwaysSlow' | 'fileOpenAlwaysSlowDetail' | 'fileOpenFirst' | 'fileOpenAgain'
+  | 'fileOpenNormal' | 'fileOpenMs' | 'fileOpenAdvice' | 'fileOpenExclude'
+  | 'fileOpenExcludeCost' | 'fileOpenTurnOff' | 'fileOpenTurnOffCost' | 'fileOpenTrust'
+  | 'fileOpenTrustCost' | 'fileOpenSwitch' | 'fileOpenSwitchCost'
   | 'optReaderAuto' | 'optReaderParallel' | 'optReaderJina' | 'optReaderBrowser'
   | 'imagesAutoResize' | 'imagesAutoResizeHint'
   | 'imagesBlockImages' | 'imagesBlockImagesHint'
@@ -122,7 +133,7 @@ export type BashPlusLocaleKey =
   | 'rmSafeStatusInjected' | 'rmSafeStatusInjectedUnverified' | 'rmSafeStatusFailed'
   | 'rmSafeReasonSnapshotUnavailable' | 'rmSafeReasonCliMissing' | 'rmSafeReasonRuntimeNotEffective'
   | 'nativeComponents' | 'nativeComponentsRefresh' | 'nativeComponentsCheckFailed'
-  | 'nativeComponentsAllFine' | 'nativeComponentsSomeWrong'
+  | 'nativeComponentsFine' | 'nativeComponentsAllFine' | 'nativeComponentsSomeWrong'
   | 'componentLoaded' | 'componentUnsupported' | 'componentMissing' | 'componentVersionMismatch'
   | 'componentBinaryMissing' | 'componentNotNeeded' | 'componentNotLoaded' | 'componentNotWorking'
   | 'nativeEngine' | 'nativeEngineHint' | 'nativeEngineUnsupported' | 'nativeEngineMissing'
@@ -238,11 +249,52 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   fetchReaderHint: '先用哪种方式读网页，其余作为兜底。auto 先在本机转换，读不出内容时再试浏览器和 Jina。内网和本机地址不会发给第三方读取服务。',
   browserReaderEnabled: '浏览器 JS 渲染',
   browserReaderEnabledHint: '启用本地无头浏览器渲染（SPA 页面需执行 JavaScript 才能出正文）。未安装可用浏览器时自动跳过，不影响其他后端。',
+  actionStart: '开始检测',
+  actionAgain: '重新检测',
+  actionRunning: '检测中…',
+  actionUnavailable: '检测不可用：当前部署没有启用设置页的接口。',
   browserProbe: '探测浏览器',
   browserProbeHint: '检测本机可用的浏览器（Edge / Chrome / Chromium），read 的浏览器渲染将使用第一个命中的。',
-  browserProbeRunning: '探测中…',
+  browserProbeFound: '找到 {count} 个浏览器',
   browserProbeNone: '未找到可用浏览器：URL 渲染将跳过浏览器后端。',
-  browserProbeUnavailable: '探测不可用：当前部署未启用浏览器 RPC 通道。',
+  fileOpenProbe: '文件打开延迟',
+  fileOpenAboutPurpose: '用途',
+  fileOpenAboutPurposeText: '检查杀毒软件等程序是否拖慢了打开文件。搜索大量文件时，时间主要花在这一步。',
+  fileOpenAboutMethod: '检测方式',
+  fileOpenAboutMethodText: '在临时目录新建几十个小文件，每个打开两次，再和系统空设备对比，排除电脑快慢的影响。测完自动删除。',
+  fileOpenAboutCases: '适用场景',
+  fileOpenCaseFirst: '第一次搜索慢，再搜就快',
+  fileOpenCaseFirstCause: '杀毒软件在扫描没见过的文件，如 Defender',
+  fileOpenCaseAlways: '每次搜索都慢',
+  fileOpenCaseAlwaysCause: '安全软件拦截每次打开，如火绒',
+  fileOpenAboutTools: '影响的工具',
+  fileOpenToolsMost: '明显变慢',
+  fileOpenToolsMostNames: 'grep、ast_grep、ast_edit：要逐个打开文件',
+  fileOpenToolsSome: '可能变慢',
+  fileOpenToolsSomeNames: 'bash 里的 git、编译、安装依赖等命令',
+  fileOpenToolsLeast: '几乎不受影响',
+  fileOpenToolsLeastNames: 'glob 只看文件名；read、edit、write 只动少量文件',
+  fileOpenAboutLimits: '检测不到',
+  fileOpenAboutLimitsText: '硬盘慢、网络盘慢、搜索范围太大。另外，检测用的是临时目录，给其他文件夹加了排除项后，这里的结果不会变。',
+  fileOpenFine: '打开文件的速度正常',
+  fileOpenFineDetail: '没有发现杀毒软件拖慢打开文件。',
+  fileOpenFirstSlow: '第一次打开文件很慢，约为正常的 {times} 倍',
+  fileOpenFirstSlowDetail: '多半是杀毒软件在扫描没见过的文件。扫过就快了，病毒库更新后可能要重扫。',
+  fileOpenAlwaysSlow: '每次打开文件都慢，约为正常的 {times} 倍',
+  fileOpenAlwaysSlowDetail: '多半是安全软件在拦截每次打开。',
+  fileOpenFirst: '第一次打开',
+  fileOpenAgain: '再次打开',
+  fileOpenNormal: '正常参考',
+  fileOpenMs: '{ms} 毫秒',
+  fileOpenAdvice: '想让搜索更快',
+  fileOpenExclude: '把常搜索的文件夹加入杀毒软件的排除项',
+  fileOpenExcludeCost: '推荐。里面的文件不再受实时保护，只加信得过的文件夹。',
+  fileOpenTurnOff: '关闭实时保护',
+  fileOpenTurnOffCost: '整台电脑都会失去防护，不建议长期关闭。',
+  fileOpenTrust: '把常搜索的文件夹加入信任区或排除项',
+  fileOpenTrustCost: '先试这个，不过有的软件加了也不会变快。',
+  fileOpenSwitch: '换一款杀毒软件',
+  fileOpenSwitchCost: '加了没用时，关掉防护或退出界面往往也没用，只能换。',
   optReaderAuto: 'auto（自动）',
   optReaderParallel: 'Parallel（需要 PARALLEL_API_KEY）',
   optReaderJina: 'Jina Reader',
@@ -374,6 +426,7 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   groupGrep: 'Grep',
   groupGlob: 'Glob',
   groupAst: 'AST 工具',
+  groupPerformance: '系统性能检测',
   optReplace: 'replace（字面量替换）',
   optPatch: 'patch（unified diff）',
   optHashline: 'hashline（行锚点）',
@@ -452,6 +505,7 @@ editBlockAutoGenerated: '阻止修改自动生成文件',
   nativeComponents: '原生组件',
   nativeComponentsRefresh: '重新检测',
   nativeComponentsCheckFailed: '检测失败',
+  nativeComponentsFine: '全部正常',
   nativeComponentsAllFine: '检测完成，全部正常',
   nativeComponentsSomeWrong: '检测完成，有 {count} 项异常',
   componentLoaded: '已加载 {version}',
@@ -771,11 +825,52 @@ export const en: Record<BashPlusLocaleKey, string> = {
   fetchReaderHint: 'What reads web pages first; the others stay as fallbacks. auto converts pages locally, then tries the browser and Jina if nothing usable came out. Private and local addresses are never sent to third-party readers.',
   browserReaderEnabled: 'Browser JS rendering',
   browserReaderEnabledHint: 'Render pages in a local headless browser (SPA pages need JavaScript to produce a body). Skipped automatically when no usable browser is installed.',
+  actionStart: 'Check',
+  actionAgain: 'Check again',
+  actionRunning: 'Checking…',
+  actionUnavailable: 'Check unavailable: this deployment does not serve the settings page endpoints.',
   browserProbe: 'Probe browsers',
   browserProbeHint: 'Detect usable browsers on this machine (Edge / Chrome / Chromium); read’s browser rendering uses the first hit.',
-  browserProbeRunning: 'Probing…',
+  browserProbeFound: 'Browsers found: {count}',
   browserProbeNone: 'No usable browser found: URL rendering will skip the browser backend.',
-  browserProbeUnavailable: 'Probing unavailable: this deployment does not enable the browser RPC channel.',
+  fileOpenProbe: 'File open latency',
+  fileOpenAboutPurpose: 'Purpose',
+  fileOpenAboutPurposeText: 'Checks whether antivirus or similar software slows down opening files, which is where most of the time goes when many files are searched.',
+  fileOpenAboutMethod: 'Method',
+  fileOpenAboutMethodText: 'Writes a few dozen small files to the temp folder, opens each twice, and compares that with the null device, so the speed of the computer does not matter. The files are deleted afterwards.',
+  fileOpenAboutCases: 'When to use it',
+  fileOpenCaseFirst: 'Only the first search is slow',
+  fileOpenCaseFirstCause: 'Antivirus software scans files it has not seen, as Defender does',
+  fileOpenCaseAlways: 'Every search is slow',
+  fileOpenCaseAlwaysCause: 'A security product intercepts every open, as Huorong does',
+  fileOpenAboutTools: 'Tools affected',
+  fileOpenToolsMost: 'Much slower',
+  fileOpenToolsMostNames: 'grep, ast_grep, ast_edit: they open every file',
+  fileOpenToolsSome: 'May be slower',
+  fileOpenToolsSomeNames: 'git, builds, package installs and the like run in bash',
+  fileOpenToolsLeast: 'Hardly affected',
+  fileOpenToolsLeastNames: 'glob only looks at names; read, edit and write open few files at a time',
+  fileOpenAboutLimits: 'Not covered',
+  fileOpenAboutLimitsText: 'Slow disks, slow network drives, searches that cover too much. The check uses the temp folder, so its result does not change after you exclude other folders.',
+  fileOpenFine: 'Files open at normal speed',
+  fileOpenFineDetail: 'No sign of antivirus software slowing it down.',
+  fileOpenFirstSlow: 'The first open is slow: about {times} times normal',
+  fileOpenFirstSlowDetail: 'Most likely antivirus software scans files it has not seen. After that they open fast, until its definitions update.',
+  fileOpenAlwaysSlow: 'Every open is slow: about {times} times normal',
+  fileOpenAlwaysSlowDetail: 'Most likely a security product intercepts each one.',
+  fileOpenFirst: 'First open',
+  fileOpenAgain: 'Opened again',
+  fileOpenNormal: 'Normal',
+  fileOpenMs: '{ms} ms',
+  fileOpenAdvice: 'For faster searches',
+  fileOpenExclude: 'Exclude the folders you search often from antivirus scans',
+  fileOpenExcludeCost: 'Recommended. Files in them lose real-time protection, so only add folders you trust.',
+  fileOpenTurnOff: 'Turn real-time protection off',
+  fileOpenTurnOffCost: 'Leaves the whole computer unprotected; do not keep it off.',
+  fileOpenTrust: 'Add the folders you search often to the trusted or excluded folders',
+  fileOpenTrustCost: 'Try this first, though with some products it changes nothing.',
+  fileOpenSwitch: 'Use another antivirus product',
+  fileOpenSwitchCost: 'If that did not help, turning protection off or quitting the program often does not either.',
   optReaderAuto: 'auto',
   optReaderParallel: 'Parallel (needs PARALLEL_API_KEY)',
   optReaderJina: 'Jina Reader',
@@ -907,6 +1002,7 @@ export const en: Record<BashPlusLocaleKey, string> = {
   groupGrep: 'Grep',
   groupGlob: 'Glob',
   groupAst: 'AST tools',
+  groupPerformance: 'System performance check',
   optReplace: 'replace (literal)',
   optPatch: 'patch (unified diff)',
   optHashline: 'hashline (line anchors)',
@@ -985,6 +1081,7 @@ editBlockAutoGenerated: 'Block editing auto-generated files',
   nativeComponents: 'Native components',
   nativeComponentsRefresh: 'Re-check',
   nativeComponentsCheckFailed: 'Check failed',
+  nativeComponentsFine: 'Everything works',
   nativeComponentsAllFine: 'Checked: everything works',
   nativeComponentsSomeWrong: 'Checked: {count} not working',
   componentLoaded: 'Loaded {version}',

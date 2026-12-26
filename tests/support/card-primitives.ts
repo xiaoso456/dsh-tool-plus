@@ -24,11 +24,17 @@ export const SearchBlock = data('search')
 export const TerminalBlock = data('terminal')
 export const IconApiOutlineRegular = icon('api')
 export const IconBrowseOutlineRegular = icon('browse')
+export const IconCheckCircleOutlineRegular = icon('check-circle')
 export const IconChevronDownOutlineRegular = icon('chevron')
 export const IconCloseOutlineRegular = icon('close')
 export const IconEditOutlineRegular = icon('edit')
+export const IconFolderCloseRegular = icon('folder')
+export const IconRefreshOutlineRegular = icon('refresh')
 export const IconSearchOutlineRegular = icon('search')
+export const IconShieldOutlineRegular = icon('shield')
 export const IconSparkleRegular = icon('sparkle')
+export const IconWarningOutlineRegular = icon('warning')
+export const IconWarningTriangleOutlineRegular = icon('warning-triangle')
 export const Menu = (): ReactNode => null
 export const fileSizeText = (bytes: number): string => `${String(bytes)} bytes`
 export const diffTotals = (hunks: Array<{ oldText: string | null; newText: string }>): { added: number; removed: number } => ({

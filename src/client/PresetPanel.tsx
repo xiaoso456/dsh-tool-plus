@@ -9,7 +9,7 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PresetStatusValue } from '../rpc/presets.ts'
 import { ConfirmSwap, ControlButton, HINT_TEXT, StatusText, Switch } from './controls.tsx'
@@ -148,31 +148,32 @@ export function PresetPanel(props: {
 }): ReactNode {
   const { t, form, onNotice } = props
   const [shown, setShown] = useState<PresetStatusValue | null>(null)
-  const [open, setOpen] = useState(false)
   useStylesheet('tool-plus-preset-panel', CSS)
 
   const { list } = form
-  const others = (list?.presets ?? []).filter(({ own }) => !own)
-  // It opens for a preset that needs attention, and stays open once that is dealt with.
-  const attention = others.some(preset => presetNeedsAttention(t, preset))
-  useEffect(() => { if (attention) setOpen(true) }, [attention])
 
   if (list === undefined || !list.writable) {
     const reason = list !== undefined ? 'presetNoProfile' : form.loading ? 'presetLoading' : 'presetUnavailable'
-    return <SettingsGroup title={t('groupPresets')}><p className="tpp-note" role="status">{t(reason)}</p></SettingsGroup>
+    return <SettingsGroup id="presets" title={t('groupPresets')}><p className="tpp-note" role="status">{t(reason)}</p></SettingsGroup>
   }
 
   const row = (preset: PresetStatusValue): ReactNode => (
     <PresetRow key={preset.id} t={t} preset={preset} form={form} disabled={props.disabled || form.busy} onNotice={onNotice} onShowChanges={setShown} />
   )
+  const own = list.presets.filter(preset => preset.own)
+  const others = list.presets.filter(preset => !preset.own)
+  const needAttention = (presets: readonly PresetStatusValue[]): boolean => presets.some(preset => presetNeedsAttention(t, preset))
   const on = others.filter(form.isOn).length
   return (
     <>
-      <SettingsGroup title={t('groupPresets')}>{list.presets.filter(({ own }) => own).map(row)}</SettingsGroup>
+      <SettingsGroup id="presets" title={t('groupPresets')} attention={needAttention(own)}>{own.map(row)}</SettingsGroup>
       {others.length === 0 ? null : (
         <SettingsGroup
+          id="otherPresets"
           title={t('groupOtherPresets')}
-          fold={{ open, onToggle: () => setOpen(!open), note: on === 0 ? undefined : t('presetsOn').replace('{count}', String(on)) }}
+          startsFolded
+          attention={needAttention(others)}
+          note={on === 0 ? undefined : t('presetsOn').replace('{count}', String(on))}
         >
           <p className="tpp-note">{t('groupOtherPresetsHint')}</p>
           {others.map(row)}

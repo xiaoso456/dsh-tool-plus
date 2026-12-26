@@ -174,7 +174,7 @@ test('打开压缩后它的设置都画得出来，顺序和数值能存下来',
   // 排第一的不能再上移：soft 已经在 handoff 前面。
   await expect(softUp).toBeDisabled()
   expect(await trigger.inputValue()).toBe('60')
-  await screen.getByRole('button', zh.groupAdvanced).tap()
+  // 「高级设置」上次展开过，重开设置后仍然展开。
   expect(await retries.inputValue()).toBe('0')
 
   // 还原，别让后面的用例在开着压缩的会话里跑。

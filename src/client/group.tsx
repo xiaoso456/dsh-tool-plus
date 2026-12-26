@@ -1,12 +1,13 @@
 /**
  * A heading and the card below it: the one shape every part of the settings
- * page has. A group can fold away behind its heading.
+ * page has. Every group folds away behind its heading.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { prefersReducedMotion, useStylesheet } from './dom.ts'
+import { readSession, writeSession } from './session-store.ts'
 
 const GROUP_CSS = `
 .tps-rowSlot{border-bottom:1px solid var(--dsw-alias-border-l1)}
@@ -59,37 +60,51 @@ export function RowSlot(props: { open: boolean; last: boolean; children: ReactNo
   )
 }
 
+/** Which groups the user opened or shut, by id; kept while the browser tab lives. */
+const FOLDS_KEY = 'dsh-tool-plus:groups'
+
+function chosenFolds(): Record<string, unknown> {
+  const stored = readSession(FOLDS_KEY)
+  return typeof stored === 'object' && stored !== null ? stored as Record<string, unknown> : {}
+}
+
 export function SettingsGroup(props: {
+  /** What the user's choice to open or shut it is remembered under; unique on the page. */
+  id: string
   title: string
-  /** Makes the group fold; `note` stands beside the heading while it is shut. */
-  fold?: { open: boolean; onToggle: () => void; note?: string }
-  /** Something to do for the whole group, at the far end of the heading; only for a group that does not fold. */
+  /** For what most users never need. */
+  startsFolded?: boolean
+  /** Something inside wants the user: the group opens when that comes up, and can be shut again. */
+  attention?: boolean
+  /** Stands beside the heading while the group is shut. */
+  note?: string
+  /** Something to do for the whole group, at the far end of the heading. */
   action?: { label: string; onClick: () => void }
   children: ReactNode
 }): ReactNode {
-  const { title, fold, action, children } = props
+  const { id, title, startsFolded = false, attention = false, note, action, children } = props
   useStylesheet('tool-plus-group', GROUP_CSS)
-  if (fold === undefined) {
-    return (
-      <section className="tps-group">
-        <div className="tps-groupHead">
-          <h4 className="tps-groupTitle">{title}</h4>
-          {action === undefined ? null : <button type="button" className="tp-reset" onClick={action.onClick}>{action.label}</button>}
-        </div>
-        <div className="tps-card">{children}</div>
-      </section>
-    )
+  const [open, setOpen] = useState(() => {
+    const chosen = chosenFolds()[id]
+    return typeof chosen === 'boolean' ? chosen : !startsFolded
+  })
+  useEffect(() => { if (attention) setOpen(true) }, [attention])
+  const toggle = (): void => {
+    setOpen(!open)
+    writeSession(FOLDS_KEY, { ...chosenFolds(), [id]: !open })
   }
-  const { open, onToggle, note } = fold
   return (
     <section className="tps-group">
-      <h4 className="tps-groupTitle">
-        <button type="button" className="tps-groupToggle" aria-expanded={open} onClick={onToggle}>
-          {title}
-          <IconChevronDownOutlineRegular className="tps-groupChevron" />
-        </button>
-        {open || note === undefined ? null : <span className="tps-groupNote">{note}</span>}
-      </h4>
+      <div className="tps-groupHead">
+        <h4 className="tps-groupTitle">
+          <button type="button" className="tps-groupToggle" aria-expanded={open} onClick={toggle}>
+            {title}
+            <IconChevronDownOutlineRegular className="tps-groupChevron" />
+          </button>
+          {open || note === undefined ? null : <span className="tps-groupNote">{note}</span>}
+        </h4>
+        {action === undefined ? null : <button type="button" className="tp-reset" onClick={action.onClick}>{action.label}</button>}
+      </div>
       <Reveal open={open}>
         <div className="tps-card">{children}</div>
       </Reveal>

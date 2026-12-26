@@ -24,6 +24,10 @@ export const CONTROLS_CSS = `
 .tp-button:hover:not(:disabled),.tp-selectTrigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
 .tp-button:active:not(:disabled),.tp-selectTrigger:active:not(:disabled){transform:scale(.97)}
 .tp-button:disabled,.tp-selectTrigger:disabled,.tp-field:disabled{opacity:.45;cursor:default}
+.tp-button[aria-disabled="true"]{opacity:.45;pointer-events:none}
+.tp-runLabels{display:grid;justify-items:center}
+.tp-runLabels>span{grid-area:1/1}
+.tp-runLabels>[data-shown="false"]{visibility:hidden}
 .tp-button[data-tone="primary"]{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
 .tp-button[data-tone="primary"]:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
 .tp-button[data-tone="danger"]{color:${ERROR_TEXT}}
@@ -78,6 +82,31 @@ export function ControlButton(props: {
 } & ButtonHTMLAttributes<HTMLButtonElement>): ReactNode {
   const { tone = 'default', buttonRef, className, ...rest } = props
   return <button ref={buttonRef} type="button" className={className === undefined ? 'tp-button' : 'tp-button ' + className} data-tone={tone} {...rest} />
+}
+
+/**
+ * A button that says so while its work runs. All of its labels take up room all
+ * the time, so its width stays put. It also keeps the focus while it runs, which
+ * `disabled` would drop: a row shows its whole hint while the focus is in it.
+ */
+export function RunButton(props: {
+  /** Every text the button ever shows. */
+  labels: readonly string[]
+  shown: string
+  running: boolean
+  disabled: boolean
+  /** The id of what the button is for, where its text does not say. */
+  describedBy?: string
+  onRun: () => void
+}): ReactNode {
+  const { labels, shown, running, disabled, describedBy, onRun } = props
+  return (
+    <ControlButton disabled={disabled} aria-disabled={running || undefined} aria-describedby={describedBy} onClick={() => { if (!running) onRun() }}>
+      <span className="tp-runLabels">
+        {labels.map(label => <span key={label} data-shown={label === shown}>{label}</span>)}
+      </span>
+    </ControlButton>
+  )
 }
 
 /** How something stands, in a word or two at the end of its row; the dot is left out when there is nothing to judge. */

@@ -3,8 +3,8 @@
  * installs beside the plugin are there and work. They are optional
  * dependencies, so a failed download leaves no trace anywhere else.
  *
- * Host state (`native/status`), not settings. What is wrong takes the place of
- * the hint, so a healthy install shows only quiet rows.
+ * Host state (`native/status`), not settings. The group starts folded and opens
+ * by itself when something is wrong, which then takes the place of the hint.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
@@ -44,8 +44,16 @@ export function NativeStatusPanel(props: {
 
   const views = result === undefined || result === 'failed' ? undefined : componentViews(t, result)
   const unknown: ComponentView | undefined = result === 'failed' ? { tone: 'error', status: t('nativeComponentsCheckFailed') } : undefined
+  const wrong = unknown !== undefined || (views !== undefined && Object.values(views).some(({ tone }) => tone === 'error'))
   return (
-    <SettingsGroup title={t('nativeComponents')} action={{ label: t('nativeComponentsRefresh'), onClick: () => { void recheck() } }}>
+    <SettingsGroup
+      id="nativeComponents"
+      title={t('nativeComponents')}
+      startsFolded
+      attention={wrong}
+      note={views === undefined || wrong ? undefined : t('nativeComponentsFine')}
+      action={{ label: t('nativeComponentsRefresh'), onClick: () => { void recheck() } }}
+    >
       <ComponentRow id="engine" title={t('nativeEngine')} hint={t('nativeEngineHint')} view={views?.engine ?? unknown} />
       <ComponentRow id="bundled-commands" title={t('bundledCommands')} hint={t('bundledCommandsHint')} view={views?.bundledCommands ?? unknown} />
       <ComponentRow id="hidden-console" title={t('hiddenConsole')} hint={t('hiddenConsoleHint')} view={views?.hiddenConsole ?? unknown} />

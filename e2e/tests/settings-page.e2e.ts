@@ -28,6 +28,7 @@ test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({
   await openSettings(screen)
   await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
 
+  await expect(screen.getByRole('tab', { name: zh.tabWeb, exact: true })).toBeVisible()
   // 页签条能横向滚动，放不下时后面的页签会藏起来，所以常规窗口里必须一次放得下。
   expect(await browser.evaluate(() => {
     const strip = document.querySelector('[data-tps-tab]')?.parentElement
@@ -51,8 +52,11 @@ test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({
     }
   }
 
-  // 原生组件不是设置，不在字段表里；引擎在跑，这里就该说它已加载。
+  // 原生组件不是设置，不在字段表里；平时收着，只说一句正常。展开后，引擎在跑就该说它已加载。
   await screen.getByRole('tab', { name: zh.tabWeb, exact: true }).tap()
+  await expect(screen.getByText(zh.nativeComponentsFine, { exact: true })).toBeVisible()
+  await expect(screen.getByTestId('component-engine')).toBeHidden()
+  await screen.getByRole('button', { name: zh.nativeComponents, exact: true }).tap()
   await expect(screen.getByTestId('component-engine')).toContainText(zh.componentLoaded.replace('{version}', ''))
   await expect(screen.getByTestId('component-bundled-commands')).toContainText(zh.bundledCommands)
   await expect(screen.getByTestId('component-hidden-console')).toContainText(zh.hiddenConsole)
@@ -61,10 +65,10 @@ test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({
   await expect(screen.getByText(/^检测完成/)).toBeVisible()
 
   // 说明只占一行，放不下的部分悬停看全文；拿默认可见的最长那条说明来试。
-  const [longest] = TOOL_PLUS_FIELDS.filter(shownByDefault).sort((a, b) => zh[b.hintKey].length - zh[a.hintKey].length)
+  const [longest] = TOOL_PLUS_FIELDS.filter(shownByDefault).flatMap(({ tool, hintKey }) => hintKey === undefined ? [] : [{ tool, hint: zh[hintKey] }]).sort((a, b) => b.hint.length - a.hint.length)
   await screen.getByRole('tab', { name: zh[TOOL_PLUS_TABS.find(tab => tab.id === longest?.tool)!.labelKey], exact: true }).tap()
-  await screen.getByText(zh[longest!.hintKey], { exact: true }).hover()
-  await expect(screen.getByRole('tooltip')).toContainText(zh[longest!.hintKey])
+  await screen.getByText(longest!.hint, { exact: true }).hover()
+  await expect(screen.getByRole('tooltip')).toContainText(longest!.hint)
 
   await closeSettings(screen)
   await expectNoPageErrors(browser)
@@ -97,5 +101,72 @@ test('开关停在各自的默认值，亮暗两套配色都画得出来', async
     await closeSettings(screen)
   }
 
+  await expectNoPageErrors(browser)
+})
+
+test('分组收起后，切走再回来还是收着', async ({ app, screen, browser }) => {
+  await openReady(app, screen, browser)
+  await openSettings(screen)
+  await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+  const openTab = (tab: 'tabSearch' | 'tabWeb') => screen.getByRole('tab', { name: zh[tab], exact: true }).tap()
+  const setting = screen.getByText(zh.grepCaseDefault, { exact: true })
+  await openTab('tabSearch')
+  await expect(setting).toBeVisible()
+  await screen.getByRole('button', { name: zh.groupGrep, exact: true }).tap()
+  await expect(setting).toBeHidden()
+  await openTab('tabWeb')
+  await openTab('tabSearch')
+  await expect(setting).toBeHidden()
+  await screen.getByRole('button', { name: zh.groupGrep, exact: true }).tap()
+  await expect(setting).toBeVisible()
+  await closeSettings(screen)
+  await expectNoPageErrors(browser)
+})
+
+test('点一下就能测出打开文件的速度', async ({ app, screen, browser }) => {
+  await openReady(app, screen, browser)
+  await openSettings(screen)
+  await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+  await screen.getByRole('tab', { name: zh.tabWeb, exact: true }).tap()
+  await app.screenshot('global-tab')
+  // 标题旁的说明要整张放得进窗口。
+  await screen.getByRole('button', { name: `${zh.fileOpenProbe} ${zh.tipLabel}`, exact: true }).hover()
+  await expect(screen.getByRole('tooltip')).toContainText(zh.fileOpenToolsMostNames)
+  expect(await browser.evaluate(() => {
+    const card = document.querySelector('[role="tooltip"]')!.getBoundingClientRect()
+    return card.top >= 0 && card.bottom <= window.innerHeight && card.right <= window.innerWidth
+  })).toBe(true)
+  await app.screenshot('file-open-about')
+  await screen.getByRole('button', { name: zh.actionStart, exact: true }).tap()
+  // 快慢取决于这台机器装了什么，只断言测出了时间。
+  await expect(screen.getByText(/\d+\.\d{2} 毫秒/).first()).toBeVisible({ timeout: 15_000 })
+  // 结果出在按钮下面，得滚进面板里才看得见。
+  await expect.poll(() => browser.evaluate(() => {
+    const result = document.querySelector('.tp-actionResult')?.getBoundingClientRect()
+    const panel = document.querySelector('.tps-panel')?.getBoundingClientRect()
+    return result !== undefined && panel !== undefined && result.top >= panel.top && result.bottom <= panel.bottom + 1
+  }), { timeout: 5_000 }).toBe(true)
+  await app.screenshot('file-open-probe')
+
+  // 再测一次，检测期间这一行和按钮的大小都不能变。
+  const checkAgain = await browser.evaluate(async () => {
+    const row = document.querySelector('.tp-actionField')!
+    const button = row.querySelector<HTMLButtonElement>('.tp-button')!
+    const size = (): string => [row.getBoundingClientRect().height, button.offsetWidth].map(Math.round).join('x')
+    const sizes = new Set([size()])
+    let ran = false
+    button.click()
+    const deadline = performance.now() + 15_000
+    while (performance.now() < deadline) {
+      await new Promise(requestAnimationFrame)
+      const running = button.getAttribute('aria-disabled') === 'true'
+      if (ran && !running) break
+      ran ||= running
+      sizes.add(size())
+    }
+    return { ran, sizes: [...sizes] }
+  })
+  expect(checkAgain.ran).toBe(true)
+  expect(checkAgain.sizes).toHaveLength(1)
   await expectNoPageErrors(browser)
 })

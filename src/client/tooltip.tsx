@@ -23,6 +23,12 @@ const CSS = `
 .tpt-table thead th{padding-top:0;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .tpt-table tbody th{white-space:nowrap}
 @media (min-width: 520px){.tpt-table td{white-space:nowrap}}
+.tpt-sections{display:flex;flex-direction:column;gap:10px}
+.tpt-heading{margin-bottom:2px;font-weight:600}
+.tpt-body{color:var(--dsw-alias-label-secondary)}
+.tpt-pairs{display:grid;grid-template-columns:minmax(140px,auto) minmax(0,1fr);gap:2px 14px;margin:0}
+.tpt-pairs>div{display:contents}
+.tpt-pairs dd{margin:0;color:var(--dsw-alias-label-secondary)}
 .tpt-glyph{flex:none}
 .tpt-note{display:block;margin-top:6px;color:var(--dsw-alias-label-secondary)}
 @keyframes tpt-in{from{opacity:0}}
@@ -38,6 +44,16 @@ export interface TipTable {
   readonly rows: readonly (readonly string[])[]
   readonly note: string
 }
+
+/** 说明里的一段：小标题，下面是正文，或者「情况 — 含义」的对照。 */
+export interface TipSection {
+  readonly title: string
+  readonly text?: string
+  readonly rows?: readonly (readonly [name: string, meaning: string])[]
+}
+
+/** 提示卡能放的内容：一段文字、一张表格，或分段的说明。 */
+export type TipContent = string | TipTable | readonly TipSection[]
 
 /** 提示卡离视口边缘、离目标元素的距离。 */
 const VIEWPORT_PAD = 8
@@ -90,7 +106,44 @@ function useTip(): { target: DOMRect | null; schedule: (measure: TipMeasure) => 
   return { target, schedule, hide }
 }
 
-function TipCard(props: { target: DOMRect; content: string | TipTable; id: string }): ReactNode {
+function TableTip({ table }: { table: TipTable }): ReactNode {
+  return (
+    <>
+      <table className="tpt-table">
+        <thead><tr>{table.head.map(cell => <th key={cell} scope="col">{cell}</th>)}</tr></thead>
+        <tbody>
+          {table.rows.map(([name, ...cells]) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              {cells.map((cell, index) => <td key={index}>{cell}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <span className="tpt-note">{table.note}</span>
+    </>
+  )
+}
+
+function SectionsTip({ sections }: { sections: readonly TipSection[] }): ReactNode {
+  return (
+    <div className="tpt-sections">
+      {sections.map(({ title, text, rows }) => (
+        <div key={title}>
+          <div className="tpt-heading">{title}</div>
+          {text === undefined ? null : <div className="tpt-body">{text}</div>}
+          {rows === undefined ? null : (
+            <dl className="tpt-pairs">
+              {rows.map(([name, meaning]) => <div key={name}><dt>{name}</dt><dd>{meaning}</dd></div>)}
+            </dl>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function TipCard(props: { target: DOMRect; content: TipContent; id: string }): ReactNode {
   const { target, content, id } = props
   const ref = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
@@ -104,22 +157,7 @@ function TipCard(props: { target: DOMRect; content: string | TipTable; id: strin
       data-wide={typeof content === 'string' ? undefined : 'true'}
       role="tooltip"
     >
-      {typeof content === 'string' ? content : (
-        <>
-          <table className="tpt-table">
-            <thead><tr>{content.head.map(cell => <th key={cell} scope="col">{cell}</th>)}</tr></thead>
-            <tbody>
-              {content.rows.map(([name, ...cells]) => (
-                <tr key={name}>
-                  <th scope="row">{name}</th>
-                  {cells.map((cell, index) => <td key={index}>{cell}</td>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <span className="tpt-note">{content.note}</span>
-        </>
-      )}
+      {typeof content === 'string' ? content : 'head' in content ? <TableTip table={content} /> : <SectionsTip sections={content} />}
     </div>,
     document.body,
   )
@@ -142,7 +180,7 @@ export function InfoGlyph(): ReactNode {
  * @param content - 说明内容。
  * @param shows - 该不该出（例如「没被截断就不出」），不给就总是出。
  */
-export function useHint(content: string | TipTable, shows: (element: HTMLElement) => boolean = () => true): {
+export function useHint(content: TipContent, shows: (element: HTMLElement) => boolean = () => true): {
   anchor: {
     onPointerEnter: (event: PointerEvent<HTMLElement>) => void
     onPointerLeave: () => void
@@ -174,7 +212,7 @@ export function useHint(content: string | TipTable, shows: (element: HTMLElement
  * 设置页选项后的信息图标：悬停或键盘聚焦时显示完整说明。
  * 真实 button，Tab 可达；图标本身 aria-hidden，可读文本由 aria-label 提供。
  */
-export function InfoTip(props: { content: string | TipTable; label: string }): ReactNode {
+export function InfoTip(props: { content: TipContent; label: string }): ReactNode {
   const { anchor, card } = useHint(props.content)
   return (
     <>

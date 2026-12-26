@@ -202,7 +202,7 @@ export function BashInitPanel(props: {
   })()
 
   const row = (
-    <SettingsGroup title={t('bashInitGroup')}>
+    <SettingsGroup id="bashInit" title={t('bashInitGroup')} attention={loadError !== null || status?.lastError !== undefined}>
       {enable !== undefined
         ? <ToggleRow t={t} control={enable} disabled={disabled} onToggle={onToggle} onReset={onResetField} />
         : null}

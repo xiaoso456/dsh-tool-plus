@@ -4,12 +4,14 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { ToolPlusComparison, ToolPlusField, ToolPlusSelectOption } from '../config/fields.ts'
 import type { BashPlusLocaleKey } from './locales.ts'
-import { ControlButton, CONTROLS_CSS, ERROR_TEXT, HINT_TEXT, Switch } from './controls.tsx'
-import { useInputModality, useStylesheet } from './dom.ts'
-import { ClippedText, InfoTip, type TipTable } from './tooltip.tsx'
+import { ActionReport } from './ActionReport.tsx'
+import type { ActionResult } from './action-result.ts'
+import { CONTROLS_CSS, ERROR_TEXT, HINT_TEXT, RunButton, Switch } from './controls.tsx'
+import { prefersReducedMotion, useInputModality, useStylesheet } from './dom.ts'
+import { ClippedText, InfoTip, type TipContent, type TipSection, type TipTable } from './tooltip.tsx'
 import {
   IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconDragHandleOutlineRegular, Menu, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -18,7 +20,7 @@ import {
 interface ControlBase {
   field: string
   labelKey: BashPlusLocaleKey
-  hintKey: BashPlusLocaleKey
+  hintKey?: BashPlusLocaleKey
   /** Optional hover/focus explanation rendered behind an info icon. */
   tipKey?: BashPlusLocaleKey
   overridden: boolean
@@ -63,7 +65,9 @@ export type FieldControl = NumberControl | ToggleControl | SelectControl | Order
 export interface ActionControl {
   field: string
   labelKey: BashPlusLocaleKey
-  hintKey: BashPlusLocaleKey
+  hintKey?: BashPlusLocaleKey
+  /** The explanation behind the info icon, part by part. */
+  about?: ToolPlusField['about']
   actionKey: string
 }
 
@@ -137,12 +141,12 @@ html:not([data-tp-pointer]) :is(.tp-row,.tp-orderItem,.tp-actionField):focus-wit
 .tp-actionField{display:flex;flex-direction:column;gap:6px;padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .tp-actionField:last-child{border-bottom:none}
 .tp-actionHead{display:flex;align-items:center;gap:16px}
-.tp-actionResult{margin:0;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;animation:tp-soft-in .22s cubic-bezier(.22,1,.36,1) both}
-.tp-actionResult[data-state="ok"]{color:var(--dsw-alias-label-secondary)}
-.tp-actionResult[data-state="error"]{color:${ERROR_TEXT}}
+.tp-actionResult{scroll-margin-bottom:24px;animation:tp-soft-in .22s cubic-bezier(.22,1,.36,1) both}
+.tp-actionShown{transition:opacity .16s ease}
+.tp-actionResult[aria-busy="true"] .tp-actionShown{opacity:.5}
 @keyframes tp-soft-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){
-  .tp-reset,.tp-reset::after,.tp-selectChevron,.tp-infoBtn,.tp-orderLead>*{transition:none}
+  .tp-actionShown,.tp-reset,.tp-reset::after,.tp-selectChevron,.tp-infoBtn,.tp-orderLead>*{transition:none}
   .tp-rowDesc.tp-problem,.tp-actionResult{animation:none}
 }
 `
@@ -176,6 +180,10 @@ export function RowText(props: {
   )
 }
 
+function hintText(t: (key: BashPlusLocaleKey) => string, { hintKey }: { hintKey?: BashPlusLocaleKey }): string | undefined {
+  return hintKey === undefined ? undefined : t(hintKey)
+}
+
 /** The note beside the title of a changed setting, and the way back to the default. */
 function RowBadges(props: {
   t: (key: BashPlusLocaleKey) => string
@@ -201,7 +209,7 @@ function RowTitle(props: {
   labelKey: BashPlusLocaleKey
   tipKey?: BashPlusLocaleKey
   /** Shown behind the icon instead of the text of `tipKey`. */
-  tipTable?: TipTable
+  tip?: TipContent
   /** Text-entry/select rows: clicking the title focuses the control. */
   htmlFor?: string
   /** Switch rows: the title names the control via aria-labelledby instead of
@@ -209,7 +217,7 @@ function RowTitle(props: {
   id?: string
 }): ReactNode {
   const text = props.t(props.labelKey)
-  const tip = props.tipTable ?? (props.tipKey === undefined ? undefined : props.t(props.tipKey))
+  const tip = props.tip ?? (props.tipKey === undefined ? undefined : props.t(props.tipKey))
   return (
     <>
       {props.htmlFor === undefined
@@ -248,7 +256,7 @@ export function NumberRow(props: {
   const problem = numberProblem(t, control)
   return (
     <div className="tp-row">
-      <RowText hint={problem ?? t(control.hintKey)} hintId={descId} problem={control.invalid}>
+      <RowText hint={problem ?? hintText(t, control)} hintId={descId} problem={control.invalid}>
         <RowTitle t={t} labelKey={control.labelKey} tipKey={control.tipKey} htmlFor={inputId} />
         <RowBadges t={t} overridden={control.overridden} disabled={disabled} onReset={() => onReset(control.field)} />
       </RowText>
@@ -313,7 +321,7 @@ export function SelectRow(props: {
 
   return (
     <div className="tp-row">
-      <RowText hint={t(control.hintKey)} hintId={descId}>
+      <RowText hint={hintText(t, control)} hintId={descId}>
         <RowTitle t={t} labelKey={control.labelKey} tipKey={control.tipKey} htmlFor={triggerId} />
         <RowBadges t={t} overridden={control.overridden} disabled={disabled} onReset={() => onReset(control.field)} />
       </RowText>
@@ -385,8 +393,8 @@ export function OrderRow(props: {
   }
   return (
     <div className="tp-orderField">
-      <RowText hint={t(control.hintKey)}>
-        <RowTitle t={t} labelKey={control.labelKey} tipKey={control.tipKey} tipTable={comparisonTable(t, control)} id={baseId} />
+      <RowText hint={hintText(t, control)}>
+        <RowTitle t={t} labelKey={control.labelKey} tipKey={control.tipKey} tip={comparisonTable(t, control)} id={baseId} />
         <RowBadges t={t} overridden={control.overridden} disabled={disabled} onReset={() => onReset(control.field)} />
       </RowText>
       <ol className="tp-orderList" aria-labelledby={baseId}>
@@ -457,7 +465,7 @@ export function ToggleRow(props: {
   const descId = useId()
   return (
     <div className="tp-row">
-      <RowText hint={t(control.hintKey)} hintId={descId}>
+      <RowText hint={hintText(t, control)} hintId={descId}>
         <RowTitle t={t} labelKey={control.labelKey} tipKey={control.tipKey} id={titleId} />
         <RowBadges t={t} overridden={control.overridden} disabled={disabled} onReset={() => onReset(control.field)} />
       </RowText>
@@ -472,34 +480,63 @@ export function ToggleRow(props: {
   )
 }
 
+const ACTION_LABELS = ['actionStart', 'actionAgain', 'actionRunning'] as const
+
+function aboutSections(t: (key: BashPlusLocaleKey) => string, { about }: ActionControl): readonly TipSection[] | undefined {
+  return about?.map(({ titleKey, textKey, rows }) => ({
+    title: t(titleKey),
+    text: textKey === undefined ? undefined : t(textKey),
+    rows: rows?.map(([name, meaning]) => [t(name), t(meaning)] as const),
+  }))
+}
+
 /**
  * Action row: Title + desc stacked on left, a button on the right that calls
  * the host RPC endpoint named by `control.actionKey` (via the Connection
- * channel; the caller owns the RPC). The result line renders below, colored
- * by outcome (`ok` / `error`).
+ * channel; the caller owns the RPC). The result renders below; the last one
+ * stays, dimmed, until the next is there, so running it again does not move
+ * the page.
  */
 export function ActionRow(props: {
   t: (key: BashPlusLocaleKey) => string
   control: ActionControl
   disabled: boolean
   running: boolean
-  result: { ok: boolean; text: string } | null
+  result: ActionResult | null
   onRun: (actionKey: string) => void
 }): ReactNode {
   const { t, control, disabled, running, result, onRun } = props
+  const titleId = useId()
+  // The answer comes out below the button, which may be the last thing in view.
+  const resultRef = useRef<HTMLDivElement | null>(null)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (running) asked.current = true
+    else if (asked.current && result !== null) {
+      asked.current = false
+      resultRef.current?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    }
+  }, [running, result])
   return (
     <div className="tp-actionField">
       <div className="tp-actionHead">
-        <RowText hint={t(control.hintKey)}><span className="tp-rowTitle">{t(control.labelKey)}</span></RowText>
-        <ControlButton disabled={disabled || running} onClick={() => onRun(control.actionKey)}>
-          {running ? t('browserProbeRunning') : t(control.labelKey)}
-        </ControlButton>
+        <RowText hint={hintText(t, control)}>
+          <RowTitle t={t} labelKey={control.labelKey} tip={aboutSections(t, control)} id={titleId} />
+        </RowText>
+        <RunButton
+          labels={ACTION_LABELS.map(t)}
+          shown={t(running ? 'actionRunning' : result === null ? 'actionStart' : 'actionAgain')}
+          running={running}
+          disabled={disabled}
+          describedBy={titleId}
+          onRun={() => onRun(control.actionKey)}
+        />
       </div>
       {result !== null
         ? (
-          <p className="tp-actionResult" role="status" data-state={result.ok ? 'ok' : 'error'}>
-            {result.text}
-          </p>
+          <div ref={resultRef} className="tp-actionResult" role="status" aria-busy={running}>
+            <div className="tp-actionShown"><ActionReport result={result} /></div>
+          </div>
         )
         : null}
     </div>

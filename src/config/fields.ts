@@ -43,6 +43,13 @@ export interface ToolPlusComparison {
   noteKey: BashPlusLocaleKey
 }
 
+/** One part of the explanation behind an info icon: a text, or pairs of a case and what goes with it. */
+export interface ToolPlusAbout {
+  titleKey: BashPlusLocaleKey
+  textKey?: BashPlusLocaleKey
+  rows?: readonly (readonly [caseKey: BashPlusLocaleKey, meaningKey: BashPlusLocaleKey])[]
+}
+
 /** Conditional visibility: show this field only while a condition field matches. */
 export interface ToolPlusFieldVisibility {
   /** Show only while this boolean field is true (a master switch). */
@@ -65,9 +72,11 @@ export interface ToolPlusField {
   default: ToolPlusFieldValue
   /** Locale keys for the control label and hint. */
   labelKey: BashPlusLocaleKey
-  hintKey: BashPlusLocaleKey
+  hintKey?: BashPlusLocaleKey
   /** Optional hover/focus explanation rendered behind an info icon. */
   tipKey?: BashPlusLocaleKey
+  /** An explanation too long for one text, in place of `tipKey`. */
+  about?: readonly ToolPlusAbout[]
   /** `number` fields: only whole numbers from the first to the second make sense. */
   wholeBetween?: readonly [min: number, max: number]
   /** `order` fields: a table of the options in place of the text behind the info icon. */
@@ -104,6 +113,7 @@ export type ToolPlusToolId =
 /** Field group ids -> locale key of the group heading. */
 export const TOOL_PLUS_GROUP_LABELS: Record<string, BashPlusLocaleKey> = {
   cards: 'groupCards',
+  performance: 'groupPerformance',
   // 「预设」组没有对应字段（内容来自 presets/status RPC，不是设置键），但它同样
   // 是「全局」tab 里的一个分组，标题走同一张表，避免第二处文案来源。
   timing: 'groupTiming',
@@ -141,6 +151,14 @@ export const FOLDED_GROUPS: ReadonlySet<string> = new Set(['compactionAdvanced']
 const FIELDS = [
   // 全局 tab · 对话卡片分组：本插件的浏览器行组件接管全部八个工具的卡片（关掉回到官方行）
   { name: 'webCards', kind: 'boolean', default: true, labelKey: 'webCards', hintKey: 'webCardsHint', group: 'cards', tool: 'web' },
+  // 全局 tab · 性能：搜索和读取慢，多半不是工具本身，而是杀毒软件在检查每个打开的文件；这里让用户自己测出来。
+  { name: 'fileOpenProbe', kind: 'action', default: '', labelKey: 'fileOpenProbe', group: 'performance', tool: 'web', actionKey: 'files/openSpeed', about: [
+    { titleKey: 'fileOpenAboutPurpose', textKey: 'fileOpenAboutPurposeText' },
+    { titleKey: 'fileOpenAboutMethod', textKey: 'fileOpenAboutMethodText' },
+    { titleKey: 'fileOpenAboutCases', rows: [['fileOpenCaseFirst', 'fileOpenCaseFirstCause'], ['fileOpenCaseAlways', 'fileOpenCaseAlwaysCause']] },
+    { titleKey: 'fileOpenAboutTools', rows: [['fileOpenToolsMost', 'fileOpenToolsMostNames'], ['fileOpenToolsSome', 'fileOpenToolsSomeNames'], ['fileOpenToolsLeast', 'fileOpenToolsLeastNames']] },
+    { titleKey: 'fileOpenAboutLimits', textKey: 'fileOpenAboutLimitsText' },
+  ] },
 
   // Bash: behavior
   { name: 'bashDescriptionRequired', kind: 'boolean', default: false, labelKey: 'bashDescriptionRequired', hintKey: 'bashDescriptionRequiredHint', group: 'behavior', tool: 'bash' },

@@ -1,16 +1,37 @@
 /**
- * Wire contract of the read-only status endpoints: browsers, native components, rmSafe.
+ * Wire contract of the read-only status endpoints: browsers, native components, rmSafe, file access.
  * @module @xiaoso/dsh-tool-plus/rpc/runtime-status
  */
 
 /** Endpoint that probes the machine for usable browsers (probeBrowsers). */
 export const BROWSER_DETECT_ENDPOINT = 'browser/detect'
 
+/** Endpoint that measures how long opening a small file takes. */
+export const FILE_OPEN_SPEED_ENDPOINT = 'files/openSpeed'
+
 /** Endpoint that reports the rmSafe injection status (query = ensure + verify). */
 export const RM_SAFE_STATUS_ENDPOINT = 'rmSafe/status'
 
 /** Endpoint that reports whether the native packages this install needs are present. */
 export const NATIVE_STATUS_ENDPOINT = 'native/status'
+
+/** browser/detect result, best first. */
+export interface BrowserDetectValue {
+  found: readonly { name: string; path: string }[]
+}
+
+/** files/openSpeed result; the times are for one file. */
+export interface FileOpenSpeedValue {
+  /**
+   * `first-open`: only files that are new or changed, the way a scanner that remembers behaves;
+   * `every-open`: something stands in the way each time.
+   */
+  slow: 'none' | 'first-open' | 'every-open'
+  firstMs: number
+  againMs: number
+  /** What it takes on this computer with nothing in the way, to hold the others against. */
+  normalMs: number
+}
 
 /** Whether the official per-platform native package is installed and usable. */
 export type NativeStatusValue =

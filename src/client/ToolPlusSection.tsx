@@ -46,6 +46,7 @@ import {
 } from '../config/fields.ts'
 import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import { RM_SAFE_STATUS_ENDPOINT, type RmSafeStatusValue } from '../rpc/runtime-status.ts'
+import { actionResult, type ActionResult } from './action-result.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { CompactionPresetNote, ModelRow } from './CompactionPanel.tsx'
 import { useToolForm, type ToolForm, type ToolSettingsValue } from './forms.ts'
@@ -308,33 +309,6 @@ function FieldRow(props: {
 }
 
 /**
- * The rows of one group of fields. A folded group shows only the heading and how
- * many of its settings were changed; a value that keeps the page from being saved opens it.
- */
-function FieldGroup(props: {
-  t: (key: BashPlusLocaleKey) => string
-  title: string
-  folds: boolean
-  controls: readonly FieldControl[]
-  children: ReactNode
-}): ReactNode {
-  const { t, title, folds, controls, children } = props
-  const [unfolded, setUnfolded] = useState(false)
-  const open = unfolded || controls.some(control => control.kind === 'number' && control.invalid)
-  const changed = controls.filter(control => control.overridden).length
-  return (
-    <SettingsGroup
-      title={title}
-      fold={folds
-        ? { open, onToggle: () => setUnfolded(!open), note: changed === 0 ? undefined : t('groupChanged').replace('{count}', String(changed)) }
-        : undefined}
-    >
-      {children}
-    </SettingsGroup>
-  )
-}
-
-/**
  * Render one tool tab's panel content: fields in table order (master
  * switches first, per their declaration order), grouped under their group
  * heading, or the no-config placeholder for tools without global settings.
@@ -355,7 +329,7 @@ function ToolTabPanel(props: {
   openSelect: string | null
   onOpenChange: (field: string | null) => void
   actionState: Record<string, 'idle' | 'running' | 'done'>
-  actionResults: Record<string, { ok: boolean; text: string } | null>
+  actionResults: Record<string, ActionResult | null>
   runAction: (field: ToolPlusField) => void
   bashSubtab: BashSubtab
   onOpenCommands: () => void
@@ -413,7 +387,7 @@ function ToolTabPanel(props: {
               以及命令的改动写到哪里去。说明放页面里而不是保存条里，避免
               两种文案换行高度不同让底栏跳。 */}
           <p className="tps-pageNote">{t('commandsPageNote')}</p>
-          <SettingsGroup title={t('cmdTitle')}>
+          <SettingsGroup id="commands" title={t('cmdTitle')}>
             <div className="tp-actionField">
               <div className="tp-actionHead">
                 <RowText hint={t('cmdIntro')}><span className="tp-rowTitle">{t('cmdPanelTitle')}</span></RowText>
@@ -425,13 +399,17 @@ function ToolTabPanel(props: {
       ) : groups.map((group) => {
         const lastOpen = lastOpenOf(group.fields)
         if (lastOpen === undefined) return null
+        const controls = group.fields.flatMap(field => isFieldVisible(field, form) ? form.controls.get(field.name) ?? [] : [])
+        const changed = controls.filter(control => control.overridden).length
         return (
-          <FieldGroup
+          <SettingsGroup
             key={group.group}
-            t={t}
+            id={group.group}
             title={t(TOOL_PLUS_GROUP_LABELS[group.group] ?? 'title')}
-            folds={FOLDED_GROUPS.has(group.group)}
-            controls={group.fields.flatMap(field => isFieldVisible(field, form) ? form.controls.get(field.name) ?? [] : [])}
+            startsFolded={FOLDED_GROUPS.has(group.group)}
+            // A value that keeps the page from being saved.
+            attention={controls.some(control => control.kind === 'number' && control.invalid)}
+            note={changed === 0 ? undefined : t('groupChanged').replace('{count}', String(changed))}
           >
             {group.fields.map(field => {
               // Action fields are not part of the staged form: render the
@@ -441,7 +419,7 @@ function ToolTabPanel(props: {
                   <ActionRow
                     key={field.name}
                     t={t}
-                    control={{ field: field.name, labelKey: field.labelKey, hintKey: field.hintKey, actionKey: field.actionKey ?? '' }}
+                    control={{ field: field.name, labelKey: field.labelKey, hintKey: field.hintKey, about: field.about, actionKey: field.actionKey ?? '' }}
                     disabled={disabled}
                     running={actionState[field.name] === 'running'}
                     result={actionResults[field.name] ?? null}
@@ -457,7 +435,7 @@ function ToolTabPanel(props: {
                 </RowSlot>
               )
             })}
-          </FieldGroup>
+          </SettingsGroup>
         )
       })}
       {tab.id === 'bash' && bashSubtab === 'behavior'
@@ -575,7 +553,7 @@ function ToolPanel(props: {
   openSelect: string | null
   onOpenChange: (field: string | null) => void
   actionState: Record<string, 'idle' | 'running' | 'done'>
-  actionResults: Record<string, { ok: boolean; text: string } | null>
+  actionResults: Record<string, ActionResult | null>
   runAction: (field: ToolPlusField) => void
   bashSubtab: BashSubtab
   onOpenCommands: () => void
@@ -623,7 +601,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   // Action controls (`kind: 'action'`) run host RPC endpoints; their state is
   // per-field here at the section level so drafts and panel switches survive.
   const [actionState, setActionState] = useState<Record<string, 'idle' | 'running' | 'done'>>({})
-  const [actionResults, setActionResults] = useState<Record<string, { ok: boolean; text: string } | null>>({})
+  const [actionResults, setActionResults] = useState<Record<string, ActionResult | null>>({})
   // One transient banner for save results and dropped drafts (the host Toast
   // handles its own lifetime); `seq` remounts it so the same text can re-show.
   const [toast, setToast] = useState<{ text: string; ok: boolean; seq: number } | null>(null)
@@ -685,23 +663,18 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
     const actionKey = field.actionKey
     if (!actionKey) return
     setActionState(prev => ({ ...prev, [field.name]: 'running' }))
-    setActionResults(prev => ({ ...prev, [field.name]: null }))
     void (async () => {
       try {
         const rpc = createWebConnectionRpc()
         const result = await rpc.call(TOOL_PLUS_RPC_CHANNEL, actionKey, {})
         if (!result.ok) {
-          setActionResults(prev => ({ ...prev, [field.name]: { ok: false, text: result.error.message } }))
+          setActionResults(prev => ({ ...prev, [field.name]: { tone: 'error', text: result.error.message } }))
         } else {
-          const value = result.value as { found?: Array<{ name: string; path: string }> } | undefined
-          const found = value?.found ?? []
-          const text = found.length === 0
-            ? t('browserProbeNone')
-            : found.map(browser => `${browser.name}: ${browser.path}`).join('\n')
-          setActionResults(prev => ({ ...prev, [field.name]: { ok: found.length > 0, text } }))
+          const shown = actionResult(t, actionKey, result.value)
+          setActionResults(prev => ({ ...prev, [field.name]: shown }))
         }
       } catch {
-        setActionResults(prev => ({ ...prev, [field.name]: { ok: false, text: t('browserProbeUnavailable') } }))
+        setActionResults(prev => ({ ...prev, [field.name]: { tone: 'error', text: t('actionUnavailable') } }))
       } finally {
         setActionState(prev => ({ ...prev, [field.name]: 'done' }))
       }
