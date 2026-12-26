@@ -29,11 +29,13 @@ DeepSeek Harness 基础工具增强，内核移植自 [Oh My Pi](https://github.
 
 ## 安装
 
+> ⚠️ **0.4.0 改动较大，只支持 dsh 0.4.x，不支持 dsh 0.3.x。** 从旧版本升级前，请先看[升级须知](CHANGELOG.md#升级须知)。
+
 > ⚠️ **首次安装和每次升级后，都要重启一次 dsh。**
 
 ### 环境要求
 
-- **dsh**：`>=0.4.0-0 <0.5.0-0`（限 0.4.x，含 pre-release；接口可能变动）。dsh 0.3.x 请装 `@xiaoso/dsh-tool-plus@0.4.0-beta.7`
+- **dsh**：`>=0.4.0-0 <0.5.0-0`（限 0.4.x，含 pre-release；接口可能变动）。还在用 dsh 0.3.x 的，只能装旧版 `@xiaoso/dsh-tool-plus@0.4.0-beta.7`，它不再更新
 - **Node.js** `^24.22.3 || >=26.13.1`
 - **Git for Windows**（推荐，非必需）：bash 由插件内置，不靠它运行；装了以后，内置命令之外的程序（如 `git`、`less`、`chmod`、`split`）会自动用它带的
 
@@ -47,8 +49,6 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 在插件页输入包名 `@xiaoso/dsh-tool-plus` 安装。
 
-想试用测试版，把包名换成 `@xiaoso/dsh-tool-plus@beta`。
-
 ## 功能特性
 
 ### Shell
@@ -57,7 +57,8 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
   - 系统没有 `zip`、`tree`、`bc`、`gzip`、`xz`、`zstd` 等 18 条命令时自动补上，不覆盖你自己装的（[清单](docs/shell-commands/README.md)）
   - 工作目录跟随 `cd` 跨调用保持
   - 冗长日志（git/npm/cargo…）自动压缩；超长输出只留头尾，完整内容落盘可回读
-  - 长命令自动转后台
+  - 长命令自动转后台；模型可以指定关键字，后台输出里一出现就收到通知
+  - `cmd &` 留在后台的命令也能查看输出、停止，跑完自动通知模型
   - 可选拦截 `cat`、`grep`、`find`、`sed -i`，引导模型改用专用工具（默认关闭）
 - **安全删除**：`rm` 默认把文件移进系统回收站，误删可恢复；要真删用 `command rm`
 
@@ -66,7 +67,7 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 - **read**：按行区间读（`:N-M`、`:raw`、多区间）
   - 大代码文件默认给结构摘要，细节按需展开
   - zip/tar、SQLite、notebook、PDF、Office（docx / xlsx / pptx）直接读
-  - PNG / JPEG / WebP / GIF 图片直读，超大图自动缩放
+  - PNG / JPEG / WebP / GIF 图片直读，超大图自动缩放；扫描版 PDF 可以把一页读成图片
   - 可抓网页（含页内图片），SPA 站点改用本机浏览器渲染后再抓
 - **write**：新建或覆盖文件
 - **edit**：replace 默认，另支持 patch / apply_patch / hashline / sloppy 共 5 种模式；唯一性校验、空白模糊匹配
@@ -101,7 +102,7 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 | **Tool Plus 标准增强版** | 官方 standard | 官方标准模式全部能力 + 文件/Shell 工具集换成本插件 |
 | **Tool Plus PTC 增强版** | 官方 PTC（Code Mode） | 同上，但经 Code Mode 以 `run_code` 组合多步操作 |
 
-装好插件后在预设列表里直接选。官方预设有更新，或者你改过这两个预设时，设置 → Tool Plus → 全局 → 预设 里会出现「更新」，点它换成最新版，更新前可以先看差异。
+装好插件后在预设列表里直接选。官方预设有更新，或者你改过这两个预设时，设置 → Tool Plus → 全局 → 预设 里会出现「更新」，点它换成最新版，更新前可以先看差异。升级后如果这里显示「加载失败」，也是点「更新」。
 
 **其他预设也能用本插件的工具**，包括别的插件带来的和你自己写的（DSH 内置的不会改动，请直接用上面两个）：在同一页展开「其他预设也用本插件的工具」，打开对应的开关再保存。命令、文件、搜索工具和压缩会换成本插件的，其余不变；关掉开关就恢复原样，你自己的改动会保留。
 

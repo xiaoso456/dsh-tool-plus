@@ -29,11 +29,13 @@ Once installed, pick one of its [two presets](#presets) to swap the official bas
 
 ## Installation
 
+> ⚠️ **0.4.0 is a large release. It supports dsh 0.4.x only, not dsh 0.3.x.** Before upgrading from an older version, read the [upgrade notes (in Chinese)](CHANGELOG.md#升级须知).
+
 > ⚠️ **Restart dsh after the first install and after every upgrade.**
 
 ### Requirements
 
-- **dsh**: `>=0.4.0-0 <0.5.0-0` (0.4.x only, pre-releases included; interfaces may change). On dsh 0.3.x install `@xiaoso/dsh-tool-plus@0.4.0-beta.7`
+- **dsh**: `>=0.4.0-0 <0.5.0-0` (0.4.x only, pre-releases included; interfaces may change). On dsh 0.3.x only the old `@xiaoso/dsh-tool-plus@0.4.0-beta.7` works, and it gets no further updates
 - **Node.js** `^24.22.3 || >=26.13.1`
 - **Git for Windows** (recommended, not required): bash is built into the plugin and does not run on it; once installed, programs beyond the built-in commands (such as `git`, `less`, `chmod`, `split`) are taken from it automatically
 
@@ -47,8 +49,6 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 Install from the app's plugin page by entering the package name `@xiaoso/dsh-tool-plus`.
 
-To try the beta, use `@xiaoso/dsh-tool-plus@beta` as the package name.
-
 ## Features
 
 ### Shell
@@ -57,7 +57,8 @@ To try the beta, use `@xiaoso/dsh-tool-plus@beta` as the package name.
   - Fills in 18 commands such as `zip`, `tree`, `bc`, `gzip`, `xz` and `zstd` when the system lacks them, never shadowing the ones you installed ([list, in Chinese](docs/shell-commands/README.md))
   - The working directory follows `cd` across calls
   - Verbose logs (git/npm/cargo…) are condensed; overlong output keeps only head and tail, with the full content written to disk for later retrieval
-  - Long-running commands move to the background
+  - Long-running commands move to the background; the model can name a pattern and is told as soon as it shows up in the background output
+  - Commands left running with `cmd &` can also be viewed and stopped, and the model is told when they finish
   - Optionally intercepts `cat`, `grep`, `find` and `sed -i` to steer the model toward the dedicated tools (off by default)
 - **Safe delete**: `rm` moves files to the system trash by default, so accidental deletes are recoverable; use `command rm` for a real delete
 
@@ -66,7 +67,7 @@ To try the beta, use `@xiaoso/dsh-tool-plus@beta` as the package name.
 - **read**: precise line-range reading (`:N-M`, `:raw`, multiple ranges)
   - Large code files return a structural summary by default, with details expanded on demand
   - zip/tar archives, SQLite, notebooks, PDFs and Office files (docx / xlsx / pptx) read directly
-  - PNG / JPEG / WebP / GIF images read directly and scaled down when oversized
+  - PNG / JPEG / WebP / GIF images read directly and scaled down when oversized; a page of a scanned PDF can be read as an image
   - Fetches web content (including images embedded in the page); SPA sites are fetched through local browser rendering
 - **write**: creates or overwrites a file
 - **edit**: `replace` by default, with `patch` / `apply_patch` / `hashline` / `sloppy` modes also supported; uniqueness validation, fuzzy matching tolerant of whitespace differences
@@ -101,7 +102,7 @@ When a long conversation is about to run out of room, the older part is compacte
 | **Tool Plus 标准增强版** | official standard | everything in standard mode, with the file/shell toolset swapped for this plugin |
 | **Tool Plus PTC 增强版** | official PTC (Code Mode) | same, but composing multi-step operations through Code Mode's `run_code` |
 
-Once the plugin is installed, pick one from the preset list. When the official preset has an update, or you changed one of these two yourself, Settings → Tool Plus → Global → Presets shows an "Update" button that brings it to the latest version; you can view the changes first.
+Once the plugin is installed, pick one from the preset list. When the official preset has an update, or you changed one of these two yourself, Settings → Tool Plus → Global → Presets shows an "Update" button that brings it to the latest version; you can view the changes first. If a preset shows as failed to load after an upgrade, click "Update" as well.
 
 **Other presets can use this plugin's tools too**, whether they come with another plugin or are your own (the ones built into DSH are left alone; use the two above instead): on the same page, unfold "Use this plugin's tools in other presets", switch one on and save. The shell, file and search tools and the compaction are replaced with this plugin's; everything else stays. Switching off restores the preset, and your own changes to it are kept.
 
