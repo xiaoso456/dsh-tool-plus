@@ -16,8 +16,8 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
-import { IconCloseOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, Modal, SegmentedControl, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { IconCloseOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, Modal, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import {
   COMMAND_APPLY_ENDPOINT,
@@ -29,7 +29,7 @@ import {
 import { CommandDebugger, ShellEnvView } from './CommandDebugger.tsx'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { COMMAND_PANEL_CSS } from './command-panel-css.ts'
-import { ConfirmSwap, ControlButton } from './controls.tsx'
+import { Choices, ConfirmSwap, ControlButton } from './controls.tsx'
 import { useStylesheet } from './dom.ts'
 import { Reveal } from './group.tsx'
 import { fill, type BashPlusLocaleKey } from './locales.ts'
@@ -200,12 +200,11 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
   const [pickerFor, setPickerFor] = useState<'detail' | 'add' | null>(null)
   const [removeConfirm, setRemoveConfirm] = useState(false)
   const [closeConfirm, setCloseConfirm] = useState(false)
-  const sourceId = useId()
   const [scrollTop, setScrollTop] = useState(0)
   const [viewport, setViewport] = useState(420)
   const listRef = useRef<HTMLDivElement | null>(null)
   const addNameRef = useRef<HTMLInputElement | null>(null)
-  const promptRef = useRef<HTMLInputElement | null>(null)
+  const promptRef = useRef<HTMLTextAreaElement | null>(null)
 
   const announce = useCallback((text: string): void => {
     setNotice(previous => ({ text, seq: (previous?.seq ?? 0) + 1 }))
@@ -406,7 +405,9 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
     else if (event.key === 'End') next = items[items.length - 1]
     else if (event.key === 'Enter' && selected !== null) {
       event.preventDefault()
-      promptRef.current?.focus()
+      const prompt = promptRef.current
+      prompt?.focus()
+      prompt?.setSelectionRange(prompt.value.length, prompt.value.length)
       return
     }
     if (next === null) return
@@ -659,11 +660,11 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
   const detailOf = (entry: CommandEntryValue): ReactNode => (
     <>
       {problem(saveError)}
-      <FormRow label={t('cmdUse')} className="tpc-choose">
-        <SegmentedControl id={sourceId} label={t('cmdUse')} value={mode} options={choices} onChange={setMode} disabled={!writable || saving} />
+      <FormRow label={t('cmdUse')}>
+        <Choices label={t('cmdUse')} value={mode} options={choices} onChange={setMode} disabled={!writable || saving} />
         {entry.origin === 'custom' ? <span className="tp-hint">{t('cmdCustomNoBuiltin')}</span> : null}
       </FormRow>
-      <div role="tabpanel" id={`${sourceId}-${mode}-panel`} aria-labelledby={`${sourceId}-${mode}`}>
+      <div>
         <Reveal open={mode === 'custom'}>
           <FormRow label={t('cmdPathLabel')} htmlFor="tpc-customPath" className="tpc-ownPath">
             <PathField t={t} id="tpc-customPath" value={customPath} placeholder="D:/tools/zip.exe" onChange={setCustomPath} onBrowse={() => setPickerFor('detail')} />

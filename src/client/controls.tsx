@@ -9,7 +9,7 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useLayoutEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref } from 'react'
+import { useId, useLayoutEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref } from 'react'
 
 /** Error text mixes in label-primary: the host's token alone reaches only 3.7:1 in the dark theme. */
 export const ERROR_TEXT = 'color-mix(in srgb,var(--dsw-alias-state-error-primary) 70%,var(--dsw-alias-label-primary))'
@@ -64,10 +64,26 @@ textarea.tp-field{height:auto;padding:8px 12px;resize:vertical}
 .tp-switch input:checked:active:not(:disabled)~.tp-thumb{transform:translateX(16px) scaleX(1.2)}
 .tp-switch input:disabled{cursor:default}
 .tp-switch input:disabled~.tp-switchTrack,.tp-switch input:disabled~.tp-thumb{opacity:.45}
+.tp-choices{display:flex;flex-wrap:wrap;gap:4px 24px}
+.tp-choice{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:32px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);transition:color .16s ease}
+.tp-choice input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+/* The host squares off its corners, which would turn the ring into a checkbox. */
+.tp-choiceMark,.tp-choiceMark::after{border-radius:50%;corner-shape:round}
+.tp-choiceMark{--tp-ring:color-mix(in srgb,var(--dsw-alias-label-primary) 42%,var(--dsw-alias-bg-layer-2));flex:none;box-sizing:border-box;width:16px;height:16px;display:grid;place-items:center;border:1.25px solid var(--tp-ring);transition:border-color .18s ease}
+.tp-choiceMark::after{content:"";width:8px;height:8px;background:var(--tp-ring);transform:scale(0);transition:transform .22s cubic-bezier(.22,1,.36,1),background .15s ease}
+.tp-choice:has(input:enabled):hover,.tp-choice:has(input:checked){color:var(--dsw-alias-label-primary)}
+.tp-choice:has(input:enabled):hover .tp-choiceMark,.tp-choice:has(input:checked) .tp-choiceMark{border-color:var(--dsw-alias-label-primary)}
+/* A faint dot shows up under the pointer, grows when pressed, and turns solid once chosen. */
+.tp-choice:has(input:enabled):hover .tp-choiceMark::after{transform:scale(.5)}
+.tp-choice:has(input:enabled):active .tp-choiceMark::after{transform:scale(.8)}
+.tp-choice.tp-choice:has(input:checked) .tp-choiceMark::after{transform:none;background:var(--dsw-alias-label-primary)}
+.tp-choice:has(input:focus-visible) .tp-choiceMark{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.tp-choice:has(input:disabled){opacity:.45}
+.tp-choice input:disabled{cursor:default}
 .tp-confirmRest[hidden]{display:none}
 .tp-confirm{flex:1 1 100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
 .tp-confirmText{flex:1 1 240px;margin:0 8px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-@media (prefers-reduced-motion: reduce){.tp-button,.tp-selectTrigger,.tp-iconButton,.tp-switchTrack,.tp-thumb{transition:none}}
+@media (prefers-reduced-motion: reduce){.tp-button,.tp-selectTrigger,.tp-iconButton,.tp-switchTrack,.tp-thumb,.tp-choice,.tp-choiceMark,.tp-choiceMark::after{transition:none}}
 `
 
 /**
@@ -129,6 +145,42 @@ export function Switch(props: { checked: boolean; onChange: (checked: boolean) =
       <span className="tp-switchTrack" />
       <span className="tp-thumb" />
     </span>
+  )
+}
+
+export interface Choice<Value extends string> {
+  value: Value
+  label: string
+  disabled?: boolean
+  /** Why it cannot be chosen. */
+  title?: string
+}
+
+/** One of a few, all in sight. */
+export function Choices<Value extends string>(props: {
+  label: string
+  value: Value
+  options: readonly Choice<Value>[]
+  disabled?: boolean
+  onChange: (value: Value) => void
+}): ReactNode {
+  const name = useId()
+  return (
+    <div className="tp-choices" role="radiogroup" aria-label={props.label}>
+      {props.options.map(option => (
+        <label key={option.value} className="tp-choice" title={option.title}>
+          <input
+            type="radio"
+            name={name}
+            checked={option.value === props.value}
+            disabled={props.disabled === true || option.disabled === true}
+            onChange={() => props.onChange(option.value)}
+          />
+          <span className="tp-choiceMark" aria-hidden="true" />
+          {option.label}
+        </label>
+      ))}
+    </div>
   )
 }
 

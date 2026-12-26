@@ -247,33 +247,16 @@ const COMMAND_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
 const DEBUG_TIMEOUT_MS = 10_000
 const DEBUG_MAX_OUTPUT_BYTES = 64 * 1024
 
-function wrapWithStdin(command: string, stdin?: string): string {
-  if (stdin === undefined || stdin.length === 0) return command
-  const b64 = Buffer.from(stdin, 'utf8').toString('base64')
-  return `printf '%s' ${quoteShellArg(b64)} | base64 -d | (${command})`
-}
-
-/** Run one command (with optional args/stdin and optional system comparison) or a raw pipeline script. */
+/** Run a command line, and again with one of its commands answered by another program if asked to. */
 export async function debugCommand(config: RuntimeConfig, payload: CommandDebugPayload): Promise<CommandDebugValue> {
   const run = (command: string): Promise<CommandDebugRunResult> =>
-    runInFreshShell(config, wrapWithStdin(command, payload.stdin), { timeoutMs: DEBUG_TIMEOUT_MS, maxOutput: DEBUG_MAX_OUTPUT_BYTES })
-  if (typeof payload.script === 'string') {
-    const trimmed = payload.script.trim()
-    if (trimmed.length === 0) throw new Error('请输入要执行的命令')
-    return { primary: await run(trimmed) }
-  }
-  const name = payload.name?.trim() ?? ''
-  if (!COMMAND_NAME_RE.test(name)) throw new Error('命令名不合法')
-  const argsText = payload.args?.trim() ?? ''
-  const primaryCmd = argsText.length > 0 ? `${quoteShellArg(name)} ${argsText}` : quoteShellArg(name)
-  const primary = await run(primaryCmd)
-  if (payload.compareWithSystem === true && typeof payload.systemPath === 'string' && payload.systemPath.trim().length > 0) {
-    const sysPath = payload.systemPath.trim()
-    const sysCmd = argsText.length > 0 ? `${quoteShellArg(sysPath)} ${argsText}` : quoteShellArg(sysPath)
-    const systemCompare = await run(sysCmd)
-    return { primary, systemCompare }
-  }
-  return { primary }
+    runInFreshShell(config, command, { timeoutMs: DEBUG_TIMEOUT_MS, maxOutput: DEBUG_MAX_OUTPUT_BYTES })
+  const { script, compareWith } = payload
+  if (compareWith === undefined) return { primary: await run(script) }
+  if (!COMMAND_NAME_RE.test(compareWith.name)) throw new Error('命令名不合法')
+  // A function comes before a builtin, so the line itself can stay as it was typed.
+  const standIn = `${compareWith.name}() { ${quoteShellArg(compareWith.path)} "$@"; }`
+  return { primary: await run(script), systemCompare: await run(`${standIn}\n${script}`) }
 }
 
 const OMP_DISABLE_ENV_KEYS = [

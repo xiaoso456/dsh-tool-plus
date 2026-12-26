@@ -1,11 +1,11 @@
 /**
- * Trial runs of one command (a prompt, examples, stdin, and a comparison with
- * the system's version), and the omp-shell environment page.
+ * Trial runs of one command (a prompt, examples, and a comparison with the
+ * system's version), and the omp-shell environment page.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode, type Ref } from 'react'
-import { IconCopyOutlineRegular, IconPlusOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCopyOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import {
   COMMAND_DEBUG_ENDPOINT,
@@ -21,56 +21,46 @@ import { fill, type BashPlusLocaleKey } from './locales.ts'
 
 type Translate = (key: BashPlusLocaleKey) => string
 
+/** An example: a short name on the button, and the whole line it puts on the prompt. */
 interface DebugPreset {
   label: string
-  args: string
-  stdin?: string
+  line: string
 }
 
+/** The command as it is typed; a name with anything unusual in it is quoted. */
+function typed(name: string): string {
+  return /^[\w.+-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`
+}
+
+const VERSION = (name: string): DebugPreset => ({ label: '--version', line: `${typed(name)} --version` })
+
+/** What feeds a command stands in the line itself, so an example also shows how it is used. */
 function presetsFor(name: string): readonly DebugPreset[] {
   switch (name) {
     case 'awk':
       return [
-        { label: '--version', args: '--version' },
-        { label: '{print $2}', args: "'{print $2}'", stdin: 'apple 120\nbanana 85\ncherry 240\n' },
-        { label: 'sum', args: "'{s+=$2} END{print \"total=\" s}'", stdin: 'apple 120\nbanana 85\ncherry 240\n' },
+        VERSION(name),
+        { label: '{print $2}', line: "printf 'apple 120\\nbanana 85\\n' | awk '{print $2}'" },
+        { label: 'sum', line: "printf 'apple 120\\nbanana 85\\n' | awk '{s+=$2} END{print s}'" },
       ]
     case 'jq':
-      return [
-        { label: '--version', args: '--version' },
-        { label: '.items[].name', args: "'.items[].name'", stdin: '{"items":[{"name":"awk","ms":18},{"name":"sed","ms":12}]}\n' },
-      ]
+      return [VERSION(name), { label: '.items[].name', line: `echo '{"items":[{"name":"awk"},{"name":"sed"}]}' | jq '.items[].name'` }]
     case 'bc':
       return [
-        { label: '--version', args: '--version' },
-        { label: 'scale=6', args: '-l', stdin: 'scale=6; 355 / 113\n' },
-        { label: '2^32', args: '', stdin: '2^32\n' },
+        VERSION(name),
+        { label: 'scale=6', line: "echo 'scale=6; 355 / 113' | bc" },
+        { label: '2^32', line: "echo '2^32' | bc" },
       ]
     case 'sed':
-      return [
-        { label: '--version', args: '--version' },
-        { label: 's/foo/bar/g', args: "'s/foo/bar/g'", stdin: 'foo 1\nfoo 2\n' },
-      ]
+      return [VERSION(name), { label: 's/foo/bar/', line: "echo 'foo 1' | sed 's/foo/bar/'" }]
     case 'grep':
-      return [
-        { label: '--version', args: '--version' },
-        { label: '-n error', args: '-n error', stdin: 'ok line\nerror: failed\ndone\n' },
-      ]
+      return [VERSION(name), { label: '-n error', line: "printf 'ok\\nerror: failed\\n' | grep -n error" }]
     case 'wc':
-      return [
-        { label: '-l', args: '-l', stdin: 'alpha\nbeta\ngamma\n' },
-        { label: '--version', args: '--version' },
-      ]
+      return [VERSION(name), { label: '-l', line: "printf 'alpha\\nbeta\\n' | wc -l" }]
     case 'sort':
-      return [
-        { label: '-n', args: '-n', stdin: '42\n7\n100\n13\n' },
-        { label: '--version', args: '--version' },
-      ]
+      return [VERSION(name), { label: '-n', line: "printf '42\\n7\\n100\\n' | sort -n" }]
     default:
-      return [
-        { label: '--version', args: '--version' },
-        { label: '--help', args: '--help' },
-      ]
+      return [VERSION(name), { label: '--help', line: `${typed(name)} --help` }]
   }
 }
 
@@ -90,36 +80,37 @@ function copyText(text: string): void {
   document.body.removeChild(ta)
 }
 
-/** The line a command is typed on: what runs, its arguments, and the buttons that run it. */
+/** Where a command line is typed, and the buttons that run it. It grows with what is typed: Shift+Enter starts a new line. */
 function Prompt(props: {
-  /** Fixed command in front of what is typed; without it the whole line is typed. */
-  command?: string
+  t: Translate
   value: string
-  label: string
-  placeholder: string
   running: boolean
-  inputRef?: Ref<HTMLInputElement>
+  inputRef?: Ref<HTMLTextAreaElement>
   onChange: (value: string) => void
   onRun: () => void
   children: ReactNode
 }): ReactNode {
+  const { t, value } = props
   return (
     <div className="tpc-prompt">
-      <span className="tpc-sign tp-code">${props.command === undefined ? null : <b>{props.command}</b>}</span>
-      <input
-        ref={props.inputRef}
-        className="tp-code"
-        value={props.value}
-        spellCheck={false}
-        aria-label={props.label}
-        placeholder={props.placeholder}
-        onChange={event => props.onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          if (!props.running) props.onRun()
-        }}
-      />
+      <span className="tpc-sign tp-code" aria-hidden="true">$</span>
+      <div className="tpc-line tp-code" data-value={value}>
+        <textarea
+          ref={props.inputRef}
+          className="tp-code"
+          rows={1}
+          value={value}
+          spellCheck={false}
+          aria-label={t('cmdDbgLine')}
+          placeholder={t('cmdSandboxPlaceholder')}
+          onChange={event => props.onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            if (!props.running) props.onRun()
+          }}
+        />
+      </div>
       {props.children}
     </div>
   )
@@ -166,35 +157,27 @@ export function CommandDebugger(props: {
   entry: CommandEntryValue
   /** Who answers for the command now, in words. */
   activeName: string
-  /** The argument line, so that the list can hand over the keyboard. */
-  promptRef: Ref<HTMLInputElement>
+  /** The command line, so that the list can hand over the keyboard. */
+  promptRef: Ref<HTMLTextAreaElement>
 }): ReactNode {
   const { t, entry, activeName, promptRef } = props
   const presets = useMemo(() => presetsFor(entry.name), [entry.name])
-  const [args, setArgs] = useState('--version')
-  const [stdinOpen, setStdinOpen] = useState(false)
-  const [stdin, setStdin] = useState('')
+  const [line, setLine] = useState(presets[0].line)
   const [running, setRunning] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
   const [debugResult, setDebugResult] = useState<CommandDebugValue | null>(null)
 
   const canCompare = entry.systemPath !== undefined && entry.active !== 'system' && entry.active !== 'path'
 
-  const execute = useCallback(async (
-    compareWithSystem: boolean,
-    input: { args: string; stdin: string },
-  ): Promise<void> => {
+  const execute = useCallback(async (script: string, compare: boolean): Promise<void> => {
+    if (script.trim().length === 0) return
     setRunning(true)
     setRunError(null)
     try {
       const rpc = createWebConnectionRpc()
       const result = await rpc.call(TOOL_PLUS_RPC_CHANNEL, COMMAND_DEBUG_ENDPOINT, {
-        name: entry.name,
-        args: input.args,
-        ...(input.stdin.length > 0 ? { stdin: input.stdin } : {}),
-        ...(compareWithSystem && entry.systemPath !== undefined
-          ? { compareWithSystem: true, systemPath: entry.systemPath }
-          : {}),
+        script,
+        ...(compare && entry.systemPath !== undefined ? { compareWith: { name: entry.name, path: entry.systemPath } } : {}),
       })
       if (!result.ok) {
         setRunError(result.error.message)
@@ -208,14 +191,9 @@ export function CommandDebugger(props: {
     }
   }, [entry.name, entry.systemPath])
 
-  const run = (compareWithSystem: boolean): void => { void execute(compareWithSystem, { args, stdin }) }
-
   const runPreset = (preset: DebugPreset): void => {
-    const input = { args: preset.args, stdin: preset.stdin ?? '' }
-    setArgs(input.args)
-    setStdin(input.stdin)
-    setStdinOpen(input.stdin.length > 0)
-    void execute(false, input)
+    setLine(preset.line)
+    void execute(preset.line, false)
   }
 
   const same = debugResult?.systemCompare === undefined ? null : sameOutcome(debugResult.primary, debugResult.systemCompare)
@@ -227,39 +205,13 @@ export function CommandDebugger(props: {
         {presets.map(preset => (
           <button key={preset.label} type="button" className="tpc-chip tp-code" disabled={running} onClick={() => runPreset(preset)}>{preset.label}</button>
         ))}
-        <span className="tpc-end">
-          {!stdinOpen && stdin.length > 0 ? <span className="tp-dot" data-tone="info" /> : null}
-          {stdinOpen && stdin.length > 0 ? <button type="button" className="tpc-chip" data-plain="true" onClick={() => setStdin('')}>{t('cmdDbgStdinClear')}</button> : null}
-          <button type="button" className="tpc-chip" data-plain="true" aria-expanded={stdinOpen} onClick={() => setStdinOpen(open => !open)}>
-            {stdinOpen ? null : <IconPlusOutlineRegular size={14} />}{t(stdinOpen ? 'cmdDbgStdinHide' : 'cmdDbgStdinShow')}
-          </button>
-        </span>
       </div>
 
       <div className="tpc-term">
-        <Prompt
-          command={entry.name}
-          value={args}
-          label={t('cmdDbgArgsPlaceholder')}
-          placeholder={t('cmdDbgArgsPlaceholder')}
-          running={running}
-          inputRef={promptRef}
-          onChange={setArgs}
-          onRun={() => run(false)}
-        >
-          {canCompare ? <ControlButton disabled={running} onClick={() => run(true)}>{t('cmdDbgCompare')}</ControlButton> : null}
-          <ControlButton disabled={running} onClick={() => run(false)}>{t(running ? 'cmdDbgRunning' : 'cmdDbgRun')}</ControlButton>
+        <Prompt t={t} value={line} running={running} inputRef={promptRef} onChange={setLine} onRun={() => { void execute(line, false) }}>
+          {canCompare ? <ControlButton disabled={running} onClick={() => { void execute(line, true) }}>{t('cmdDbgCompare')}</ControlButton> : null}
+          <ControlButton disabled={running} onClick={() => { void execute(line, false) }}>{t(running ? 'cmdDbgRunning' : 'cmdDbgRun')}</ControlButton>
         </Prompt>
-        {stdinOpen ? (
-          <textarea
-            className="tpc-stdin tp-code"
-            value={stdin}
-            spellCheck={false}
-            aria-label="stdin"
-            placeholder={t('cmdDbgStdinPlaceholder')}
-            onChange={event => setStdin(event.target.value)}
-          />
-        ) : null}
         <div className="tpc-out">
           {runError !== null ? <p className="tp-hint tp-problem" role="alert">{runError}</p>
             : debugResult === null ? <p className="tp-hint">{t('cmdDbgIdleHint')}</p>
@@ -348,9 +300,8 @@ export function ShellEnvView(props: { t: Translate; actions: ReactNode }): React
           <div className="tpc-sectionHead"><h4>{t('cmdSandboxTitle')}</h4></div>
           <div className="tpc-term">
             <Prompt
+              t={t}
               value={script}
-              label={t('cmdSandboxTitle')}
-              placeholder={t('cmdSandboxPlaceholder')}
               running={evalRunning}
               onChange={setScript}
               onRun={() => { void runSandbox() }}

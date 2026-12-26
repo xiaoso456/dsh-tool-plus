@@ -85,14 +85,11 @@ export interface CommandDebugRunResult {
   timedOut: boolean
 }
 
-/** command/debug request: either single command + args/stdin or a full shell script. */
+/** command/debug request: a command line as typed, pipes and all. */
 export interface CommandDebugPayload {
-  name?: string
-  args?: string
-  stdin?: string
-  script?: string
-  compareWithSystem?: boolean
-  systemPath?: string
+  script: string
+  /** Run the line a second time with `name` answered by the program at `path`. */
+  compareWith?: { name: string; path: string }
 }
 
 /** command/debug result. */

@@ -80,9 +80,6 @@ export const COMMAND_PANEL_CSS = `
 .tpc-value>.tp-field{flex:1 1 200px}
 .tpc-value>code{color:var(--dsw-alias-label-secondary)}
 .tpc-value>code[data-on="true"]{color:var(--dsw-alias-label-primary)}
-.tpc-choose{margin-bottom:8px}
-.tpc-choose .tpc-label{padding:8px 0}
-.tpc-choose [role="tablist"]{width:100%;max-width:416px}
 .tpc-ownPath{padding-bottom:12px}
 .tpc-apply{display:flex;align-items:center;gap:16px;min-height:32px;margin-top:8px;padding-left:92px}
 .tpc-apply>.tp-hint{flex:1}
@@ -95,7 +92,6 @@ export const COMMAND_PANEL_CSS = `
 .tpc-section h4{margin:0 8px 0 0;font-size:14px;font-weight:500;line-height:24px;color:var(--dsw-alias-label-primary)}
 .tpc-section :is(code,li){overflow-wrap:anywhere}
 .tpc-section ol{margin:0;padding-left:28px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-.tpc-end{margin-left:auto;display:flex;align-items:center;gap:8px}
 .tpc-env{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px;margin-top:32px}
 .tpc-env h4{margin-bottom:8px}
 .tpc-env>div{display:flex;flex-direction:column;gap:24px}
@@ -115,15 +111,16 @@ export const COMMAND_PANEL_CSS = `
 .tpc-term .tp-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-active)}
 /* The trial run takes whatever height the choice above it leaves. */
 [data-fill="true"]>.tpc-term{flex:1 0 260px}
-.tpc-prompt{flex:none;display:flex;align-items:center;gap:8px;height:52px;padding:0 10px 0 16px}
-.tpc-prompt:focus-within{box-shadow:inset 0 -1px var(--dsw-alias-state-business-primary)}
-.tpc-sign{flex:none;color:var(--dsw-alias-label-secondary);user-select:none}
-.tpc-sign b{margin-left:8px;font-weight:500;color:var(--dsw-alias-label-primary)}
-:is(.tpc-prompt input,.tpc-stdin){min-width:0;border:0;outline:none;line-height:20px;color:var(--dsw-alias-label-primary)}
-.tpc-prompt input{flex:1 1 120px;padding:0;background:none}
-.tpc-stdin{flex:none;box-sizing:border-box;height:84px;margin:0 16px 12px;padding:8px 10px;border-radius:8px;resize:none;background:var(--tpc-hover)}
-.tpc-stdin:focus-visible{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:-1px}
-:is(.tpc-prompt input,.tpc-stdin)::placeholder{color:var(--dsw-alias-label-tertiary)}
+.tpc-prompt{flex:none;display:flex;align-items:flex-start;gap:8px;padding:11px 10px 11px 16px}
+.tpc-sign{flex:none;padding:5px 0;line-height:20px;color:var(--dsw-alias-label-secondary);user-select:none;transition:color .12s ease}
+/* The caret shows where typing goes; the sign lights up with it. */
+.tpc-prompt:focus-within .tpc-sign{color:var(--dsw-alias-label-primary)}
+/* A copy of the text gives the line its height, and the field lies over it. */
+.tpc-line{flex:1 1 120px;min-width:0;display:grid;max-height:170px;overflow-y:auto}
+.tpc-line::after{content:attr(data-value) ' ';visibility:hidden}
+.tpc-line::after,.tpc-line textarea{grid-area:1/1;box-sizing:border-box;min-width:0;padding:5px 0;font:inherit;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}
+.tpc-line textarea{width:100%;border:0;outline:none;resize:none;overflow:hidden;background:none;color:var(--dsw-alias-label-primary)}
+.tpc-line textarea::placeholder{color:var(--dsw-alias-label-tertiary)}
 .tpc-out{flex:1;min-height:0;display:flex;flex-direction:column;border-top:1px solid var(--dsw-alias-border-l1)}
 .tpc-out>.tp-hint{margin:auto;padding:16px}
 .tpc-out>.tp-problem{margin:0}
@@ -138,6 +135,6 @@ export const COMMAND_PANEL_CSS = `
 
 @keyframes tpc-rows-in{from{opacity:.55}}
 @media (max-width:1000px){.tpc-surface{grid-template-columns:176px 216px minmax(0,1fr)}.tpc-body{padding:8px 24px 24px}.tpc-detail>.tpc-top,.tpc-envTop{padding-left:24px}}
-@media (max-width:900px){.tpc-env,.tpc-choose{grid-template-columns:minmax(0,1fr)}.tpc-panes{grid-auto-flow:row}.tpc-pane+.tpc-pane{border-left:0;border-top:1px solid var(--dsw-alias-border-l1)}}
+@media (max-width:900px){.tpc-env{grid-template-columns:minmax(0,1fr)}.tpc-panes{grid-auto-flow:row}.tpc-pane+.tpc-pane{border-left:0;border-top:1px solid var(--dsw-alias-border-l1)}}
 @media (prefers-reduced-motion:reduce){.tpc-rows{animation:none}.tpc-item,.tpc-chip{transition:none}}
 `

@@ -85,13 +85,23 @@ function applyChoice(payload: CommandApplyPayload): CommandApplyValue {
   return { ok: true, changed: true }
 }
 
+function debugPayload(payload: unknown): CommandDebugPayload {
+  const record = asRecord(payload)
+  const script = record?.script
+  if (typeof script !== 'string' || script.trim().length === 0) throw new RpcBadRequest('请输入要执行的命令')
+  if (record?.compareWith === undefined) return { script }
+  const other = asRecord(record.compareWith)
+  if (typeof other?.name !== 'string' || typeof other.path !== 'string') throw new RpcBadRequest('缺少要对比的命令')
+  return { script, compareWith: { name: other.name, path: other.path } }
+}
+
 export function commandEndpoints(config: () => RuntimeConfig): RpcEndpoints {
   return {
     [COMMAND_LIST_ENDPOINT]: async (payload): Promise<CommandListValue> => {
       const { entries, counts, scanMs } = await scanCommands(config(), asRecord(payload)?.refresh === true)
       return { entries, counts, scanMs }
     },
-    [COMMAND_DEBUG_ENDPOINT]: payload => debugCommand(config(), (asRecord(payload) ?? {}) as CommandDebugPayload),
+    [COMMAND_DEBUG_ENDPOINT]: payload => debugCommand(config(), debugPayload(payload)),
     [COMMAND_ENV_ENDPOINT]: () => inspectShellEnv(config()),
     [COMMAND_BROWSE_ENDPOINT]: payload => browseDirectory((asRecord(payload) ?? {}) as CommandBrowsePayload),
     [COMMAND_APPLY_ENDPOINT]: payload => applyChoice(applyPayload(payload)),

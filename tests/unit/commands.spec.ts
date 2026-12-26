@@ -142,9 +142,13 @@ describe('in a real shell', () => {
   }, 30_000)
 
   it('tries a command out, and reports the environment', async () => {
-    expect((await debugCommand(config, { name: 'from_init' })).primary).toMatchObject({ exitCode: 0, output: 'init-ran\n' })
-    const tried = await debugCommand(config, { name: 'awk', args: "'{s+=$2} END{print s}'", stdin: 'a 10\nb 25\n' })
-    expect(tried.primary).toMatchObject({ exitCode: 0, output: '35\n' })
+    expect((await debugCommand(config, { script: 'from_init' })).primary).toMatchObject({ exitCode: 0, output: 'init-ran\n' })
+    const tried = await debugCommand(config, { script: "printf 'a 10\\nb 25\\n' | awk '{s+=$2} END{print s}'" })
+    expect(tried).toEqual({ primary: expect.objectContaining({ exitCode: 0, output: '35\n' }) })
+    // The same line, with `awk` answered by another program: only that one changes.
+    const compared = await debugCommand(config, { script: "echo 'ok' | awk --no-warnings --eval 'process.stdin.pipe(process.stdout)'", compareWith: { name: 'awk', path: process.execPath } })
+    expect(compared.primary.output).not.toBe('ok\n')
+    expect(compared.systemCompare).toMatchObject({ exitCode: 0, output: 'ok\n' })
     const env = await inspectShellEnv(config)
     expect(env.pathEntries.map(slashed)).toContain(slashed(program))
     expect(env).toMatchObject({ initScriptEnabled: true, initScriptExists: true })

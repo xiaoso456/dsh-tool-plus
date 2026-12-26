@@ -32,7 +32,16 @@ test('命令换成系统版要保存才生效，恢复默认能换回来', async
   await expect(panel).toContainText('pi-uu-grep', { timeout: 20_000 })
   await app.screenshot('command-panel')
 
-  await panel.getByRole('tab', { name: zh.cmdModeSystem, exact: true }).tap()
+  // 整句命令：管道写在命令行里，对比时只把 grep 换成系统那个。
+  await panel.getByRole('textbox', zh.cmdDbgLine).fill("printf 'ok\\nerror: x\\n' | grep -n error")
+  await button(zh.cmdDbgCompare).tap()
+  await expect(panel).toContainText(zh.cmdDbgMatch, { timeout: 20_000 })
+  await expect(panel).toContainText('2:error: x')
+  await app.screenshot('command-panel-compare')
+  await button('--version').tap()
+  await expect(panel).toContainText('pi-uu-grep', { timeout: 20_000 })
+
+  await panel.getByRole('radio', { name: zh.cmdModeSystem, exact: true }).check()
   await expect(panel).toContainText(zh.cmdTwinNext)
   await button(zh.cmdSave).tap()
   await expect(row).toContainText(zh.cmdRowSystem, { timeout: 30_000 })
