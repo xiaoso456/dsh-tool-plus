@@ -38,7 +38,7 @@ export async function openApp(app: App): Promise<{ url: string; mockUrl: string;
 }
 
 /**
- * 一条用例的开场：打开应用 → 关欢迎层（含兜底）→ 确保会话挂的是本插件的预设 → 交出三样端点。
+ * 一条用例的开场：打开应用 → 关欢迎层（含兜底）→ 等会话就绪 → 确保会话挂的是本插件的预设 → 交出三样端点。
  *
  * 每条用例都走这里，各写一遍迟早会漏掉某一步（漏掉预设那一步就会静默跑成宿主的工具）。
  */
@@ -50,8 +50,19 @@ export async function openReady(
   const endpoints = await openApp(app)
   await dismissPreviewNotice(screen)
   await ensureComposerUsable(browser, screen)
+  await waitForSessionReady(screen)
   await selectPreset(screen)
   return endpoints
+}
+
+/**
+ * 等首个会话就绪，也就是输入框从「选择一个工作区」换成可以打字的那个。
+ *
+ * 会话数据一到，宿主会走一遍新手引导，并关掉此刻开着的设置弹窗；引导早已完成、什么都不显示时也一样
+ * （宿主 `SettingsRoot` 里 `onboardingStep` 的副作用）。输入框在这之后才换，等到它再开设置就不会被关掉。
+ */
+async function waitForSessionReady(screen: Screen): Promise<void> {
+  await expect(screen.getByRole('textbox', /调用指令/)).toBeVisible({ timeout: 30_000 })
 }
 
 /**
@@ -145,24 +156,9 @@ export async function newSession(screen: Screen): Promise<void> {
  * 先开菜单，再点菜单项。
  */
 export async function openSettings(screen: Screen): Promise<void> {
-  /**
-   * 弹窗一出来就有左侧导航，右上那颗「关闭」要等内容异步加载完才挂上。宿主偶尔卡在这一步：
-   * 导航出来了、关闭键一直不出现（rc.5 上实测约两成），关掉重开一次又立刻正常。
-   * 所以给两次机会，每次 8 秒；两次都不出来就照旧抛错，不把真失败吞掉。
-   */
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const dialog = screen.getByRole('dialog', '设置')
-    // 上一轮卡住的弹窗可能还开着（只是缺头部）：先按 Esc 关掉，免得下一轮点不到菜单入口。
-    if (await dialog.count() > 0) await dialog.press('Escape').catch(() => {})
-    await screen.getByRole('button', '账号菜单').tap()
-    await screen.getByRole('menuitem', '设置').tap()
-    try {
-      await expect(screen.getByRole('button', '关闭')).toBeVisible({ timeout: 8_000 })
-      return
-    } catch (error) {
-      if (attempt === 2) throw error
-    }
-  }
+  await screen.getByRole('button', '账号菜单').tap()
+  await screen.getByRole('menuitem', '设置').tap()
+  await expect(screen.getByRole('button', '关闭')).toBeVisible()
 }
 
 /**
