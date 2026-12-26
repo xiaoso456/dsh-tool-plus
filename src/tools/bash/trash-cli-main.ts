@@ -24,11 +24,12 @@ async function main(): Promise<void> {
     stat: async (p) => {
       try {
         const st = await fs.promises.stat(p)
-        return { dev: st.dev, ino: st.ino }
+        return { dev: st.dev, ino: st.ino, isDirectory: st.isDirectory() }
       } catch {
         return null
       }
     },
+    isEmptyDirectory: async (p) => (await fs.promises.readdir(p)).length === 0,
     stdout: (s) => process.stdout.write(`${s}\n`),
     stderr: (s) => process.stderr.write(`${s}\n`),
     exit: (c) => {

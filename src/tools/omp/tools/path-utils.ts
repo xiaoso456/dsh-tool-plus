@@ -4,8 +4,7 @@ import * as path from "node:path";
 import * as url from "node:url";
 import { glob } from "@oh-my-pi/pi-natives";
 import { hasFsCode, isEnoent, isEnotdir, stripWindowsExtendedLengthPathPrefix, untilAborted } from "@oh-my-pi/pi-utils";
-import { windowsDriveAliasPath } from "../../shared/windows-drive-alias";
-import { normalizeWindowsUnixTmpPath } from "../../shared/windows-tmp-path";
+import { normalizeWindowsPathAlias } from "../../shared/windows-path-alias";
 import { ToolAbortError, ToolError } from "./tool-errors";
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
@@ -116,16 +115,6 @@ export function expandPath(filePath: string): string {
 		stripFileUrl(normalizeUnicodeSpaces(normalizeAtPrefix(deColoned))),
 	);
 	return expandTilde(normalized);
-}
-
-export function normalizeWindowsDriveAliasPath(filePath: string, platform: NodeJS.Platform = process.platform): string {
-	if (platform !== "win32") return filePath;
-	return windowsDriveAliasPath(filePath) ?? filePath;
-}
-
-/** The shell's Windows spellings (`/d/x`, `/mnt/d/x`, `/tmp/x`) as native paths; anything else unchanged. */
-export function normalizeWindowsPathAlias(filePath: string): string {
-	return normalizeWindowsUnixTmpPath(normalizeWindowsDriveAliasPath(filePath));
 }
 
 /**

@@ -8,7 +8,7 @@
  * inspector reports is touched, and only there, never in file content.
  */
 import { editInspect, type EditInspection } from "@oh-my-pi/pi-natives";
-import { normalizeWindowsPathAlias } from "../tools/path-utils.ts";
+import { normalizeWindowsPathAlias } from "../../shared/windows-path-alias.ts";
 import type { EditMode } from "../utils/edit-mode.ts";
 
 /** The rows that name a file, for each mode that takes one text. */

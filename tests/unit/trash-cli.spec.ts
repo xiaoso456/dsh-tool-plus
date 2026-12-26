@@ -11,6 +11,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { parseRmArgs, runTrashCli, type TrashCliDeps } from '../../src/tools/bash/trash-cli.ts'
+import { resolveWindowsTempDir } from '../../src/tools/shared/windows-tmp-path.ts'
 
 const IS_WIN32 = process.platform === 'win32'
 
@@ -32,7 +33,8 @@ async function rm(argv: string[], overrides: Partial<TrashCliDeps> = {}) {
       result.trashed.push(...paths)
     },
     lstat: async p => fs.promises.lstat(p).then(s => ({ isDirectory: s.isDirectory() }), () => null),
-    stat: async p => fs.promises.stat(p).then(({ dev, ino }) => ({ dev, ino }), () => null),
+    stat: async p => fs.promises.stat(p).then(s => ({ dev: s.dev, ino: s.ino, isDirectory: s.isDirectory() }), () => null),
+    isEmptyDirectory: async p => fs.readdirSync(p).length === 0,
     stdout: line => { result.out.push(line) },
     stderr: line => { result.err += `${line}\n` },
     exit: code => { result.code = code },
@@ -63,15 +65,32 @@ describe('options', () => {
 })
 
 describe('what gets deleted', () => {
-  it('files, and folders with -r or -d, naming only what was typed', async () => {
+  it('files and folders with -r, naming only what was typed', async () => {
     const [d, f] = [folder('d'), file('f')]
-    for (const flag of ['-r', '-d']) {
-      expect(await rm([flag, '-v', `${d}///`, f])).toMatchObject({
-        code: 0,
-        trashed: [`${d}///`, f],
-        out: [`removed directory '${d}/'`, `removed '${f}'`],
-      })
+    expect(await rm(['-r', '-v', `${d}///`, f])).toMatchObject({
+      code: 0,
+      trashed: [d, f],
+      out: [`removed directory '${d}/'`, `removed '${f}'`],
+    })
+  })
+
+  it('-d takes empty folders only', async () => {
+    fs.mkdirSync(at('empty'))
+    expect(await rm(['-d', at('empty')])).toMatchObject({ code: 0, trashed: [at('empty')] })
+    for (const flag of ['-d', '-df']) {
+      expect(await rm([flag, folder('full')])).toMatchObject({ code: 1, trashed: [], err: expect.stringContaining('Directory not empty') })
     }
+  })
+
+  it('a file named with a trailing slash is not a folder', async () => {
+    const f = `${file('f')}/`
+    expect(await rm([f])).toMatchObject({ code: 1, trashed: [], err: expect.stringContaining(`'${f}': Not a directory`) })
+    expect(await rm(['-f', f])).toMatchObject({ code: 0, trashed: [], err: '' })
+  })
+
+  it('nothing to delete is fine under -f only', async () => {
+    expect(await rm(['-f'])).toMatchObject({ code: 0, trashed: [], err: '' })
+    expect(await rm([])).toMatchObject({ code: 1, err: expect.stringContaining('missing operand') })
   })
 
   it('a name that looks like a pattern is only a name', async () => {
@@ -109,6 +128,15 @@ describe('what gets deleted', () => {
     const [live, dangling] = [link('live'), link('dangling')]
     fs.rmSync(at('dangling-target'), { recursive: true })
     expect(await rm([live, dangling])).toMatchObject({ code: 0, trashed: [live, dangling], err: '' })
+    // GNU would empty the folder behind it.
+    expect(await rm(['-r', `${live}/`])).toMatchObject({ code: 0, trashed: [live], err: '' })
+  })
+
+  it.skipIf(!IS_WIN32)('/tmp is the folder the shell means by it', async () => {
+    const f = file('f')
+    const typed = `/tmp/${path.basename(dir)}/f`
+    expect(await rm(['-v', typed])).toMatchObject({ code: 0, trashed: [path.join(resolveWindowsTempDir(), path.basename(dir), 'f')], out: [`removed '${typed}'`] })
+    expect(fs.existsSync(f)).toBe(true) // the bin is a fake
   })
 
   // The shell hands `/d/x` over verbatim, and Node would read it as `<current drive>:\d\x`.
@@ -121,7 +149,7 @@ describe('what gets deleted', () => {
 
 describe('what is never deleted', () => {
   it('the root, however it is spelled', async () => {
-    const link = { stat: async (p: string) => (p === '/rootlink/' || p === '/' ? { dev: 1, ino: 1 } : null) }
+    const link = { stat: async (p: string) => (p === '/rootlink' || p === '/' ? { dev: 1, ino: 1, isDirectory: true } : null) }
     for (const [target, deps] of [['/', {}], ['///', {}], ['/rootlink/', link]] as const) {
       expect(await rm(['-rf', target], deps), target).toMatchObject({ code: 1, trashed: [], err: expect.stringContaining('dangerous') })
     }
@@ -131,7 +159,7 @@ describe('what is never deleted', () => {
 
   it('`.` and `..`', async () => {
     const d = folder('d')
-    for (const target of [`${d}/.`, `${d}/..`, `${d}/.////`]) {
+    for (const target of [`${d}/.`, `${d}/..`, `${d}/.////`, '/tmp/..', `/tmp/${path.basename(dir)}/..`]) {
       expect(await rm(['-rf', target]), target).toMatchObject({ code: 1, trashed: [], err: expect.stringContaining('refusing') })
     }
   })

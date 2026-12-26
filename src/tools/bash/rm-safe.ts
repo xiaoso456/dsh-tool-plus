@@ -8,6 +8,7 @@
  * @module @xiaoso/dsh-tool-plus/bash/rm-safe
  */
 import { fileURLToPath } from 'node:url'
+import { resolveWindowsTempDir } from '../shared/windows-tmp-path.ts'
 import { quoteShellArg } from './shell-quote.ts'
 
 /** trash-cli 构建产物路径（lib/trash-cli.mjs，与主 bundle 同目录）。 */
@@ -15,7 +16,13 @@ export function rmSafeCliPath(): string {
   return fileURLToPath(new URL('./trash-cli.mjs', import.meta.url))
 }
 
-/** `rm` 的 shell 函数定义。 */
+/**
+ * `rm` 的 shell 函数定义。
+ *
+ * Windows 上一并固定 TMP：shell 的 `/tmp` 按宿主进程的临时目录算，会话里改了 TMP
+ * 也不变，子进程得用同一个目录，否则会去删别处的同名文件。
+ */
 export function rmSafeFunction(nodePath: string = process.execPath, cliPath: string = rmSafeCliPath()): string {
-  return `rm() { ${quoteShellArg(nodePath)} ${quoteShellArg(cliPath)} "$@"; }`
+  const temp = process.platform === 'win32' ? `TMP=${quoteShellArg(resolveWindowsTempDir())} ` : ''
+  return `rm() { ${temp}${quoteShellArg(nodePath)} ${quoteShellArg(cliPath)} "$@"; }`
 }

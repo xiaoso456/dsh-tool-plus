@@ -1,10 +1,11 @@
 /**
  * rmSafe: rm 命令的回收站重定义核心。
  *
- * 参数解析与行为语义对齐 GNU coreutils rm（tests/rm/ 用例移植），差异：
+ * 参数解析与行为语义对齐 Linux 上的 GNU coreutils rm（tests/rm/ 用例移植），差异：
  * - 删除目标 = 系统回收站（trash 包），非永久删除；
  * - `-i`/`-I`/`--interactive[=WHEN]` 接受但忽略交互（直接进回收站）；
- * - verbose 只输出顶层项（trash 是原子移动，不递归输出子项）。
+ * - verbose 只输出顶层项（trash 是原子移动，不递归输出子项）；
+ * - `rm 链接/` 只删链接本身，GNU 带 -r 时会清空链接指向的目录。
  *
  * 保护语义（r-root / r-4 移植）：默认 --preserve-root 拒绝 `/` 及其同义词
  * （`//`、`///`、realpath 后是根目录的路径）；拒绝 `.` / `..` 结尾的路径。
@@ -14,7 +15,7 @@
  * @module @xiaoso/dsh-tool-plus/bash/trash-cli
  */
 import * as fs from 'node:fs'
-import { windowsDriveAliasPath } from '../shared/windows-drive-alias.ts'
+import { normalizeWindowsPathAlias } from '../shared/windows-path-alias.ts'
 
 /** 解析后的 rm 参数。 */
 export interface ParsedRmArgs {
@@ -60,19 +61,13 @@ const LONG_OPTIONS: Record<string, { field: keyof Omit<ParsedRmArgs, 'paths' | '
 /** --interactive=WHEN 的合法取值（GNU rm 语义）。 */
 const INTERACTIVE_WHEN = new Set(['once', 'always', 'never'])
 
-/** MSYS 驱动器别名（`/d/…`、`/mnt/d/…`）转原生 Windows 路径；非 win32 原样返回。 */
-function normalizeWindowsDriveAliasPath(filePath: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform !== 'win32') return filePath
-  return windowsDriveAliasPath(filePath) ?? filePath
-}
-
 /**
  * 解析 rm 风格参数（coreutils rm 语义）：
  * - 短选项支持组合（`-rf`），`-r`/`-R`/`--recursive` 等价，`-i`/`-I` 等价；
  * - `--` 结束符后全部视为路径（允许 `-` 开头的文件名）；
  * - `--interactive[=once|always|never]` 接受（回收站模式忽略交互）；
  * - 未知短选项 → invalid-option，未知长选项 → unrecognized-option；
- * - 无路径 → missing-operand。
+ * - 无路径 → missing-operand；带 -f 时不算错（f-1），脚本里变量为空就会这样调用。
  */
 export function parseRmArgs(argv: string[]): ParsedRmArgs {
   const parsed: ParsedRmArgs = {
@@ -142,7 +137,7 @@ export function parseRmArgs(argv: string[]): ParsedRmArgs {
     }
     parsed.paths.push(arg)
   }
-  if (parsed.paths.length === 0 && parsed.error === undefined) {
+  if (parsed.paths.length === 0 && !parsed.force) {
     parsed.error = { kind: 'missing-operand' }
   }
   return parsed
@@ -154,8 +149,10 @@ export interface TrashCliDeps {
   trash: (paths: string[], options: { glob: false }) => Promise<void>
   /** lstat 语义：链接本身存在即可删；返回 null = 不存在。 */
   lstat: (p: string) => Promise<{ isDirectory: boolean } | null>
-  /** stat 语义：返回 dev/ino 用于根目录判定（GNU preserve-root 的 dev/ino 比较）；失败返回 null。 */
-  stat: (p: string) => Promise<{ dev: number; ino: number } | null>
+  /** stat 语义（跟随链接）：dev/ino 用于根目录判定（GNU preserve-root 的比较方式）；失败返回 null。 */
+  stat: (p: string) => Promise<{ dev: number; ino: number; isDirectory: boolean } | null>
+  /** 目录里有没有东西；读不了就抛错。 */
+  isEmptyDirectory: (p: string) => Promise<boolean>
   stdout: (s: string) => void
   stderr: (s: string) => void
   exit: (code: number) => void
@@ -186,6 +183,46 @@ async function recycle(paths: string[], trash: TrashCliDeps['trash']): Promise<v
   if (errors.length > 0) throw errors[0]
 }
 
+/** 路径以分隔符结尾，即调用方说它是目录。 */
+const TRAILING_SEPARATORS = process.platform === 'win32' ? /[\\/]+$/ : /\/+$/
+
+/**
+ * 文件系统该收到的路径：换成原生写法并去掉尾部斜杠，否则 `链接/` 会指到链接的目标。
+ * 去掉后只剩空串或盘符的是根目录，保持原样。
+ */
+function fileSystemPath(authored: string): string {
+  const native = normalizeWindowsPathAlias(authored)
+  const bare = native.replace(TRAILING_SEPARATORS, '')
+  return bare === '' || /^[a-zA-Z]:$/.test(bare) ? native : bare
+}
+
+/**
+ * 这一项为什么不能删，null = 可以删。措辞与 GNU 一致。
+ * 带尾部斜杠的必须是目录或指向目录的链接；-d 只收空目录。
+ */
+async function refusal(
+  authored: string,
+  p: string,
+  found: { isDirectory: boolean },
+  options: { recursive: boolean; dir: boolean },
+  deps: TrashCliDeps,
+): Promise<{ reason: string; missing?: boolean } | null> {
+  if (!found.isDirectory) {
+    if (!TRAILING_SEPARATORS.test(authored)) return null
+    const target = await deps.stat(p)
+    if (target === null) return { reason: 'No such file or directory', missing: true }
+    // GNU 把 ENOTDIR 也当作“没有这个文件”，所以 -f 下同样不出声。
+    return target.isDirectory ? null : { reason: 'Not a directory', missing: true }
+  }
+  if (options.recursive) return null
+  if (!options.dir) return { reason: 'Is a directory' }
+  try {
+    return await deps.isEmptyDirectory(p) ? null : { reason: 'Directory not empty' }
+  } catch {
+    return { reason: 'Permission denied' }
+  }
+}
+
 /** 规范化 verbose 输出的目录尾部斜杠（`a///` → `a/`，对齐 rm）。 */
 function normalizeTrailingSlash(p: string): string {
   return p.replace(/[\\/]+$/, '/')
@@ -212,8 +249,8 @@ function isDotOrDotDot(p: string): boolean {
  * bash 的 `/` 是 MSYS 根——两者都只保护"字面 `/` 及其 dev/ino 等价物"，
  * 与 GNU rm 在 Git bash 的行为一致（GNU 同样不保护指向盘根的链接）。
  */
-async function isRootPath(p: string, deps: TrashCliDeps): Promise<boolean> {
-  if (p.length > 0 && p.replace(/[\\/]+$/, '') === '') return true
+async function isRootPath(authored: string, p: string, deps: TrashCliDeps): Promise<boolean> {
+  if (authored.length > 0 && authored.replace(/[\\/]+$/, '') === '') return true
   const st = await deps.stat(p)
   if (st === null) return false
   const root = await deps.stat('/')
@@ -267,7 +304,7 @@ export function describeProbeCode(code: string | null): string | null {
  * 执行一次 rm 语义的回收站删除。
  *
  * 行为对齐 coreutils rm：
- * - 无 -r/-d 时目录报 `Is a directory` 并保留（rm4）；
+ * - 无 -r/-d 时目录报 `Is a directory` 并保留（rm4）；-d 遇到非空目录报 `Directory not empty`（d-2）；
  * - 不存在路径：-f 静默忽略（f-1），否则报 `No such file or directory`；
  * - `.`/`..` 结尾路径拒绝（r-4）；`/` 及同义词拒绝（r-root，preserve-root 默认开）；
  * - 符号链接按链接本身处理（lstat，dangling-symlink 移植）；
@@ -294,23 +331,22 @@ export async function runTrashCli(argv: string[], deps: TrashCliDeps): Promise<v
   }
 
   const { recursive, force, verbose, dir, preserveRoot, paths } = parsed
-  // Bash redefines `rm` with the authored argv verbatim, so MSYS drive aliases
-  // (`/d/code/foo`) reach the CLI unchanged. Node's fs resolves a leading
-  // `/d/…` as `<current-drive>:\d\…` — silently targeting the wrong
-  // directory. Convert every entry to the native form for fs/trash while
-  // keeping the authored spelling in messages (Git-bash rm prints what the
-  // user typed).
+  // Bash redefines `rm` with the authored argv verbatim, so `/d/code/foo` and
+  // `/tmp/foo` reach the CLI unchanged. Node would read them as directories of
+  // the current drive and silently target the wrong file, so fs/trash get the
+  // native form. Checks on the wording and all messages keep what was typed:
+  // resolving `/tmp/x/..` would hide the `..` that must be refused.
   const items: Array<{ authored: string; path: string; isDir: boolean }> = []
   let failed = false
 
   for (const authored of paths) {
-    const p = normalizeWindowsDriveAliasPath(authored)
-    if (isDotOrDotDot(p)) {
+    const p = fileSystemPath(authored)
+    if (isDotOrDotDot(authored)) {
       deps.stderr(`rm: refusing to remove '.' or '..' directory: skipping '${authored}'`)
       failed = true
       continue
     }
-    if (preserveRoot && (await isRootPath(p, deps))) {
+    if (preserveRoot && (await isRootPath(authored, p, deps))) {
       deps.stderr("rm: it is dangerous to operate recursively on '/'")
       deps.stderr('rm: use --no-preserve-root to override this failsafe')
       failed = true
@@ -324,9 +360,12 @@ export async function runTrashCli(argv: string[], deps: TrashCliDeps): Promise<v
       }
       continue
     }
-    if (st.isDirectory && !recursive && !dir) {
-      deps.stderr(`rm: cannot remove '${authored}': Is a directory`)
-      failed = true
+    const refused = await refusal(authored, p, st, { recursive, dir }, deps)
+    if (refused !== null) {
+      if (!(force && refused.missing === true)) {
+        deps.stderr(`rm: cannot remove '${authored}': ${refused.reason}`)
+        failed = true
+      }
       continue
     }
     items.push({ authored, path: p, isDir: st.isDirectory })

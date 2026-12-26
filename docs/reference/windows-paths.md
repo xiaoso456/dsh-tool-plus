@@ -64,7 +64,7 @@
 
 ## 4. `/tmp`：shell 与内置工具统一映射
 
-`/tmp` 是唯一被单独改写的 `/` 根。`omp-shell` 与插件内置工具（read/write/edit/grep/glob/ast_edit/ast_grep，以及 bash 的 `cwd` 和前导 `cd`）走同一套规则，避免 `bash` 写 `%TEMP%`、read 却去 `C:\tmp` 找。
+`/tmp` 是唯一被单独改写的 `/` 根。`omp-shell` 与插件内置工具（read/write/edit/grep/glob/ast_edit/ast_grep、安全 `rm`，以及 bash 的 `cwd` 和前导 `cd`）走同一套规则，避免 `bash` 写 `%TEMP%`、read 却去 `C:\tmp` 找。
 
 临时目录的取值顺序与 Rust `env::temp_dir()` 一致：`TMP` → `TEMP` → 操作系统默认。只有字面小写 `/tmp` 根会映射，且先按 POSIX 语义折叠 `.`/`..`：
 
@@ -78,7 +78,7 @@
 | `\tmp`、`//tmp`、`//server/share/tmp` | 原样不动 |
 | `/tmpfoo`、`/TMP`、`///tmp` | 原样不动 |
 
-非 Windows 零改动。盘符别名（`/c`、`/mnt/c`）的规则只有一份，在 `src/tools/shared/windows-drive-alias.ts`，文件工具、安全 `rm` 和工具卡片共用。`C:\tmp` 是真实目录时不会被 `/tmp` 别名遮蔽；要访问它请直接写原生路径。
+非 Windows 零改动。Node 这边统一用 `src/tools/shared/windows-path-alias.ts` 转换盘符别名和 `/tmp`，文件工具和安全 `rm` 都走它；其中的盘符规则（`windows-drive-alias.ts`）工具卡片也用。`C:\tmp` 是真实目录时不会被 `/tmp` 别名遮蔽；要访问它请直接写原生路径。
 
 ## 5. 明确不支持 / 例外
 
