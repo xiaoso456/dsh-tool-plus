@@ -38,6 +38,8 @@ export const COMMAND_PANEL_CSS = `
 .tpc-railGroup+.tpc-railGroup{margin-top:20px}
 .tpc-railTitle{padding:0 12px 4px}
 .tpc-rail .tpc-foot{justify-content:space-between;padding-left:12px;font-variant-numeric:tabular-nums}
+.tpc-scanError{display:flex;min-width:0}
+.tpc-scanError>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .tpc-listCol{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--dsw-alias-border-l1)}
 .tpc-listCol>:is(.tpc-top,.tpc-foot){padding:0 12px}

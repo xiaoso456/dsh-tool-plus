@@ -153,6 +153,8 @@ describe('in a real shell', () => {
     const compared = await debugCommand(config, { script: "echo 'ok' | awk --no-warnings --eval 'process.stdin.pipe(process.stdout)'", compareWith: { name: 'awk', path: process.execPath } })
     expect(compared.primary.output).not.toBe('ok\n')
     expect(compared.systemCompare).toMatchObject({ exitCode: 0, output: 'ok\n' })
+    const bracket = await debugCommand(config, { script: '[ --version', compareWith: { name: '[', path: process.execPath } })
+    expect(bracket.systemCompare).toMatchObject({ exitCode: 0, output: expect.stringContaining(process.version) })
     const env = await inspectShellEnv(config)
     expect(env.pathEntries.map(slashed)).toContain(slashed(program))
     expect(env).toMatchObject({ initScriptEnabled: true, initScriptExists: true })
@@ -173,15 +175,15 @@ describe('in a real shell', () => {
   })
 
   it('a chosen command stays where it was in the list', async () => {
-    const names = ['cat', 'printf', 'test', 'zip', 'node']
+    const names = ['cat', 'printf', 'test', '[', 'zip', 'node']
     const origins = async () => {
       const { entries } = await scanCommands(config, true)
       return names.map(name => entries.find(entry => entry.name === name)?.origin)
     }
     const before = await origins()
     const own: CommandOverride = { mode: 'custom', path: process.execPath }
-    writeCommandSettings({ commands: { cat: { mode: 'system' }, printf: { mode: 'system' }, test: own, zip: own, node: own } })
-    expect(before.slice(0, 3)).toEqual(['omp', 'bash', 'bash'])
+    writeCommandSettings({ commands: { cat: { mode: 'system' }, printf: { mode: 'system' }, test: own, '[': own, zip: own, node: own } })
+    expect(before.slice(0, 4)).toEqual(['omp', 'bash', 'bash', 'bash'])
     expect(await origins()).toEqual(before)
   }, 30_000)
 

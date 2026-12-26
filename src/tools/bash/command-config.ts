@@ -23,6 +23,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { shellBuiltins } from '@oh-my-pi/pi-natives'
+import { isCommandName } from '../../rpc/commands.ts'
 import { quoteShellArg } from './shell-quote.ts'
 
 /** How one command should resolve. */
@@ -162,7 +163,7 @@ export function buildCommandScript(settings: CommandSettings): string[] {
   const lines: string[] = []
   const builtins = new Set(shellBuiltins())
   for (const [name, override] of orderedEntries(settings)) {
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) continue
+    if (!isCommandName(name)) continue
     if (override.mode === 'system') {
       // `unset -f` first: a bundled fallback of that name is a function itself.
       // A name that is no builtin then finds its program by PATH as usual.

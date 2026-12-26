@@ -3,6 +3,14 @@
  * @module @xiaoso/dsh-tool-plus/rpc/commands
  */
 
+/**
+ * Whether a command of this name can be pointed elsewhere. The name goes into shell
+ * code as it stands, so it takes only what needs no quotes, plus the `[` builtin.
+ */
+export function isCommandName(name: string): boolean {
+  return /^(?:\[|[A-Za-z0-9_][A-Za-z0-9_.-]*)$/.test(name)
+}
+
 /** Endpoint that lists every command the shell can resolve right now. */
 export const COMMAND_LIST_ENDPOINT = 'command/list'
 

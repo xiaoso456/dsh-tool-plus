@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode, type Ref } from 'react'
-import { IconCopyOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCopyOutlineRegular, Tag, useClipboardCopy } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import {
   COMMAND_DEBUG_ENDPOINT,
@@ -64,22 +64,6 @@ function presetsFor(name: string): readonly DebugPreset[] {
   }
 }
 
-function copyText(text: string): void {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(text).catch(() => {})
-    return
-  }
-  if (typeof document === 'undefined') return
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  try { document.execCommand('copy') } catch { /* ignore */ }
-  document.body.removeChild(ta)
-}
-
 /** Where a command line is typed, and the buttons that run it. It grows with what is typed: Shift+Enter starts a new line. */
 function Prompt(props: {
   t: Translate
@@ -119,17 +103,7 @@ function Prompt(props: {
 /** What one run printed and how it ended; `title` tells two of them apart. */
 function OutputPane(props: { t: Translate; title?: string; result: CommandDebugRunResult }): ReactNode {
   const { t, title, result } = props
-  const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    setCopied(false)
-  }, [result])
-
-  const handleCopy = () => {
-    copyText(result.output)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1400)
-  }
+  const { copied, onCopy } = useClipboardCopy(result.output)
 
   return (
     <div className="tpc-pane">
@@ -139,7 +113,7 @@ function OutputPane(props: { t: Translate; title?: string; result: CommandDebugR
         <span className="tp-hint">{result.durationMs} ms</span>
         {result.timedOut ? <Tag tone="danger">{t('cmdDbgTimeout')}</Tag> : null}
         {result.truncated ? <Tag tone="warning">{t('cmdDbgTruncated')}</Tag> : null}
-        <button type="button" className="tpc-chip" data-plain="true" onClick={handleCopy}><IconCopyOutlineRegular size={14} />{t(copied ? 'cmdDbgCopied' : 'cmdDbgCopy')}</button>
+        <button type="button" className="tpc-chip" data-plain="true" onClick={onCopy}><IconCopyOutlineRegular size={14} />{t(copied ? 'cmdDbgCopied' : 'cmdDbgCopy')}</button>
       </div>
       <pre className="tp-code">{result.output.length > 0 ? result.output : t('cmdDbgEmptyOut')}</pre>
     </div>

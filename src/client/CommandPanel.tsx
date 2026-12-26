@@ -22,6 +22,7 @@ import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import {
   COMMAND_APPLY_ENDPOINT,
   COMMAND_LIST_ENDPOINT,
+  isCommandName,
   type CommandApplyValue,
   type CommandEntryValue,
   type CommandListValue,
@@ -456,7 +457,7 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
       setAddError(t('cmdAddRequired'))
       return
     }
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
+    if (!isCommandName(name)) {
       setAddError(t('cmdAddInvalidName'))
       return
     }
@@ -521,9 +522,14 @@ export function CommandPanel(props: { t: Translate; writable: boolean; onClose: 
         </div>
       ))}
       <div className="tpc-foot">
-        <span className="tp-hint">
-          {scanning ? t('cmdScanningShort') : catalog === null ? '' : fill(t('cmdScanMeta'), { count: catalog.counts.total, ms: catalog.scanMs })}
-        </span>
+        {/* Without a list the reason stands in its place; with one, it must not pass for a fresh one. */}
+        {!scanning && catalog !== null && loadError !== null
+          ? <span className="tpc-scanError" role="alert"><ClippedText className="tp-hint tp-problem" text={fill(t('cmdFailed'), { reason: loadError })} /></span>
+          : (
+            <span className="tp-hint">
+              {scanning ? t('cmdScanningShort') : catalog === null ? '' : fill(t('cmdScanMeta'), { count: catalog.counts.total, ms: catalog.scanMs })}
+            </span>
+          )}
         <RescanIcon t={t} scanning={scanning} onClick={() => { void scan(true) }} />
       </div>
     </div>

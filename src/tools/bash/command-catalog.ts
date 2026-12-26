@@ -25,11 +25,12 @@ import { quoteShellArg } from './shell-quote.ts'
 import { DEFAULT_INIT_FUNCTIONS, defaultInitScriptPath } from './init-script.ts'
 import { readPathPrograms, splitPathEntries } from './path-programs.ts'
 import { shellOptions } from './run.ts'
-import type {
-  CommandDebugPayload,
-  CommandDebugRunResult,
-  CommandDebugValue,
-  CommandEnvValue,
+import {
+  isCommandName,
+  type CommandDebugPayload,
+  type CommandDebugRunResult,
+  type CommandDebugValue,
+  type CommandEnvValue,
 } from '../../rpc/commands.ts'
 
 /** Where a command comes from without the user's choice; `custom` exists only because of one. */
@@ -242,7 +243,6 @@ export async function scanCommands(config: RuntimeConfig, force = false): Promis
   return catalog
 }
 
-const COMMAND_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
 const DEBUG_TIMEOUT_MS = 10_000
 const DEBUG_MAX_OUTPUT_BYTES = 64 * 1024
 
@@ -252,7 +252,7 @@ export async function debugCommand(config: RuntimeConfig, payload: CommandDebugP
     runInFreshShell(config, command, { timeoutMs: DEBUG_TIMEOUT_MS, maxOutput: DEBUG_MAX_OUTPUT_BYTES })
   const { script, compareWith } = payload
   if (compareWith === undefined) return { primary: await run(script) }
-  if (!COMMAND_NAME_RE.test(compareWith.name)) throw new Error('命令名不合法')
+  if (!isCommandName(compareWith.name)) throw new Error('命令名不合法')
   // A function comes before a builtin, so the line itself can stay as it was typed.
   const standIn = `${compareWith.name}() { ${quoteShellArg(compareWith.path)} "$@"; }`
   return { primary: await run(script), systemCompare: await run(`${standIn}\n${script}`) }

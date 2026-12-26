@@ -17,6 +17,7 @@ import {
   type CommandApplyPayload,
   type CommandApplyValue,
   type CommandBrowsePayload,
+  isCommandName,
   type CommandDebugPayload,
   type CommandListValue,
 } from '../../rpc/commands.ts'
@@ -29,7 +30,7 @@ import { asRecord, RpcBadRequest, type RpcEndpoints } from './endpoints.ts'
 function applyPayload(payload: unknown): CommandApplyPayload {
   const record = asRecord(payload) ?? {}
   const { name, mode } = record
-  if (typeof name !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) throw new RpcBadRequest('命令名无效')
+  if (typeof name !== 'string' || !isCommandName(name)) throw new RpcBadRequest('命令名无效')
   if (mode !== 'builtin' && mode !== 'system' && mode !== 'custom') throw new RpcBadRequest('来源无效')
   const path = typeof record.path === 'string' ? record.path : undefined
   if (mode === 'custom' && (path === undefined || path.trim().length === 0)) throw new RpcBadRequest('缺少程序路径')
