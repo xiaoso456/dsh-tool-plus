@@ -123,6 +123,23 @@ test('分组收起后，切走再回来还是收着', async ({ app, screen, brow
   await expectNoPageErrors(browser)
 })
 
+test('关掉初始化脚本，编辑它的那一行立刻收起，打开又回来', async ({ app, screen, browser }) => {
+  await openReady(app, screen, browser)
+  await openSettings(screen)
+  await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+  await screen.getByRole('tab', { name: zh.tabBash, exact: true }).tap()
+  const toggle = screen.getByRole('checkbox', zh.bashInitEnabled)
+  const editor = screen.getByText(zh.bashInitRowTitle, { exact: true })
+  await expect(editor).toBeVisible()
+  // 都没有保存：跟着开关走，不等宿主。
+  await toggle.uncheck()
+  await expect(editor).toBeHidden()
+  await toggle.check()
+  await expect(editor).toBeVisible()
+  await closeSettings(screen)
+  await expectNoPageErrors(browser)
+})
+
 test('点一下就能测出打开文件的速度', async ({ app, screen, browser }) => {
   await openReady(app, screen, browser)
   await openSettings(screen)

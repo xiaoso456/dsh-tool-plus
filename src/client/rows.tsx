@@ -85,10 +85,9 @@ export interface ActionControl {
  * height. The hint stays on one line and shows the rest on hover; "已覆盖 /
  * 恢复默认" sits beside the title, so nothing reflows when it appears. Where
  * hovering is no option (a touch screen, or a row reached with the keyboard)
- * the hint wraps instead. The separator stays on the row for the surfaces that
- * render rows directly (BashInitPanel); the settings section wraps rows in a
- * collapsing slot that owns its own separator, so the row border is dropped
- * there by the shared `:last-child` rule.
+ * the hint wraps instead. The settings section wraps rows in a collapsing slot
+ * that owns the separator, so the row border is dropped there by the shared
+ * `:last-child` rule.
  *
  * Sizes and colors follow the host's own settings pages: 14px titles, 12px
  * hints; the controls are in `controls.tsx`. Hints

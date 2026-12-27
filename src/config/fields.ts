@@ -123,7 +123,9 @@ export const TOOL_PLUS_GROUP_LABELS: Record<string, BashPlusLocaleKey> = {
   warmShell: 'groupWarmShell',
   output: 'groupOutput',
   truncation: 'groupTruncation',
-  behavior: 'groupBehavior',
+  bashDescription: 'groupBashDescription',
+  commandHandling: 'groupCommandHandling',
+  shellEnv: 'groupShellEnv',
   reading: 'groupReading',
   summary: 'groupSummary',
   fetch: 'groupFetch',
@@ -161,30 +163,32 @@ const FIELDS = [
     { titleKey: 'fileOpenAboutLimits', textKey: 'fileOpenAboutLimitsText' },
   ] },
 
-  // Bash: behavior
-  { name: 'bashDescriptionRequired', kind: 'boolean', default: false, labelKey: 'bashDescriptionRequired', hintKey: 'bashDescriptionRequiredHint', group: 'behavior', tool: 'bash' },
-  { name: 'bashDescriptionPrompt', kind: 'text', default: '', labelKey: 'bashDescriptionPrompt', hintKey: 'bashDescriptionPromptHint', group: 'behavior', tool: 'bash' },
-  { name: 'enableRunInBackground', kind: 'boolean', default: true, labelKey: 'enableRunInBackground', hintKey: 'enableRunInBackgroundHint', group: 'behavior', tool: 'bash' },
-  { name: 'minimizerEnabled', kind: 'boolean', default: true, labelKey: 'minimizerEnabled', hintKey: 'minimizerEnabledHint', group: 'behavior', tool: 'bash' },
-  { name: 'interceptorEnabled', kind: 'boolean', default: false, labelKey: 'interceptorEnabled', hintKey: 'interceptorEnabledHint', group: 'behavior', tool: 'bash' },
-  { name: 'nonInteractiveEnv', kind: 'boolean', default: true, labelKey: 'nonInteractiveEnv', hintKey: 'nonInteractiveEnvHint', group: 'behavior', tool: 'bash' },
-  { name: 'snapshotEnabled', kind: 'boolean', default: true, labelKey: 'snapshotEnabled', hintKey: 'snapshotEnabledHint', group: 'behavior', tool: 'bash' },
-  { name: 'bashInitEnabled', kind: 'boolean', default: true, labelKey: 'bashInitEnabled', hintKey: 'bashInitEnabledHint', group: 'behavior', tool: 'bash' },
-  { name: 'rmSafe', kind: 'boolean', default: true, labelKey: 'rmSafe', hintKey: 'rmSafeHint', group: 'behavior', tool: 'bash' },
-  { name: 'useShellCommandWrapper', kind: 'boolean', default: false, labelKey: 'useShellCommandWrapper', hintKey: 'useShellCommandWrapperHint', group: 'behavior', tool: 'bash' },
+  // Bash: the description of a command
+  { name: 'bashDescriptionRequired', kind: 'boolean', default: false, labelKey: 'bashDescriptionRequired', hintKey: 'bashDescriptionRequiredHint', group: 'bashDescription', tool: 'bash' },
+  { name: 'bashDescriptionPrompt', kind: 'text', default: '', labelKey: 'bashDescriptionPrompt', hintKey: 'bashDescriptionPromptHint', group: 'bashDescription', tool: 'bash' },
   // Bash: timing & backgrounding
+  { name: 'enableRunInBackground', kind: 'boolean', default: true, labelKey: 'enableRunInBackground', hintKey: 'enableRunInBackgroundHint', group: 'timing', tool: 'bash' },
   // Upstream waits 60s. Stay well below 120s: that is run_code's default limit, and a command still in the
   // foreground when it is reached is killed instead of moved to the background.
   { name: 'autoBackgroundMs', kind: 'number', default: 90_000, labelKey: 'autoBackgroundMs', hintKey: 'autoBackgroundMsHint', group: 'timing', tool: 'bash' },
   { name: 'defaultTimeoutMs', kind: 'number', default: 3_600_000, labelKey: 'defaultTimeoutMs', hintKey: 'defaultTimeoutMsHint', group: 'timing', tool: 'bash' },
   { name: 'maxTimeoutMs', kind: 'number', default: 0, labelKey: 'maxTimeoutMs', hintKey: 'maxTimeoutMsHint', group: 'timing', tool: 'bash' },
   { name: 'maxBackgroundJobs', kind: 'number', default: 15, labelKey: 'maxBackgroundJobs', hintKey: 'maxBackgroundJobsHint', group: 'timing', tool: 'bash' },
+  // Bash: commands treated differently from the rest
+  { name: 'interceptorEnabled', kind: 'boolean', default: false, labelKey: 'interceptorEnabled', hintKey: 'interceptorEnabledHint', group: 'commandHandling', tool: 'bash' },
+  { name: 'rmSafe', kind: 'boolean', default: true, labelKey: 'rmSafe', hintKey: 'rmSafeHint', group: 'commandHandling', tool: 'bash' },
+  // Bash: what a command finds in its shell. The settings page puts the editor of the init script below its switch.
+  { name: 'nonInteractiveEnv', kind: 'boolean', default: true, labelKey: 'nonInteractiveEnv', hintKey: 'nonInteractiveEnvHint', group: 'shellEnv', tool: 'bash' },
+  { name: 'snapshotEnabled', kind: 'boolean', default: true, labelKey: 'snapshotEnabled', hintKey: 'snapshotEnabledHint', group: 'shellEnv', tool: 'bash' },
+  { name: 'bashInitEnabled', kind: 'boolean', default: true, labelKey: 'bashInitEnabled', hintKey: 'bashInitEnabledHint', group: 'shellEnv', tool: 'bash' },
+  { name: 'useShellCommandWrapper', kind: 'boolean', default: false, labelKey: 'useShellCommandWrapper', hintKey: 'useShellCommandWrapperHint', group: 'shellEnv', tool: 'bash' },
   // Bash: per-job shell warm pool, in its own group. The switch precedes its
   // gated fields.
   { name: 'warmShellEnabled', kind: 'boolean', default: true, labelKey: 'warmShellEnabled', hintKey: 'warmShellEnabledHint', group: 'warmShell', tool: 'bash' },
   { name: 'warmShellCount', kind: 'number', default: 2, labelKey: 'warmShellCount', hintKey: 'warmShellCountHint', group: 'warmShell', tool: 'bash', visibility: { requiresEnabled: 'warmShellEnabled' } },
   { name: 'warmShellTtlMs', kind: 'number', default: 300_000, labelKey: 'warmShellTtlMs', hintKey: 'warmShellTtlMsHint', group: 'warmShell', tool: 'bash', visibility: { requiresEnabled: 'warmShellEnabled' } },
   // Bash (output)
+  { name: 'minimizerEnabled', kind: 'boolean', default: true, labelKey: 'minimizerEnabled', hintKey: 'minimizerEnabledHint', group: 'output', tool: 'bash' },
   { name: 'outputMaxBytes', kind: 'number', default: 51_200, labelKey: 'outputMaxBytes', hintKey: 'outputMaxBytesHint', group: 'output', tool: 'bash' },
   { name: 'outputSinkTailBytes', kind: 'number', default: 51_200, labelKey: 'outputSinkTailBytes', hintKey: 'outputSinkTailBytesHint', group: 'output', tool: 'bash' },
   { name: 'outputSinkHeadBytes', kind: 'number', default: 20_480, labelKey: 'outputSinkHeadBytes', hintKey: 'outputSinkHeadBytesHint', group: 'output', tool: 'bash' },

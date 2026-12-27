@@ -1,9 +1,9 @@
 /**
  * Bash init-script row + editor dialog (issue #5).
  *
- * The row lives in the Bash tab and reports which content a shell would
- * source right now (built-in default vs. the user's copy). The dialog edits
- * that copy, offers 恢复默认, and 试运行 spawns a real shell that sources the
+ * The row stands below the switch of the feature and shows only while that is
+ * on. It reports which content a shell would source right now (built-in default
+ * vs. the user's copy). The dialog edits that copy, offers 恢复默认, and 试运行 spawns a real shell that sources the
  * draft so PATH and bash resolution are visible before saving.
  *
  * 三条退出路径（Esc、遮罩、取消）统一走 `requestClose`：有未保存草稿时先问，
@@ -27,8 +27,7 @@ import { TOOL_PLUS_RPC_CHANNEL } from '../rpc/channel.ts'
 import { createWebConnectionRpc } from './web-connection-rpc.ts'
 import { ConfirmSwap, ControlButton, type Question } from './controls.tsx'
 import { useStylesheet } from './dom.ts'
-import { SettingsGroup } from './group.tsx'
-import { RowText, ToggleRow, type ToggleControl } from './rows.tsx'
+import { RowText } from './rows.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
 
 const CSS = `
@@ -51,19 +50,13 @@ async function callRpc<T>(endpoint: string, payload: unknown): Promise<RpcResult
   return { ok: true, value: result.value as T }
 }
 
-/**
- * One group in the Bash tab: the feature's own switch and script path, the
- * effective-script row, and the editor dialog.
- */
-export function BashInitPanel(props: {
+/** The effective-script row and the editor dialog. */
+export function BashInitRow(props: {
   t: (key: BashPlusLocaleKey) => string
-  disabled: boolean
-  /** Enable switch, rendered here instead of the generic 行为 group. */
-  enable?: ToggleControl
-  onToggle: (field: string, checked: boolean) => void
-  onResetField: (field: string) => void
+  /** Told whether the script could not be read or failed the last time it ran. */
+  onProblem: (problem: boolean) => void
 }): ReactNode {
-  const { t, disabled, enable, onToggle, onResetField } = props
+  const { t, onProblem } = props
   const [status, setStatus] = useState<BashInitStatusValue | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -92,6 +85,9 @@ export function BashInitPanel(props: {
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  const problem = loadError !== null || status?.lastError !== undefined
+  useEffect(() => { onProblem(problem) }, [onProblem, problem])
 
   const savedContent = status?.content ?? ''
   // The only definition of "unsaved": the draft no longer matches the bytes a
@@ -196,24 +192,9 @@ export function BashInitPanel(props: {
   const statusText = ((): string => {
     if (loadError !== null) return loadError
     if (status === null) return t('bashInitLoading')
-    if (!status.enabled) return t('bashInitStatusDisabled')
     const label = status.source === 'user' ? t('bashInitStatusUser') : t('bashInitStatusDefault')
     return label + ' · ' + status.path
   })()
-
-  const row = (
-    <SettingsGroup id="bashInit" title={t('bashInitGroup')} attention={loadError !== null || status?.lastError !== undefined}>
-      {enable !== undefined
-        ? <ToggleRow t={t} control={enable} disabled={disabled} onToggle={onToggle} onReset={onResetField} />
-        : null}
-      <div className="tp-row">
-        <RowText hint={statusText} problem={loadError !== null || status?.lastError !== undefined}>
-          <span className="tp-rowTitle">{t('bashInitRowTitle')}</span>
-        </RowText>
-        <ControlButton onClick={openDialog} disabled={status === null && loadError === null}>{t('bashInitEdit')}</ControlButton>
-      </div>
-    </SettingsGroup>
-  )
 
   const question: Question | null = closeConfirm
     ? { text: t('cmdCloseHint'), yes: t('cmdCloseDiscard'), no: t('cmdCloseKeep'), onYes: closeDialog, onNo: () => setCloseConfirm(false) }
@@ -229,7 +210,12 @@ export function BashInitPanel(props: {
 
   return (
     <>
-      {row}
+      <div className="tp-row">
+        <RowText hint={statusText} problem={problem}>
+          <span className="tp-rowTitle">{t('bashInitRowTitle')}</span>
+        </RowText>
+        <ControlButton onClick={openDialog} disabled={status === null && loadError === null}>{t('bashInitEdit')}</ControlButton>
+      </div>
       <Modal
         open={open}
         onClose={requestClose}

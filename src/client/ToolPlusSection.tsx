@@ -28,7 +28,7 @@
  * @module @xiaoso/dsh-tool-plus/client
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { IconWarningOutlineRegular, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -62,7 +62,7 @@ import { useNativeStatus, type NativeStatus } from './use-native-status.ts'
 import { PresetPanel } from './PresetPanel.tsx'
 import { presetFailureText } from './preset-panel.ts'
 import { usePresets, type PresetsForm } from './use-presets.ts'
-import { BashInitPanel } from './BashInitPanel.tsx'
+import { BashInitRow } from './BashInitRow.tsx'
 import { CommandPanel } from './CommandPanel.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
 
@@ -163,13 +163,6 @@ const TOOL_TABS = TOOL_PLUS_TABS
 
 /** All fields the page edits (one shared form). */
 const ALL_FIELDS = TOOL_PLUS_FIELDS
-
-/**
- * Fields rendered by {@link BashInitPanel} itself, inside the feature's own
- * group: the enable switch only makes sense next to the script row, not in the
- * generic 行为 group with unrelated settings.
- */
-const BASH_INIT_FIELDS = new Set(['bashInitEnabled'])
 
 /** Floor for the pinned page height, so an unusually short pane never collapses the panel. */
 const MIN_PAGE_HEIGHT = 240
@@ -361,6 +354,8 @@ function ToolTabPanel(props: {
   // edit made mid-save would otherwise race the write it is not part of.
   const disabled = !writable || form.shell.saving || presets.busy
   const commandsView = tab.id === 'bash' && bashSubtab === 'commands'
+  const initScriptOn = controlValue(form, 'bashInitEnabled') === true
+  const [initScriptProblem, setInitScriptProblem] = useState(false)
   if (tab.fields.length === 0) {
     return (
       <div className="tps-empty">
@@ -374,10 +369,8 @@ function ToolTabPanel(props: {
   // they render collapsed rather than disappear.
   const candidates = TOOL_PLUS_FIELDS.filter(
     field => owned.has(field.name)
-      && !(tab.id === 'bash' && BASH_INIT_FIELDS.has(field.name))
       && (tab.id !== 'bash' || bashSubtabOf(field) === bashSubtab),
   )
-  const bashInit = form.controls.get('bashInitEnabled')
 
   // Group fields by their group id, preserving table order inside each group —
   // master toggles (e.g. readSummarizeEnabled) render above the options they
@@ -428,8 +421,9 @@ function ToolTabPanel(props: {
             id={group.group}
             title={t(TOOL_PLUS_GROUP_LABELS[group.group] ?? 'title')}
             startsFolded={FOLDED_GROUPS.has(group.group)}
-            // A value that keeps the page from being saved.
-            attention={controls.some(control => control.kind === 'number' && control.invalid)}
+            // A value that keeps the page from being saved, or an init script that does not work.
+            attention={controls.some(control => control.kind === 'number' && control.invalid)
+              || (initScriptOn && initScriptProblem && group.fields.some(field => field.name === 'bashInitEnabled'))}
             note={changed === 0 ? undefined : t('groupChanged').replace('{count}', String(changed))}
           >
             {group.fields.map(field => {
@@ -451,25 +445,18 @@ function ToolTabPanel(props: {
               const control = form.controls.get(field.name)
               if (control === undefined) return null
               return (
-                <RowSlot key={field.name} open={isFieldVisible(field, form)} last={lastOpen === field.name}>
-                  <FieldRow t={t} control={control} form={form} language={language} disabled={disabled} openSelect={openSelect} onOpenChange={onOpenChange} onNotice={onNotice} />
-                </RowSlot>
+                <Fragment key={field.name}>
+                  <RowSlot open={isFieldVisible(field, form)} last={lastOpen === field.name}>
+                    <FieldRow t={t} control={control} form={form} language={language} disabled={disabled} openSelect={openSelect} onOpenChange={onOpenChange} onNotice={onNotice} />
+                  </RowSlot>
+                  {/* The script itself is a file, not a setting. */}
+                  {field.name === 'bashInitEnabled' ? <RowSlot open={initScriptOn} last={false}><BashInitRow t={t} onProblem={setInitScriptProblem} /></RowSlot> : null}
+                </Fragment>
               )
             })}
           </SettingsGroup>
         )
       })}
-      {tab.id === 'bash' && bashSubtab === 'behavior'
-        ? (
-          <BashInitPanel
-            t={t}
-            disabled={disabled}
-            enable={bashInit?.kind === 'boolean' ? bashInit : undefined}
-            onToggle={form.edit}
-            onResetField={form.resetField}
-          />
-        )
-        : null}
       {tab.id === 'web' ? <NativeStatusPanel t={t} status={nativeStatus} onNotice={onNotice} /> : null}
       {/* 预设没有设置键，不在字段表里；它的开关由页面级的 usePresets 暂存，和表单一起保存。 */}
       {tab.id === 'web' ? <PresetPanel t={t} form={presets} disabled={disabled} onNotice={onNotice} /> : null}
