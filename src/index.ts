@@ -35,6 +35,7 @@ import { ensureCommandsInstalled } from './tools/bash/dsh-cmds-install.ts'
 import { sweepStaleSnapshots } from './tools/bash/shell-snapshot.ts'
 import { sweepStaleSpillFiles } from './tools/bash/spill.ts'
 import { runtimeLogger, setRuntimeLogger } from './tools/shared/logger.ts'
+import { installCommandOrder } from './tools/bridge/command-order.ts'
 import { installPendingGate } from './tools/bridge/pending-gate.ts'
 import { registerEdit } from './tools/edit/adapter/index.ts'
 import { registerGlob } from './tools/glob/adapter/index.ts'
@@ -122,6 +123,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
 
   installBashLifecycle(ctx)
+  installCommandOrder(ctx)
 
   // Static file tools (description/schema do not vary with hot config).
   registerWrite(ctx, () => cfg)

@@ -34,6 +34,7 @@ import { CallNotify } from '../notify.ts'
 import { isBackgroundStart, parseExitStatus, renderBackgroundStart, renderBashResult } from '../render.ts'
 import { runBash } from '../run.ts'
 import { openRunningCall, type RunningCall } from '../running-calls.ts'
+import { SessionDirectory } from '../session-directory.ts'
 import { cleanupSnapshots } from '../shell-snapshot.ts'
 import { foregroundWindowMs, resolveDeadline, timeoutDetails } from '../timeout-meta.ts'
 import type { BashBackgroundOutput, BashForegroundOutput, BashToolArgs } from '../types.ts'
@@ -49,16 +50,15 @@ function abortError(): HarnessError {
   return error
 }
 
-interface SessionState { cwd: string }
-const sessionStates = new Map<string, SessionState>()
+const sessionDirectories = new Map<string, SessionDirectory>()
 
-function sessionStateFor(sessionId: string, headerCwd: string | undefined): SessionState {
-  let state = sessionStates.get(sessionId)
-  if (state === undefined) {
-    state = { cwd: headerCwd ?? process.cwd() }
-    sessionStates.set(sessionId, state)
+function sessionDirectoryFor(sessionId: string, headerCwd: string | undefined): SessionDirectory {
+  let directory = sessionDirectories.get(sessionId)
+  if (directory === undefined) {
+    directory = new SessionDirectory(headerCwd ?? process.cwd())
+    sessionDirectories.set(sessionId, directory)
   }
-  return state
+  return directory
 }
 
 function validateBashArgs(args: BashToolArgs): void {
@@ -118,13 +118,13 @@ export function installBashLifecycle(ctx: Context): void {
     () => () => {
       closeSessionShells('')
       cleanupSnapshots()
-      sessionStates.clear()
+      sessionDirectories.clear()
     },
     'bash-plus shell teardown',
   )
   ctx.on('agent/disposed', ({ agent }) => {
     closeSessionShells(agent.session.id)
-    sessionStates.delete(agent.session.id)
+    sessionDirectories.delete(agent.session.id)
   })
 }
 
@@ -170,7 +170,8 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       const liveCfg = getConfig()
       validateBashArgs(args)
       const sessionId = exec.agent?.session.id ?? ANONYMOUS_SESSION
-      const state = sessionStateFor(sessionId, exec.agent?.session.header.cwd)
+      const directory = sessionDirectoryFor(sessionId, exec.agent?.session.header.cwd)
+      const endedIn = directory.enter()
       let command = args.command
       let requestedCwd = args.cwd
       if (requestedCwd === undefined) {
@@ -181,7 +182,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         }
       }
 
-      const baseCwd = normalizeWindowsUnixTmpPath(state.cwd)
+      const baseCwd = normalizeWindowsUnixTmpPath(directory.current)
       const commandCwd = requestedCwd === undefined ? baseCwd : resolveToCwd(requestedCwd, baseCwd)
       const cwdLabel = requestedCwd === undefined ? 'Session working directory' : 'Working directory'
       let cwdStat: fs.Stats
@@ -266,7 +267,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
 
       /** What every call that ran to its end does last, however it was run. */
       const finish = (value: BashForegroundOutput, call: RunningCall): BashForegroundOutput => {
-        if (value.workingDir !== undefined) state.cwd = value.workingDir
+        if (value.workingDir !== undefined) endedIn(value.workingDir, requestedCwd !== undefined)
         return value.aborted && call.asked === 'stop' ? { ...value, stoppedByUser: true } : value
       }
 
@@ -350,6 +351,8 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
 
       return runForeground()
     },
+    // Commands that overlap get a copy of the shell each; what looks at files waits (`bridge/command-order.ts`).
+    isConcurrencySafe: () => true,
     presentCall: presentBashCall,
     presentResult: presentBashResult,
   }))

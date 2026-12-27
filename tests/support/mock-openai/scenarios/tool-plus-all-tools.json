@@ -615,6 +615,64 @@
       },
       "reasoning": "程序跑完了。",
       "text": "MOCK_E2E_PTCCONTROLS_FINAL"
+    },
+    {
+      "name": "together-01-run",
+      "match": {
+        "requestIndex": 0,
+        "firstUserMessageContains": "E2E-TOGETHER"
+      },
+      "reasoning": "两条命令互相等对方，中间读第一条才写出来的文件。",
+      "toolCalls": [
+        {
+          "id": "call_together_one",
+          "name": "bash",
+          "arguments": "{\"command\": \"touch <scratch>/together-one; for i in $(seq 100); do [ -e <scratch>/together-two ] && echo MOCK_ONE_MET && break; sleep 0.05; done; sleep 1; echo MOCK_MADE_LATE > <scratch>/together.txt\", \"description\": \"同一步的第一条\"}"
+        },
+        {
+          "id": "call_together_read",
+          "name": "read",
+          "arguments": "{\"path\": \"<scratch>/together.txt\"}"
+        },
+        {
+          "id": "call_together_two",
+          "name": "bash",
+          "arguments": "{\"command\": \"touch <scratch>/together-two; for i in $(seq 100); do [ -e <scratch>/together-one ] && echo MOCK_TWO_MET && break; sleep 0.05; done\", \"description\": \"同一步的第二条\"}"
+        }
+      ]
+    },
+    {
+      "name": "together-02-final",
+      "match": {
+        "requestIndex": 1,
+        "firstUserMessageContains": "E2E-TOGETHER"
+      },
+      "reasoning": "都回来了。",
+      "text": "MOCK_E2E_TOGETHER_FINAL"
+    },
+    {
+      "name": "ptctogether-01-run",
+      "match": {
+        "requestIndex": 0,
+        "firstUserMessageContains": "E2E-PTCTOGETHER"
+      },
+      "reasoning": "同样三个调用，放进程序里一起发。",
+      "toolCalls": [
+        {
+          "id": "call_ptctogether_01_run",
+          "name": "run_code",
+          "arguments": "{\"code\": \"const [one, made, two] = await Promise.all([\\n  tools.bash({ command: 'touch <scratch>/ptctogether-one; for i in $(seq 100); do [ -e <scratch>/ptctogether-two ] && echo MOCK_ONE_MET && break; sleep 0.05; done; sleep 1; echo MOCK_MADE_LATE > <scratch>/ptctogether.txt', description: '程序里同时跑的第一条' }),\\n  tools.read({ path: '<scratch>/ptctogether.txt' }),\\n  tools.bash({ command: 'touch <scratch>/ptctogether-two; for i in $(seq 100); do [ -e <scratch>/ptctogether-one ] && echo MOCK_TWO_MET && break; sleep 0.05; done', description: '程序里同时跑的第二条' }),\\n])\\ninspect('PTC_TOGETHER', one.output.text, two.output.text, JSON.stringify(made))\", \"description\": \"在一段程序里同时发三个调用\"}"
+        }
+      ]
+    },
+    {
+      "name": "ptctogether-02-final",
+      "match": {
+        "requestIndex": 1,
+        "firstUserMessageContains": "E2E-PTCTOGETHER"
+      },
+      "reasoning": "程序跑完了。",
+      "text": "MOCK_E2E_PTCTOGETHER_FINAL"
     }
   ],
   "fallback": {
