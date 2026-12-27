@@ -54,6 +54,7 @@ test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({
   await screen.getByRole('button', { name: zh.nativeComponents, exact: true }).tap()
   await expect(screen.getByTestId('component-engine')).toContainText(zh.componentLoaded.replace('{version}', ''))
   await expect(screen.getByTestId('component-bundled-commands')).toContainText(zh.bundledCommands)
+  await expect(screen.getByTestId('component-bundled-commands')).toContainText(zh.componentLoaded.replace('{version}', ''))
   await expect(screen.getByTestId('component-hidden-console')).toContainText(zh.hiddenConsole)
   // 结果多半和上次一样，所以点了要另外说一声。
   await screen.getByRole('button', { name: zh.nativeComponentsRefresh, exact: true }).tap()

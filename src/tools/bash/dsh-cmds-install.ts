@@ -1,97 +1,93 @@
 /**
  * Putting the bundled commands (`dsh-cmds.ts`) where every program finds them:
- * one directory of the plugin, last on a shell's `$PATH`. Being last is the
- * whole rule of precedence, so whatever the user has installed answers first,
- * and scripts, `xargs` or `find -exec` get the commands as well, which a shell
- * function never reaches.
+ * one directory, last on a shell's `$PATH`. Being last is the whole rule of
+ * precedence, so whatever the user has installed answers first, and scripts,
+ * `xargs` or `find -exec` get the commands as well, which a shell function
+ * never reaches.
  *
- * The directory holds the program once per command name, as hard links to one
- * file: the program tells by its own name which command it is.
+ * The directory holds one hard link to the program per command name: the
+ * program tells by its own name which command it is. A package cannot ship hard
+ * links, so they are made here; and they are made inside the package, so every
+ * installation of the plugin has its own, and they go when the package goes.
  * @module @xiaoso/dsh-tool-plus/bash/dsh-cmds-install
  */
 
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { promisify } from 'node:util'
 import type { BundledCommandsStatusValue } from '../../rpc/runtime-status.ts'
 import { runtimeLogger } from '../shared/logger.ts'
-import { stateDir } from './command-config.ts'
 import { DSH_CMDS_COMMANDS, resolveDshCmdsBinary, shippedDshCmds } from './dsh-cmds.ts'
 import { quoteShellArg } from './shell-quote.ts'
 
 const windows = process.platform === 'win32'
 
-/** The one directory, whatever the version: an update replaces the files in it. */
-export function bundledCommandsDir(): string {
-  return path.join(stateDir(), 'bin')
+/** Where the commands of `program` are. */
+export function commandsDirOf(program: string): string {
+  return path.join(path.dirname(program), 'commands')
 }
 
 function commandFile(dir: string, name: string): string {
   return path.join(dir, windows ? `${name}.exe` : name)
 }
 
-async function isSameProgram(file: string, program: string): Promise<boolean> {
+/** Whether `file` is a link to `program`, or a copy no older than it. */
+async function isCurrent(file: string, program: string): Promise<boolean> {
   try {
-    const [a, b] = await Promise.all([fs.promises.stat(file, { bigint: true }), fs.promises.stat(program, { bigint: true })])
-    if (a.ino === b.ino && a.dev === b.dev) return true
-    if (a.size !== b.size) return false
-    const [left, right] = await Promise.all([fs.promises.readFile(file), fs.promises.readFile(program)])
-    return left.equals(right)
+    const [a, b] = await Promise.all([file, program].map(each => fs.promises.stat(each, { bigint: true }))) as [fs.BigIntStats, fs.BigIntStats]
+    return (a.ino === b.ino && a.dev === b.dev) || (a.size === b.size && a.mtimeMs >= b.mtimeMs)
   } catch {
     return false
   }
 }
 
-/**
- * Put a file in place in one step, because another DSH may be doing the same or
- * running the old one. Where a running program cannot be replaced, the old one
- * stays until the next start.
- */
-async function replaceFile(file: string, create: (target: string) => Promise<void>): Promise<void> {
+/** Link `file` to `program`, in one step: another DSH may be doing the same, or running the old one. */
+async function link(program: string, file: string): Promise<void> {
   const fresh = path.join(path.dirname(file), `.${randomUUID()}.tmp`)
   try {
-    await create(fresh)
+    // Some file systems have no hard links.
+    await fs.promises.link(program, fresh).catch(() => fs.promises.copyFile(program, fresh))
     await fs.promises.rename(fresh, file)
   } catch (error) {
     await fs.promises.rm(fresh, { force: true })
-    if (!fs.existsSync(file)) throw error
-    runtimeLogger().warn('bundled command not updated', { file, error: String(error) })
+    if (!await isCurrent(file, program)) throw error
   }
 }
 
-/** Fill `dir` with `program` under each command name; files that are right already are left alone. */
-export async function installCommands(program: string, dir: string): Promise<void> {
+/** Make every command of `program` available in its directory; those that are there already are left alone. */
+export async function installCommands(program: string): Promise<string> {
+  const dir = commandsDirOf(program)
   await fs.promises.mkdir(dir, { recursive: true })
-  const [first, ...others] = DSH_CMDS_COMMANDS.map(name => commandFile(dir, name))
-  const copy = async (target: string): Promise<void> => {
-    await fs.promises.copyFile(program, target)
-    await fs.promises.chmod(target, 0o755)
-  }
-  if (!await isSameProgram(first!, program)) await replaceFile(first!, copy)
-  await Promise.all(others.map(async (file) => {
-    if (await isSameProgram(file, first!)) return
-    // Some file systems have no hard links.
-    await replaceFile(file, target => fs.promises.link(first!, target).catch(() => copy(target)))
+  await Promise.all(DSH_CMDS_COMMANDS.map(async (name) => {
+    const file = commandFile(dir, name)
+    if (!await isCurrent(file, program)) await link(program, file)
   }))
+  return dir
 }
 
-/** One installation per process and place, begun when the plugin starts. */
+/** The last installation of each program; what new shells go by. */
 const installations = new Map<string, Promise<string | undefined>>()
 
-/** @returns the filled directory, or undefined when there is no program for this system or it cannot be written. */
+function install(program: string): Promise<string | undefined> {
+  const installation = installCommands(program).catch((error: unknown) => {
+    runtimeLogger().warn('bundled commands not installed', { dir: commandsDirOf(program), error: String(error) })
+    return undefined
+  })
+  installations.set(program, installation)
+  return installation
+}
+
+/**
+ * Install the commands, once per process: the plugin does so when it starts, and
+ * a shell that comes earlier waits for it.
+ * @returns their directory, or undefined when there is no program for this system or the directory cannot be written.
+ */
 export function ensureCommandsInstalled(): Promise<string | undefined> {
   const program = resolveDshCmdsBinary()
   if (program === undefined) return Promise.resolve(undefined)
-  const dir = bundledCommandsDir()
-  const key = JSON.stringify([program, dir])
-  const known = installations.get(key)
-  if (known !== undefined) return known
-  const installation = installCommands(program, dir).then(() => dir, (error: unknown) => {
-    runtimeLogger().warn('bundled commands not installed', { dir, error: String(error) })
-    return undefined
-  })
-  installations.set(key, installation)
-  return installation
+  return installations.get(program) ?? install(program)
 }
 
 /**
@@ -116,33 +112,33 @@ export function commandsPathSnippet(dir: string, platform: NodeJS.Platform = pro
   ].join('\n')
 }
 
-/** Decide the status from what shells use and what is installed. */
-export function bundledCommandsStatusFromFacts(facts: {
-  /** The program behind the commands, undefined when none was found. */
-  inUse: string | undefined
-  /** Whether every command is in its place. */
-  installed: boolean
-  /** The package's program for this system, undefined when it is not there. */
-  shipped: string | undefined
-  /** Installed version of the package, undefined when it is not installed. */
-  version: string | undefined
-}): BundledCommandsStatusValue {
-  const { inUse, installed, shipped, version } = facts
-  if (inUse !== undefined) {
-    if (!installed) return { status: 'failed', reason: 'not-installed' }
-    return { status: 'active', version: inUse === shipped && version !== undefined ? version : 'local' }
+const PROBE_TIMEOUT_MS = 10_000
+
+/** Whether the commands in `dir` start. They are one program, so one of them speaks for all. */
+async function commandsRun(dir: string): Promise<boolean> {
+  try {
+    await promisify(execFile)(commandFile(dir, 'rev'), ['--version'], { timeout: PROBE_TIMEOUT_MS, windowsHide: true })
+    return true
+  } catch (error) {
+    runtimeLogger().warn('bundled commands do not run', { dir, error: String(error) })
+    return false
   }
-  if (version === undefined) return { status: 'failed', reason: 'package-missing' }
-  return { status: 'failed', reason: shipped === undefined ? 'binary-missing' : 'not-loaded' }
 }
 
-/** What shells of this process get. */
-export async function bundledCommandsStatus(): Promise<BundledCommandsStatusValue> {
-  const dir = await ensureCommandsInstalled()
-  return bundledCommandsStatusFromFacts({
-    inUse: resolveDshCmdsBinary(),
-    // Looked at each time: antivirus software may have removed them since.
-    installed: dir !== undefined && DSH_CMDS_COMMANDS.every(name => fs.existsSync(commandFile(dir, name))),
-    ...shippedDshCmds(),
-  })
+/**
+ * Whether shells have the commands, tried out. Checking puts back what is
+ * missing, so it is also how the user repairs them; new shells then have them.
+ */
+export async function bundledCommandsStatus(
+  { program, shipped, version } = { program: resolveDshCmdsBinary(), ...shippedDshCmds() },
+): Promise<BundledCommandsStatusValue> {
+  if (program === undefined) {
+    if (version === undefined) return { status: 'failed', reason: 'package-missing' }
+    return { status: 'failed', reason: shipped === undefined ? 'binary-missing' : 'not-loaded' }
+  }
+  if (!fs.existsSync(program)) return { status: 'failed', reason: 'binary-missing' }
+  const dir = await install(program)
+  if (dir === undefined) return { status: 'failed', reason: 'not-installed' }
+  if (!await commandsRun(dir)) return { status: 'failed', reason: 'not-runnable' }
+  return { status: 'active', version: program === shipped && version !== undefined ? version : 'local' }
 }

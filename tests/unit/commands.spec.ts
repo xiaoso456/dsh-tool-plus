@@ -11,9 +11,8 @@ import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-execu
 import { buildCatalog, debugCommand, inspectShellEnv, scanCommands } from '../../src/tools/bash/command-catalog.ts'
 import { buildCommandScript, parseCommandSettings, writeCommandSettings, type CommandOverride } from '../../src/tools/bash/command-config.ts'
 import { DSH_CMDS_COMMANDS, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
-import { bundledCommandsDir, bundledCommandsStatus, bundledCommandsStatusFromFacts, commandsPathSnippet, installCommands } from '../../src/tools/bash/dsh-cmds-install.ts'
+import { bundledCommandsStatus, commandsDirOf, commandsPathSnippet, installCommands } from '../../src/tools/bash/dsh-cmds-install.ts'
 import { readPathPrograms, splitPathEntries } from '../../src/tools/bash/path-programs.ts'
-import { mountPlugin } from '../support/plugin-host.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
 
 const windows = process.platform === 'win32'
@@ -208,55 +207,101 @@ describe('the bundled commands', () => {
     expect(at(`${file}-missing`)).toBeUndefined()
   })
 
-  it.each([
-    ['the program of the package', { inUse: '/pkg/dsh-cmds', installed: true, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'active', version: '0.1.1' }],
-    ['another program than the one of the package', { inUse: '/mine/dsh-cmds', installed: true, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'active', version: 'local' }],
-    ['a package that was never installed', { inUse: undefined, installed: false, shipped: undefined, version: undefined }, { status: 'failed', reason: 'package-missing' }],
-    ['a package without a program for this system', { inUse: undefined, installed: false, shipped: undefined, version: '0.1.1' }, { status: 'failed', reason: 'binary-missing' }],
-    ['a package installed after the first shell', { inUse: undefined, installed: false, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'failed', reason: 'not-loaded' }],
-    ['commands that could not be put in place', { inUse: '/pkg/dsh-cmds', installed: false, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'failed', reason: 'not-installed' }],
-  ])('the settings page on %s', (_case, facts, status) => {
-    const actual = bundledCommandsStatusFromFacts(facts)
-    expect(actual).toEqual(status)
-    for (const locale of [zh, en]) {
-      expect(bundledCommandsView(key => locale[key], actual).problem !== undefined).toBe(status.status === 'failed')
-    }
-  })
+  const fileOf = (program: string, name: string) => path.join(commandsDirOf(program), windows ? `${name}.exe` : name)
+  /** A place of its own for the real program, or for `content`. */
+  const placed = (content: string | Uint8Array = fs.readFileSync(resolveDshCmdsBinary()!)): string => {
+    const program = path.join(tempDir({ 'bin/dsh-cmds.exe': content }), 'bin/dsh-cmds.exe')
+    fs.chmodSync(program, 0o755)
+    return program
+  }
 
-  it('are reported as working where they are', async () => {
-    expect((await bundledCommandsStatus()).status).toBe(resolveDshCmdsBinary() === undefined ? 'failed' : 'active')
+  describe('the settings page', () => {
+    const check = async (facts: Parameters<typeof bundledCommandsStatus>[0]) => {
+      const status = await bundledCommandsStatus(facts)
+      for (const locale of [zh, en]) {
+        expect(bundledCommandsView(key => locale[key], status).problem !== undefined).toBe(status.status === 'failed')
+      }
+      return status
+    }
+
+    it('says what is missing', async () => {
+      const [shipped, version] = ['/pkg/dsh-cmds', '0.1.1']
+      expect(await check({ program: undefined, shipped: undefined, version: undefined })).toEqual({ status: 'failed', reason: 'package-missing' })
+      expect(await check({ program: undefined, shipped: undefined, version })).toEqual({ status: 'failed', reason: 'binary-missing' })
+      expect(await check({ program: undefined, shipped, version })).toEqual({ status: 'failed', reason: 'not-loaded' })
+      // Found when the first shell needed it, and removed since.
+      expect(await check({ program: '/gone/dsh-cmds', shipped: undefined, version })).toEqual({ status: 'failed', reason: 'binary-missing' })
+    })
+
+    it('says when the commands cannot be put in place, or do not run', async () => {
+      const blocked = placed('')
+      fs.writeFileSync(commandsDirOf(blocked), 'a file where the directory should be')
+      expect(await check({ program: blocked, shipped: blocked, version: '1' })).toEqual({ status: 'failed', reason: 'not-installed' })
+      const broken = placed('not a program')
+      expect(await check({ program: broken, shipped: broken, version: '1' })).toEqual({ status: 'failed', reason: 'not-runnable' })
+    })
+
+    it.skipIf(resolveDshCmdsBinary() === undefined)('names the version once they run, and puts back what is gone', async () => {
+      const program = placed()
+      expect(await check({ program, shipped: program, version: '1.2.3' })).toEqual({ status: 'active', version: '1.2.3' })
+      expect(await check({ program, shipped: '/another/dsh-cmds', version: '1.2.3' })).toEqual({ status: 'active', version: 'local' })
+      for (const name of ['rev', 'zip']) fs.rmSync(fileOf(program, name))
+      expect(await check({ program, shipped: program, version: '1.2.3' })).toEqual({ status: 'active', version: '1.2.3' })
+      expect(DSH_CMDS_COMMANDS.filter(name => !fs.existsSync(fileOf(program, name)))).toEqual([])
+    })
   })
 
   describe('as files', () => {
-    const fileOf = (dir: string, name: string) => path.join(dir, windows ? `${name}.exe` : name)
-
-    it('are there under every name, replaced when the program changes, and left alone otherwise', async () => {
-      const from = tempDir({ old: 'program 1', new: 'program 2' })
-      const dir = path.join(tempDir(), 'deep/bin')
-      const contents = () => new Set(DSH_CMDS_COMMANDS.map(name => fs.readFileSync(fileOf(dir, name), 'utf8')))
+    it('are there under every name, follow the program when it changes, and are left alone otherwise', async () => {
+      const program = placed('program 1')
+      const contents = () => new Set(DSH_CMDS_COMMANDS.map(name => fs.readFileSync(fileOf(program, name), 'utf8')))
       // Two DSH may start at the same time.
-      await Promise.all([1, 2, 3].map(() => installCommands(path.join(from, 'old'), dir)))
+      await Promise.all([1, 2, 3].map(() => installCommands(program)))
       expect(contents()).toEqual(new Set(['program 1']))
-      const before = fs.statSync(fileOf(dir, 'zip'), { bigint: true }).ino
-      await installCommands(path.join(from, 'old'), dir)
-      expect(fs.statSync(fileOf(dir, 'zip'), { bigint: true }).ino).toBe(before)
-      fs.rmSync(fileOf(dir, 'rev'))
-      await installCommands(path.join(from, 'new'), dir)
-      expect(contents()).toEqual(new Set(['program 2']))
-      expect(fs.readdirSync(dir)).toHaveLength(DSH_CMDS_COMMANDS.length)
+      const before = fs.statSync(fileOf(program, 'zip'), { bigint: true }).ctimeNs
+      await installCommands(program)
+      expect(fs.statSync(fileOf(program, 'zip'), { bigint: true }).ctimeNs).toBe(before)
+      fs.rmSync(program)
+      fs.writeFileSync(program, 'another program')
+      await installCommands(program)
+      expect(contents()).toEqual(new Set(['another program']))
+      expect(fs.readdirSync(commandsDirOf(program))).toHaveLength(DSH_CMDS_COMMANDS.length)
+    })
+
+    it('are copies where the file system has no links, and not copied again', async () => {
+      const program = placed('program 1')
+      const links = vi.spyOn(fs.promises, 'link').mockRejectedValue(new Error('EPERM'))
+      const copies = vi.spyOn(fs.promises, 'copyFile')
+      try {
+        await installCommands(program)
+        expect(fs.readFileSync(fileOf(program, 'rev'), 'utf8')).toBe('program 1')
+        expect(copies).toHaveBeenCalledTimes(DSH_CMDS_COMMANDS.length)
+        await installCommands(program)
+        expect(copies).toHaveBeenCalledTimes(DSH_CMDS_COMMANDS.length)
+      } finally {
+        links.mockRestore()
+        copies.mockRestore()
+      }
+    })
+
+    it('cost only themselves where they cannot be put in place', async () => {
+      const blocked = placed('')
+      fs.writeFileSync(commandsDirOf(blocked), 'a file where the directory should be')
+      vi.stubEnv('DSH_CMDS_BIN', blocked)
+      vi.resetModules()
+      const shells = await import('../../src/tools/bash/bash-executor.ts')
+      expect(await shells.executeBash('echo fine; echo "$PATH"', { sessionKey: 'commands-spec-blocked' }))
+        .toMatchObject({ exitCode: 0, output: expect.stringMatching(/^fine\n(?!.*commands\n)/) })
+      shells.closeSessionShells('commands-spec')
     })
 
     it.skipIf(resolveDshCmdsBinary() === undefined)('are put there when the plugin starts', async () => {
-      vi.stubEnv('DSH_HOME', tempDir())
-      const host = await mountPlugin({})
-      await vi.waitFor(() => { for (const name of DSH_CMDS_COMMANDS) expect(fs.existsSync(fileOf(bundledCommandsDir(), name)), name).toBe(true) }, 10_000)
+      const rev = fileOf(resolveDshCmdsBinary()!, 'rev')
+      vi.resetModules()
+      fs.rmSync(rev, { force: true })
+      const host = await (await import('../support/plugin-host.ts')).mountPlugin({})
+      await vi.waitFor(() => expect(fs.existsSync(rev)).toBe(true), 10_000)
       await host.dispose()
-    })
-
-    it('a directory that cannot be written costs the commands, not the shell', async () => {
-      vi.stubEnv('DSH_HOME', path.join(tempDir({ file: '' }), 'file'))
-      expect(await executeBash('echo fine', { sessionKey: 'commands-spec-unwritable' })).toMatchObject({ output: 'fine\n', exitCode: 0 })
-      if (resolveDshCmdsBinary() !== undefined) expect(await bundledCommandsStatus()).toEqual({ status: 'failed', reason: 'not-installed' })
     })
   })
 
@@ -309,7 +354,6 @@ describe('the bundled commands', () => {
       expect(of('rev')?.systemPath).toBeUndefined()
       expect(of('rev.exe')).toBeUndefined()
       expect(of('zip')).toMatchObject({ origin: 'sys', active: 'path' })
-      expect(fs.existsSync(bundledCommandsDir())).toBe(true)
     }, 30_000)
   })
 

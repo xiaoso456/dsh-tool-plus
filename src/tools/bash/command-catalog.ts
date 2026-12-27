@@ -21,7 +21,7 @@ import type { RuntimeConfig } from '../../config/settings.ts'
 import { createStartedShell } from './bash-executor.ts'
 import { readCommandSettings, type CommandOverride } from './command-config.ts'
 import { DSH_CMDS_COMMANDS, fallbackAnswers } from './dsh-cmds.ts'
-import { bundledCommandsDir } from './dsh-cmds-install.ts'
+import { ensureCommandsInstalled } from './dsh-cmds-install.ts'
 import { quoteShellArg } from './shell-quote.ts'
 import { DEFAULT_INIT_FUNCTIONS, defaultInitScriptPath } from './init-script.ts'
 import { readPathPrograms, splitPathEntries } from './path-programs.ts'
@@ -237,9 +237,9 @@ export async function scanCommands(config: RuntimeConfig, force = false): Promis
   const started = Date.now()
   const parsed = parseScanOutput(await runScript(config, SCAN_SCRIPT, 30_000))
   // The plugin's own programs are on that PATH too; they are no answer to what the system has.
-  const own = path.resolve(bundledCommandsDir())
+  const own = await ensureCommandsInstalled()
   const directories = splitPathEntries(parsed.pathValue ?? process.env.PATH ?? process.env.Path ?? '')
-  const isOwn = (dir: string): boolean => path.resolve(dir) === own
+  const isOwn = (dir: string): boolean => own !== undefined && path.resolve(dir) === path.resolve(own)
   const [programs, bundled] = await Promise.all([
     readPathPrograms(directories.filter(dir => !isOwn(dir))),
     readPathPrograms(directories.filter(isOwn)),
