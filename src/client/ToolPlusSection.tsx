@@ -36,6 +36,7 @@ import { defaultDescriptionPrompt, descriptionPromptIn, type InterfaceLanguage }
 import {
   BASH_SUBTABS,
   bashSubtabOf,
+  isFieldShown,
   toolPlusField,
   TOOL_PLUS_FIELDS,
   TOOL_PLUS_GROUP_LABELS,
@@ -262,20 +263,7 @@ function controlValue(form: ToolForm, field: string): boolean | string | readonl
 }
 
 /** Whether a field should render, given the form's current control values. */
-function isFieldVisible(field: ToolPlusField, form: ToolForm): boolean {
-  const visibility = field.visibility
-  if (!visibility) return true
-  if (visibility.requiresEnabled !== undefined) {
-    // A switch that is itself hidden opens nothing, whatever it is set to.
-    const gate = toolPlusField(visibility.requiresEnabled)
-    if (gate === undefined || !isFieldVisible(gate, form) || controlValue(form, gate.name) !== true) return false
-  }
-  if (visibility.requiresOption !== undefined
-    && !(controlValue(form, visibility.requiresOption.field) as readonly string[]).includes(visibility.requiresOption.value)) return false
-  if (visibility.requiresSelect !== undefined && controlValue(form, visibility.requiresSelect.field) !== visibility.requiresSelect.value) return false
-  if (visibility.hideWhenSelect !== undefined && controlValue(form, visibility.hideWhenSelect.field) === visibility.hideWhenSelect.value) return false
-  return true
-}
+const isFieldVisible = (field: ToolPlusField, form: ToolForm): boolean => isFieldShown(field, name => controlValue(form, name))
 
 /** The row for one control. */
 function FieldRow(props: {
@@ -387,7 +375,7 @@ function ToolTabPanel(props: {
   const lastOpenOf = (fields: readonly ToolPlusField[]): string | undefined => {
     let last: string | undefined
     for (const field of fields) {
-      if (field.kind === 'action' || isFieldVisible(field, form)) last = field.name
+      if (isFieldVisible(field, form)) last = field.name
     }
     return last
   }
@@ -431,15 +419,16 @@ function ToolTabPanel(props: {
               // button row directly (host RPC via the section-level runAction).
               if (field.kind === 'action') {
                 return (
-                  <ActionRow
-                    key={field.name}
-                    t={t}
-                    control={{ field: field.name, labelKey: field.labelKey, hintKey: field.hintKey, about: field.about, actionKey: field.actionKey ?? '' }}
-                    disabled={disabled}
-                    running={actionState[field.name] === 'running'}
-                    result={actionResults[field.name] ?? null}
-                    onRun={(_actionKey) => runAction(field)}
-                  />
+                  <RowSlot key={field.name} open={isFieldVisible(field, form)} last={lastOpen === field.name}>
+                    <ActionRow
+                      t={t}
+                      control={{ field: field.name, labelKey: field.labelKey, hintKey: field.hintKey, about: field.about, actionKey: field.actionKey ?? '' }}
+                      disabled={disabled}
+                      running={actionState[field.name] === 'running'}
+                      result={actionResults[field.name] ?? null}
+                      onRun={(_actionKey) => runAction(field)}
+                    />
+                  </RowSlot>
                 )
               }
               const control = form.controls.get(field.name)

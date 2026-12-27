@@ -1,6 +1,6 @@
 /** The field table is the one source of the settings; these check it holds together and that what is derived from it behaves. */
 import { describe, expect, it } from 'vitest'
-import { TOOL_PLUS_FIELDS, TOOL_PLUS_GROUP_LABELS, TOOL_PLUS_SETTING_FIELDS, TOOL_PLUS_TABS, toolPlusField } from '../../src/config/fields.ts'
+import { isFieldShown, TOOL_PLUS_FIELDS, TOOL_PLUS_GROUP_LABELS, TOOL_PLUS_SETTING_FIELDS, TOOL_PLUS_TABS, toolPlusField } from '../../src/config/fields.ts'
 import { Config, resolveConfig } from '../../src/config/settings.ts'
 
 describe('field table', () => {
@@ -13,16 +13,31 @@ describe('field table', () => {
     if (field.comparison) for (const option of field.options ?? []) expect(option.traits).toHaveLength(field.comparison.points.length)
     if (field.kind === 'order') expect(field.options?.map(option => option.value)).toEqual(expect.arrayContaining([...field.default]))
 
-    const { requiresEnabled, requiresSelect, hideWhenSelect, requiresOption } = field.visibility ?? {}
-    if (requiresEnabled !== undefined) {
-      expect(toolPlusField(requiresEnabled)?.kind).toBe('boolean')
-      // The switch must be on screen before what it reveals.
+    const { requiresEnabled, requiresDisabled, requiresSelect, hideWhenSelect, requiresOption } = field.visibility ?? {}
+    for (const gate of [requiresEnabled, requiresDisabled]) {
+      if (gate === undefined) continue
+      expect(toolPlusField(gate)?.kind).toBe('boolean')
+      // The switch must be on screen before what it reveals or hides.
       const order = TOOL_PLUS_FIELDS.map(other => other.name)
-      expect(order.indexOf(requiresEnabled)).toBeLessThan(order.indexOf(field.name))
+      expect(order.indexOf(gate)).toBeLessThan(order.indexOf(field.name))
     }
     for (const condition of [requiresSelect, hideWhenSelect, requiresOption]) {
-      if (condition) expect(toolPlusField(condition.field)?.options?.map(option => option.value)).toContain(condition.value)
+      if (condition) expect(toolPlusField(condition.field)?.options?.map(option => option.value)).toEqual(expect.arrayContaining([condition.value].flat()))
     }
+  })
+
+  // What a group still shows once a setting has made the rest of it pointless.
+  it.each([
+    ['fetch', { browserReaderEnabled: false }, ['fetchEnabled', 'fetchMaxTimeoutSeconds', 'fetchReader', 'browserReaderEnabled']],
+    ['fetch', { fetchEnabled: false }, ['fetchEnabled']],
+    ['images', { imagesBlockImages: true }, ['imagesBlockImages']],
+    ['editMode', { editMode: 'patch' }, ['editMode', 'editFuzzyMatch', 'editFuzzyThreshold']],
+    ['editMode', { editMode: 'hashline' }, ['editMode', 'editEnforceSeenLines']],
+    ['editMode', { editMode: 'apply_patch' }, ['editMode']],
+    ['editMode', { editMode: 'sloppy' }, ['editMode']],
+  ])('%s with %j shows only what still has a say', (group, set: Record<string, boolean | string>, shown) => {
+    const valueOf = (name: string) => set[name] ?? toolPlusField(name)?.default
+    expect(TOOL_PLUS_FIELDS.filter(field => field.group === group && isFieldShown(field, valueOf)).map(field => field.name)).toEqual(shown)
   })
 })
 

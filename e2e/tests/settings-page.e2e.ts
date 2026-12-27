@@ -10,18 +10,13 @@
 import { test } from '@e2e-dev/web'
 import { expect } from 'e2e'
 import { zh } from '../../src/client/locales.ts'
-import { BASH_SUBTABS, bashSubtabOf, TOOL_PLUS_FIELDS, TOOL_PLUS_TABS, type ToolPlusField } from '../../src/config/fields.ts'
+import { BASH_SUBTABS, bashSubtabOf, isFieldShown, TOOL_PLUS_FIELDS, TOOL_PLUS_TABS, toolPlusField, type ToolPlusField } from '../../src/config/fields.ts'
 import { closeSettings, currentTheme, expectNoPageErrors, openReady, openSettings, setTheme } from './support/dsh-web'
 
 const fieldsOf = (tab: string): ToolPlusField[] => TOOL_PLUS_FIELDS.filter(field => field.tool === tab)
 
 /** 默认状态下就该看得见的字段；其余要先拨动别的开关。 */
-const shownByDefault = ({ visibility }: ToolPlusField): boolean => {
-  if (visibility === undefined) return true
-  const gate = TOOL_PLUS_FIELDS.find(field => field.name === visibility.requiresEnabled)
-  return visibility.requiresSelect === undefined && visibility.hideWhenSelect === undefined
-    && gate?.default === true && shownByDefault(gate)
-}
+const shownByDefault = (field: ToolPlusField): boolean => isFieldShown(field, name => toolPlusField(name)?.default)
 
 test('每个页签都画出自己的全部设置', { tags: ['smoke'] }, async ({ app, screen, browser }) => {
   await openReady(app, screen, browser)
@@ -136,6 +131,28 @@ test('关掉初始化脚本，编辑它的那一行立刻收起，打开又回�
   await expect(editor).toBeHidden()
   await toggle.check()
   await expect(editor).toBeVisible()
+  await closeSettings(screen)
+  await expectNoPageErrors(browser)
+})
+
+test('一项设置让别的设置不起作用时，那些设置立刻收起', async ({ app, screen, browser }) => {
+  await openReady(app, screen, browser)
+  await openSettings(screen)
+  await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+  await screen.getByRole('tab', { name: zh.tabRead, exact: true }).tap()
+
+  // 探测浏览器是一个按钮，不是表单里的设置，也要跟着走。
+  const probe = screen.getByText(zh.browserProbe, { exact: true })
+  await expect(probe).toBeVisible()
+  await screen.getByRole('checkbox', zh.browserReaderEnabled).uncheck()
+  await expect(probe).toBeHidden()
+
+  const imageSettings = [zh.imagesAutoResize, zh.imagesResizeMaxSide, zh.imagesInputMaxBytes].map(name => screen.getByText(name, { exact: true }))
+  await screen.getByRole('checkbox', zh.imagesBlockImages).check()
+  for (const setting of imageSettings) await expect(setting).toBeHidden()
+  await screen.getByRole('checkbox', zh.imagesBlockImages).uncheck()
+  for (const setting of imageSettings) await expect(setting).toBeVisible()
+
   await closeSettings(screen)
   await expectNoPageErrors(browser)
 })

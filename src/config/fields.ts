@@ -55,8 +55,10 @@ export interface ToolPlusAbout {
 export interface ToolPlusFieldVisibility {
   /** Show only while this boolean field is true (a master switch). */
   requiresEnabled?: string
-  /** Show only while this select field equals the value. */
-  requiresSelect?: { field: string; value: string }
+  /** Show only while this boolean field is false (a switch that makes the rest pointless). */
+  requiresDisabled?: string
+  /** Show only while this select field equals the value, or one of them. */
+  requiresSelect?: { field: string; value: string | readonly string[] }
   /** Show only while this `order` field has the option switched on. */
   requiresOption?: { field: string; value: string }
   /** Hide while this select field equals the value (e.g. hide head bytes in tail mode). */
@@ -181,7 +183,7 @@ const FIELDS = [
   { name: 'nonInteractiveEnv', kind: 'boolean', default: true, labelKey: 'nonInteractiveEnv', hintKey: 'nonInteractiveEnvHint', group: 'shellEnv', tool: 'bash' },
   { name: 'snapshotEnabled', kind: 'boolean', default: true, labelKey: 'snapshotEnabled', hintKey: 'snapshotEnabledHint', group: 'shellEnv', tool: 'bash' },
   { name: 'bashInitEnabled', kind: 'boolean', default: true, labelKey: 'bashInitEnabled', hintKey: 'bashInitEnabledHint', group: 'shellEnv', tool: 'bash' },
-  { name: 'useShellCommandWrapper', kind: 'boolean', default: false, labelKey: 'useShellCommandWrapper', hintKey: 'useShellCommandWrapperHint', group: 'shellEnv', tool: 'bash' },
+  { name: 'useShellCommandWrapper', kind: 'boolean', default: false, labelKey: 'useShellCommandWrapper', hintKey: 'useShellCommandWrapperHint', tipKey: 'useShellCommandWrapperTip', group: 'shellEnv', tool: 'bash' },
   // Bash: per-job shell warm pool, in its own group. The switch precedes its
   // gated fields.
   { name: 'warmShellEnabled', kind: 'boolean', default: true, labelKey: 'warmShellEnabled', hintKey: 'warmShellEnabledHint', group: 'warmShell', tool: 'bash' },
@@ -235,16 +237,16 @@ const FIELDS = [
     { value: 'browser', labelKey: 'optReaderBrowser' },
   ], retired: { native: 'auto', trafilatura: 'auto', lynx: 'auto' } },
   { name: 'browserReaderEnabled', kind: 'boolean', default: true, labelKey: 'browserReaderEnabled', hintKey: 'browserReaderEnabledHint', group: 'fetch', tool: 'read', visibility: { requiresEnabled: 'fetchEnabled' } },
-  { name: 'browserProbe', kind: 'action', default: '', labelKey: 'browserProbe', hintKey: 'browserProbeHint', group: 'fetch', tool: 'read', actionKey: 'browser/detect' },
+  { name: 'browserProbe', kind: 'action', default: '', labelKey: 'browserProbe', hintKey: 'browserProbeHint', group: 'fetch', tool: 'read', actionKey: 'browser/detect', visibility: { requiresEnabled: 'browserReaderEnabled' } },
   // Read: 图片（拍板#22 融合 + 2026-08-28 配置扩充：新键默认全=上游常量，不配零行为变化）
   { name: 'imagesBlockImages', kind: 'boolean', default: false, labelKey: 'imagesBlockImages', hintKey: 'imagesBlockImagesHint', group: 'images', tool: 'read' },
-  { name: 'imagesAutoResize', kind: 'boolean', default: true, labelKey: 'imagesAutoResize', hintKey: 'imagesAutoResizeHint', group: 'images', tool: 'read' },
+  { name: 'imagesAutoResize', kind: 'boolean', default: true, labelKey: 'imagesAutoResize', hintKey: 'imagesAutoResizeHint', group: 'images', tool: 'read', visibility: { requiresDisabled: 'imagesBlockImages' } },
   { name: 'imagesResizeMaxSide', kind: 'number', default: 1568, labelKey: 'imagesResizeMaxSide', hintKey: 'imagesResizeMaxSideHint', group: 'images', tool: 'read', visibility: { requiresEnabled: 'imagesAutoResize' } },
   { name: 'imagesResizeMaxBytes', kind: 'number', default: 500 * 1024, labelKey: 'imagesResizeMaxBytes', hintKey: 'imagesResizeMaxBytesHint', group: 'images', tool: 'read', visibility: { requiresEnabled: 'imagesAutoResize' } },
   { name: 'imagesResizeMinSide', kind: 'number', default: 200, labelKey: 'imagesResizeMinSide', hintKey: 'imagesResizeMinSideHint', group: 'images', tool: 'read', visibility: { requiresEnabled: 'imagesAutoResize' } },
   { name: 'imagesResizeJpegQuality', kind: 'number', default: 80, labelKey: 'imagesResizeJpegQuality', hintKey: 'imagesResizeJpegQualityHint', group: 'images', tool: 'read', visibility: { requiresEnabled: 'imagesAutoResize' } },
-  { name: 'imagesExcludeWebp', kind: 'boolean', default: false, labelKey: 'imagesExcludeWebp', hintKey: 'imagesExcludeWebpHint', group: 'images', tool: 'read' },
-  { name: 'imagesInputMaxBytes', kind: 'number', default: 20 * 1024 * 1024, labelKey: 'imagesInputMaxBytes', hintKey: 'imagesInputMaxBytesHint', group: 'images', tool: 'read' },
+  { name: 'imagesExcludeWebp', kind: 'boolean', default: false, labelKey: 'imagesExcludeWebp', hintKey: 'imagesExcludeWebpHint', group: 'images', tool: 'read', visibility: { requiresDisabled: 'imagesBlockImages' } },
+  { name: 'imagesInputMaxBytes', kind: 'number', default: 20 * 1024 * 1024, labelKey: 'imagesInputMaxBytes', hintKey: 'imagesInputMaxBytesHint', group: 'images', tool: 'read', visibility: { requiresDisabled: 'imagesBlockImages' } },
   // Write / Edit: 编辑模式（editMode 主控 + fuzzy/enforceSeen 关联）
   { name: 'editMode', kind: 'select', default: 'replace', labelKey: 'editMode', hintKey: 'editModeHint', group: 'editMode', tool: 'writeEdit', options: [
     { value: 'replace', labelKey: 'optReplace' },
@@ -253,7 +255,7 @@ const FIELDS = [
     { value: 'apply_patch', labelKey: 'optApplyPatch' },
     { value: 'sloppy', labelKey: 'optSloppy' },
   ] },
-  { name: 'editFuzzyMatch', kind: 'boolean', default: true, labelKey: 'editFuzzyMatch', hintKey: 'editFuzzyMatchHint', group: 'editMode', tool: 'writeEdit' },
+  { name: 'editFuzzyMatch', kind: 'boolean', default: true, labelKey: 'editFuzzyMatch', hintKey: 'editFuzzyMatchHint', group: 'editMode', tool: 'writeEdit', visibility: { requiresSelect: { field: 'editMode', value: ['replace', 'patch'] } } },
   { name: 'editFuzzyThreshold', kind: 'number', default: 0.95, labelKey: 'editFuzzyThreshold', hintKey: 'editFuzzyThresholdHint', group: 'editMode', tool: 'writeEdit', visibility: { requiresEnabled: 'editFuzzyMatch' } },
   { name: 'editEnforceSeenLines', kind: 'boolean', default: false, labelKey: 'editEnforceSeenLines', hintKey: 'editEnforceSeenLinesHint', group: 'editMode', tool: 'writeEdit', visibility: { requiresSelect: { field: 'editMode', value: 'hashline' } } },
   // Write / Edit: 文件守卫（全模式通用）
@@ -372,4 +374,18 @@ export function bashSubtabOf(field: ToolPlusField): BashSubtab {
 /** Look up one field definition by its schema key. */
 export function toolPlusField(name: string): ToolPlusField | undefined {
   return TOOL_PLUS_FIELDS.find(field => field.name === name)
+}
+
+/** Whether a field has a say while the others are set as `valueOf` tells. */
+export function isFieldShown(field: ToolPlusField, valueOf: (name: string) => ToolPlusFieldValue | undefined): boolean {
+  const { requiresEnabled, requiresDisabled, requiresSelect, requiresOption, hideWhenSelect } = field.visibility ?? {}
+  if (requiresEnabled !== undefined) {
+    // A switch that is itself hidden opens nothing, whatever it is set to.
+    const gate = toolPlusField(requiresEnabled)
+    if (gate === undefined || !isFieldShown(gate, valueOf) || valueOf(gate.name) !== true) return false
+  }
+  if (requiresDisabled !== undefined && valueOf(requiresDisabled) !== false) return false
+  if (requiresOption !== undefined && !(valueOf(requiresOption.field) as readonly string[]).includes(requiresOption.value)) return false
+  if (requiresSelect !== undefined && !([requiresSelect.value].flat() as unknown[]).includes(valueOf(requiresSelect.field))) return false
+  return hideWhenSelect === undefined || valueOf(hideWhenSelect.field) !== hideWhenSelect.value
 }
