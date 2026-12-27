@@ -99,7 +99,20 @@ describe('a finished call', () => {
     expect(headOf(card({ ...ran, exitCode: null }, '[killed by signal: SIGKILL]'))).toContain('<badge terminal.signal(SIGKILL)>')
     expect(headOf(card({ ...ran, exitCode: null, timedOut: true }))).toContain('pnpm test<badge timedOut>')
     expect(headOf(card({ ...ran, exitCode: null, aborted: true }))).toContain('pnpm test<badge cancelled>')
+    const stopped = card({ ...ran, exitCode: null, aborted: true, stoppedByUser: true }, 'half\n[stopped by the user]')
+    expect(headOf(stopped)).toContain('pnpm test<badge stopped>')
+    expect(stopped).toContain('"output":"half"')
     expect(headOf(card({ kind: 'background', jobId: 'bash-7' }))).toContain('pnpm test · bash.background(bash-7)')
+  })
+
+  it('counts the time of a dispatched call from its first full second', () => {
+    const head = (since: number, phase = 'start') => headOf(render('grep', { kind: 'tool-call', phase, time: Date.now() - since, name: 'grep', argsRaw: '{"pattern":"needle"}' }, '/w'))
+    expect(head(100)).not.toContain('elapsed')
+    expect(head(12_300)).toContain('needle · elapsed.seconds(12)')
+    expect(head(65_300)).toContain('elapsed.minutes(1,5)')
+    expect(head(7_380_300)).toContain('elapsed.hours(2,3)')
+    // Still being written by the model: it does not run yet.
+    expect(head(12_300, 'preparing')).not.toContain('elapsed')
   })
 
   it('draws an image read as a picture, also inside another tool\'s call', async () => {

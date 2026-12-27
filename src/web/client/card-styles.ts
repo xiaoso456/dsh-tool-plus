@@ -8,7 +8,7 @@ const CSS = `
 .twc-root{display:flex;flex-direction:column;min-width:0}
 .twc-leading{flex-shrink:0}
 .twc-title{font-weight:400}
-.twc-row [data-shimmer-text],.twc-clip,.twc-suffix{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.twc-clip,.twc-suffix,.twc-elapsed{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .twc-sep{flex:none;width:2px;height:2px;border-radius:1px;margin:0 8px;background:var(--dsw-alias-label-caption)}
 .twc-clip{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .twc-code{font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px)}
@@ -29,11 +29,35 @@ const CSS = `
 .twc-totals{flex:none;margin-left:10px;white-space:nowrap;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px)}
 .twc-added{color:var(--dsw-alias-state-success-primary)}
 .twc-removed{color:var(--dsw-alias-state-error-primary)}
+/* A running call. The compositor turns the ring by itself: it goes on while the page's
+   own thread is stuck, and restyles nothing. In steps, so that a fast screen draws it 33
+   times a second and not 144; a thousand turns to a run, because the browser checks back
+   with the page whenever one ends. */
+.twc-ring{display:block;fill:none;stroke-width:2;stroke-linecap:round;animation:twc-turn 900s steps(30000,end) infinite}
+.twc-ring circle{stroke:var(--dsw-alias-state-business-primary);opacity:.22}
+.twc-ring path{stroke:var(--dsw-alias-state-business-primary)}
+@keyframes twc-turn{to{transform:rotate(1000turn)}}
+.twc-elapsed{flex:none;white-space:pre;color:var(--dsw-alias-state-business-primary);font-variant-numeric:tabular-nums}
+/* A size of their own and nothing leaking out, so a tick lays out the digits alone.
+   Not as flex items: those are never laid out without the row around them. */
+.twc-digits{display:inline-block;vertical-align:top;height:calc(24px + var(--dsh-content-font-delta,0px));contain:strict}
 .twc-badge{flex:none;margin-left:8px;gap:5px}
 .twc-badgeDot{flex:none;width:4px;height:4px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}
 .twc-badgeDot[data-tone='warning']{background:var(--dsw-alias-state-warn-label)}
-.twc-inspect{display:inline-flex;flex:none;margin-left:10px}
-.twc-root .twc-inspect>button{margin:0}
+.twc-root .twc-inspect{flex:none;align-self:center;margin:0}
+.twc-controls{display:inline-flex;flex:none;align-items:center;gap:2px}
+/* The buttons and the trace pill come and go as one. They hold their place while unseen, so nothing moves. */
+.twc-root .twc-controls,.twc-root .twc-inspect{opacity:0;transition:opacity 100ms ease}
+.twc-root:hover .twc-controls,.twc-root:hover .twc-inspect,.twc-root:has(:focus-visible) .twc-controls,.twc-root:has(:focus-visible) .twc-inspect,.twc-root .twc-controls[data-failed]{opacity:1}
+@media (hover:none){.twc-root .twc-controls,.twc-root .twc-inspect{opacity:1}}
+.twc-control{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:24px;height:24px;padding:0;border:none;border-radius:6px;background:none;color:var(--dsw-alias-label-tertiary);font:inherit;cursor:pointer}
+.twc-control:disabled{cursor:default;opacity:.5}
+@media (hover:hover){
+.twc-control:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.twc-control[data-action='stop']:not(:disabled):hover{color:var(--dsw-alias-state-error-primary)}
+}
+.twc-control:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
+.twc-controlFailed{margin-right:4px;color:var(--dsw-alias-state-error-primary);font-size:12px;white-space:nowrap}
 .twc-bodyWrap{display:flex;flex-direction:column;min-width:0;padding-bottom:4px}
 .twc-body{margin:4px 0 4px 4px;min-width:0}
 .twc-text{margin:4px 0 4px 4px;padding:10px 14px;max-height:260px;overflow:auto;border-radius:12px;background:var(--dsw-alias-markdown-code-block);color:var(--dsw-alias-label-secondary);font-family:var(--ds-font-family-code);font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-word}
@@ -52,7 +76,7 @@ const CSS = `
 .twc-image:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
 .twc-image img{display:block;width:100%;height:100%;object-fit:cover}
 .twc-visuallyHidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-@media (prefers-reduced-motion:reduce){.twc-image{transition:none}}
+@media (prefers-reduced-motion:reduce){.twc-image,.twc-root .twc-controls,.twc-root .twc-inspect{transition:none}.twc-ring{animation:none}}
 `
 
 /** Inject the card stylesheet once per page; the loader drops plugin style tags on unload. */

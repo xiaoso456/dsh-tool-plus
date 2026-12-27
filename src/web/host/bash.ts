@@ -56,6 +56,7 @@ export function bashCardMeta(value: unknown): TerminalCardMeta | null {
     exitCode,
     timedOut,
     aborted,
+    ...value.stoppedByUser === true ? { stoppedByUser: true } : {},
     ...typeof workingDir === 'string' && workingDir !== '' ? { workingDir } : {},
   }
 }

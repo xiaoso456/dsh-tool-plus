@@ -268,6 +268,8 @@ export type TerminalForegroundCardMeta = {
   timedOut: boolean
   /** The call was cancelled before the command settled. */
   aborted: boolean
+  /** It was the user who stopped it. */
+  stoppedByUser?: boolean
   /** The working directory the command actually ran in, when known. */
   workingDir?: string
 }
@@ -490,6 +492,7 @@ export function narrowTerminalCardMeta(meta: unknown): TerminalCardMeta | null {
     exitCode,
     timedOut,
     aborted,
+    ...meta.stoppedByUser === true ? { stoppedByUser: true } : {},
     ...typeof workingDir === 'string' && workingDir !== '' ? { workingDir } : {},
   }
 }

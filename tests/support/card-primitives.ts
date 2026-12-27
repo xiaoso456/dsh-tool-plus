@@ -16,7 +16,6 @@ const icon = (name: string) => (): ReactNode => `<${name}>`
 export const DisclosureRow = (props: { icon?: ReactNode; title?: string; collapsedContent?: ReactNode; headerAccessory?: ReactNode; children?: ReactNode }): ReactNode =>
   createElement('div', null, props.icon, props.title, props.collapsedContent, props.headerAccessory, createElement('section', null, props.children))
 
-export const TextShimmer = (props: { children?: ReactNode }): ReactNode => props.children
 export const Tag = (props: { children?: ReactNode }): ReactNode => ['<badge ', props.children, '>']
 export const InspectButton = (props: { label: string }): ReactNode => createElement('button', null, props.label)
 export const ImageLightbox = (): ReactNode => null
@@ -32,10 +31,13 @@ export const IconChevronDownOutlineRegular = icon('chevron')
 export const IconCloseOutlineRegular = icon('close')
 export const IconEditOutlineRegular = icon('edit')
 export const IconFolderCloseRegular = icon('folder')
+export const IconLayersOutlineRegular = icon('layers')
 export const IconRefreshOutlineRegular = icon('refresh')
 export const IconSearchOutlineRegular = icon('search')
 export const IconShieldOutlineRegular = icon('shield')
 export const IconSparkleRegular = icon('sparkle')
+export const IconStopFillRegular = icon('stop')
+export const Tooltip = (props: { children?: ReactNode }): ReactNode => props.children
 export const IconWarningOutlineRegular = icon('warning')
 export const IconWarningTriangleOutlineRegular = icon('warning-triangle')
 export const Menu = (): ReactNode => null

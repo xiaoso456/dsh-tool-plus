@@ -42,6 +42,8 @@ export interface Conversation {
   agent: Agent
   mail: Mailbox
   call: (tool: string, args: Record<string, unknown>) => Promise<CallResult>
+  /** A call as the page sees it: its id is known while it still runs. */
+  begin: (tool: string, args: Record<string, unknown>) => { callId: string; result: Promise<CallResult> }
   /** Several calls of one model step; the host decides which of them may overlap. */
   callTogether: (...calls: Array<[tool: string, args: Record<string, unknown>]>) => Promise<CallResult[]>
   bash: (command: string, args?: Record<string, unknown>) => Promise<CallResult>
@@ -101,21 +103,25 @@ export async function mountPlugin(config: Config = {}): Promise<PluginHost> {
     } as unknown as Agent
     scope.ctx.effect(() => ctx.agents.enter(agent))
 
-    const callTogether: Conversation['callTogether'] = async (...calls) => {
-      const batch = await ctx.tools.execute({
-        signal,
-        calls: calls.map(([tool, args]) => ({ type: 'tool-call', id: ToolCallId(`call-${++nextId}`), name: tool, arguments: JSON.stringify(args) })),
-        agent,
-      })
+    const newCall = (tool: string, args: Record<string, unknown>) =>
+      ({ type: 'tool-call' as const, id: ToolCallId(`call-${++nextId}`), name: tool, arguments: JSON.stringify(args) })
+    const run = async (calls: Array<ReturnType<typeof newCall>>): Promise<CallResult[]> => {
+      const batch = await ctx.tools.execute({ signal, calls, agent })
       return batch.results.map(({ result: { content, isError } }) =>
         ({ text: content.map(block => block.type === 'text' ? block.text : '').join(''), isError: isError === true }))
     }
-    const call: Conversation['call'] = async (tool, args) => (await callTogether([tool, args]))[0]!
+    const callTogether: Conversation['callTogether'] = (...calls) => run(calls.map(([tool, args]) => newCall(tool, args)))
+    const begin: Conversation['begin'] = (tool, args) => {
+      const call = newCall(tool, args)
+      return { callId: call.id, result: run([call]).then(([result]) => result!) }
+    }
+    const call: Conversation['call'] = (tool, args) => begin(tool, args).result
 
     return {
       agent,
       mail,
       call,
+      begin,
       callTogether,
       bash: (command, args = {}) => call('bash', { command, ...args }),
       jobOutput: async (started) => {

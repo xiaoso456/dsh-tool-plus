@@ -33,11 +33,15 @@ import { openNotifyChannel } from '../notify-messages.ts'
 import { CallNotify } from '../notify.ts'
 import { isBackgroundStart, parseExitStatus, renderBackgroundStart, renderBashResult } from '../render.ts'
 import { runBash } from '../run.ts'
+import { openRunningCall, type RunningCall } from '../running-calls.ts'
 import { cleanupSnapshots } from '../shell-snapshot.ts'
 import { foregroundWindowMs, resolveDeadline, timeoutDetails } from '../timeout-meta.ts'
 import type { BashBackgroundOutput, BashForegroundOutput, BashToolArgs } from '../types.ts'
 
 const ANONYMOUS_SESSION = 'anonymous'
+
+/** How long a call the user stopped may take to end before it is left to the job list. */
+const STOP_GRACE_MS = 10_000
 
 function abortError(): HarnessError {
   const error = new HarnessError('tool call aborted', TOOL_ABORTED)
@@ -156,7 +160,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       schema: {
         oneOf: [
           { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'background' }, jobId: { type: 'string', required: true }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true } } } } },
-          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, backgroundJobs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { jobId: { type: 'string' }, command: { type: 'string', required: true }, pid: { type: 'integer' }, deadlineMs: { type: 'number' } } } }, fork: { type: 'object', additionalProperties: false, properties: { carried: { type: 'boolean', required: true }, jobs: { type: 'boolean', required: true } } }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
+          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, stoppedByUser: { type: 'boolean' }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, backgroundJobs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { jobId: { type: 'string' }, command: { type: 'string', required: true }, pid: { type: 'integer' }, deadlineMs: { type: 'number' } } } }, fork: { type: 'object', additionalProperties: false, properties: { carried: { type: 'boolean', required: true }, jobs: { type: 'boolean', required: true } } }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
         ],
       },
       render: (_args, value) => [{ type: 'text', text: value.kind === 'background' ? value.output.text : renderBashResult(value) }],
@@ -240,13 +244,13 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
 
       const startManagedJob = (job: JobHandle): ManagedBashJob => startBashJob({ ...run, sessionId, job })
 
-      const handOff = (jobId: string, managed: ManagedBashJob): BashBackgroundOutput => {
+      const handOff = (jobId: string, managed: ManagedBashJob, byUser = false): BashBackgroundOutput => {
         managed.handOff()
         const soFar = managed.outputSoFar()
         return {
           kind: 'background',
           jobId,
-          output: { ...soFar, text: renderBackgroundStart(jobId, soFar.text, timeoutDetails(deadline), notify?.pattern) },
+          output: { ...soFar, text: renderBackgroundStart(jobId, soFar.text, timeoutDetails(deadline), { notifyPattern: notify?.pattern, byUser }) },
         }
       }
 
@@ -260,11 +264,22 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         run: start,
       })
 
-      const runForeground = async (): Promise<BashForegroundOutput> => {
-        const value = await runBash({ ...run, sessionKey: sessionId, signal: exec.signal })
-        if (value.exitCode === null && exec.signal.aborted) throw abortError()
+      /** What every call that ran to its end does last, however it was run. */
+      const finish = (value: BashForegroundOutput, call: RunningCall): BashForegroundOutput => {
         if (value.workingDir !== undefined) state.cwd = value.workingDir
-        return value
+        return value.aborted && call.asked === 'stop' ? { ...value, stoppedByUser: true } : value
+      }
+
+      // Without a job there is nothing to let go of: the user can only stop it.
+      const runForeground = async (): Promise<BashForegroundOutput> => {
+        const call = openRunningCall(sessionId, exec.callId, ['stop'])
+        try {
+          const value = await runBash({ ...run, sessionKey: sessionId, signal: AbortSignal.any([exec.signal, call.signal]) })
+          if (value.exitCode === null && exec.signal.aborted) throw abortError()
+          return finish(value, call)
+        } finally {
+          call.close()
+        }
       }
 
       if (args.async === true) {
@@ -302,24 +317,35 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         }
 
         const isLive = ({ status }: JobView): boolean => status === 'running' || status === 'stopping'
+        const call = openRunningCall(sessionId, exec.callId, ['background', 'stop'])
         let live: boolean
         try {
-          live = isLive(await jobs.wait(id, autoBgWaitMs, owner, exec.signal))
+          live = isLive(await jobs.wait(id, autoBgWaitMs, owner, AbortSignal.any([exec.signal, call.signal])))
         } catch {
-          jobs.kill(id, owner, 'tool call aborted')
-          // Nobody else knows this job. One that will not stop has to show up in the list.
-          if (isLive(await jobs.wait(id, Math.max(1_000, deadline.effectiveMs), owner))) jobs.detach(id, owner)
-          else jobs.remove(id, owner)
-          throw abortError()
+          if (exec.signal.aborted || call.asked === undefined) {
+            jobs.kill(id, owner, 'tool call aborted')
+            // Nobody else knows this job. One that will not stop has to show up in the list.
+            if (isLive(await jobs.wait(id, Math.max(1_000, deadline.effectiveMs), owner))) jobs.detach(id, owner)
+            else jobs.remove(id, owner)
+            throw abortError()
+          }
+          if (call.asked === 'stop') {
+            jobs.kill(id, owner, 'stopped by the user')
+            // Waited for, so that the registry does not announce the end of a job the model never heard of.
+            live = isLive(await jobs.wait(id, STOP_GRACE_MS, owner))
+          } else {
+            live = isLive(jobs.get(id, owner))
+          }
+        } finally {
+          call.close()
         }
         if (live) {
           jobs.detach(id, owner)
-          return handOff(id, managed!)
+          return handOff(id, managed!, call.asked === 'background')
         }
         const value = await managed!.completion
         jobs.remove(id, owner)
-        if (value.workingDir !== undefined) state.cwd = value.workingDir
-        return value
+        return finish(value, call)
       }
 
       return runForeground()

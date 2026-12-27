@@ -397,8 +397,8 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	// Finalize the sink into BashResult fields: the summary's `artifactPath`
 	// (path of the spill file mirroring the raw stream, when one was created)
 	// is surfaced as `spillPath`.
-	const settle = async (notice?: string) => {
-		const summary = await sink.dump(notice);
+	const settle = async () => {
+		const summary = await sink.dump();
 		const { artifactPath, ...rest } = summary;
 		return { ...rest, spillPath: artifactPath };
 	};
@@ -416,7 +416,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			exitCode: undefined,
 			cancelled: true,
 			...injectionFailedMarker,
-			...(await settle("Command cancelled")),
+			...(await settle()),
 		};
 	}
 
@@ -434,7 +434,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				cancelled: true,
 				...injectionFailedMarker,
 				...(interruption === "timeout" ? { timedOut: true } : {}),
-				...(await settle(interruption === "timeout" ? undefined : "Command cancelled")),
+				...(await settle()),
 			};
 		}
 		if (requestedTimeoutMs !== undefined && requestedTimeoutMs > 0) {
@@ -549,7 +549,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				cancelled: true,
 				...injectionFailedMarker,
 				...(winner.kind === "timeout" ? { timedOut: true } : {}),
-				...(await settle(winner.kind === "timeout" ? undefined : "Command cancelled")),
+				...(await settle()),
 			};
 		}
 		if (timeoutTimer) {
@@ -577,7 +577,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				cancelled: true,
 				...injectionFailedMarker,
 				...(await settleFork()),
-				...(await settle("Command cancelled")),
+				...(await settle()),
 			};
 		}
 

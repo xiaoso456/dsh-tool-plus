@@ -36,7 +36,10 @@ function formatWallTimeNotice(wallTimeMs: number): string {
  * notice (OMP `#buildBackgroundStartResult`, `formatBackgroundNotice`). "job" is ours:
  * it is what dsh calls the id in its completion notice and in `job_output`'s `job_id`.
  */
-export function renderBackgroundStart(jobId: string, soFar: string, deadline: TimeoutDetails, notifyPattern?: string): string {
+export function renderBackgroundStart(
+  jobId: string, soFar: string, deadline: TimeoutDetails, options: { notifyPattern?: string; byUser?: boolean } = {},
+): string {
+  const { notifyPattern, byUser = false } = options
   const lines: string[] = []
   const output = soFar.trimEnd()
   if (output.length > 0) lines.push(output, '')
@@ -44,7 +47,7 @@ export function renderBackgroundStart(jobId: string, soFar: string, deadline: Ti
     .filter(notice => notice !== undefined)
   if (notices.length > 0) lines.push(...notices, '')
   const limit = deadline.timeoutSeconds === undefined ? 'no deadline' : `deadline ${deadline.timeoutSeconds}s total`
-  lines.push(`[backgrounded as job ${jobId}, ${limit}; result arrives as follow-up; never poll]`)
+  lines.push(`[backgrounded as job ${jobId}${byUser ? ' (moved to background by the user)' : ''}, ${limit}; result arrives as follow-up; never poll]`)
   return lines.join('\n')
 }
 
@@ -147,6 +150,8 @@ export function renderBashResult(value: BashForegroundOutput): string {
   const markers: string[] = []
   if (value.timedOut) {
     markers.push(`[${timedOutText(value)}]`)
+  } else if (value.stoppedByUser === true) {
+    markers.push('[stopped by the user]')
   } else if (value.exitCode !== 0) {
     markers.push(`[exit code: ${value.exitCode}]`)
   }

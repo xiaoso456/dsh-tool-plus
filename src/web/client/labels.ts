@@ -50,6 +50,10 @@ export type ToolCardLocaleKey =
   | 'terminal.noExitCode'
   // Background bash hand-off (generic shell).
   | 'bash.background'
+  // How long a call has been running.
+  | 'elapsed.seconds' | 'elapsed.minutes' | 'elapsed.hours'
+  // The buttons behind a running bash command.
+  | 'bash.moveToBackground' | 'bash.stop' | 'bash.actionFailed'
   // Image card: loader states, the open affordance, and the lightbox chrome.
   | 'image.loading' | 'image.loadFailed' | 'image.open' | 'image.openFile'
   | 'image.dialog' | 'image.close' | 'image.unnamed' | 'image.size' | 'image.sizeDownscaled'
@@ -119,6 +123,12 @@ export const zh: Record<ToolCardLocaleKey, string> = {
   'terminal.noOutput': '无输出',
   'terminal.noExitCode': '未正常退出',
   'bash.background': '后台任务 {jobId}',
+  'elapsed.seconds': '{seconds} 秒',
+  'elapsed.minutes': '{minutes} 分 {seconds} 秒',
+  'elapsed.hours': '{hours} 小时 {minutes} 分',
+  'bash.moveToBackground': '转后台',
+  'bash.stop': '停止',
+  'bash.actionFailed': '操作失败',
   'image.loading': '加载中',
   'image.loadFailed': '加载失败',
   'image.open': '查看原图：{name}',
@@ -193,6 +203,12 @@ export const en: Record<ToolCardLocaleKey, string> = {
   'terminal.noOutput': 'No output',
   'terminal.noExitCode': 'no exit code',
   'bash.background': 'Background job {jobId}',
+  'elapsed.seconds': '{seconds}s',
+  'elapsed.minutes': '{minutes}m {seconds}s',
+  'elapsed.hours': '{hours}h {minutes}m',
+  'bash.moveToBackground': 'Move to background',
+  'bash.stop': 'Stop',
+  'bash.actionFailed': 'That did not work',
   'image.loading': 'Loading',
   'image.loadFailed': 'Load failed',
   'image.open': 'View original: {name}',

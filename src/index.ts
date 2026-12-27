@@ -17,6 +17,7 @@ import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { provideCompactionSettings } from './compaction/dsh/settings-service.ts'
 import { installBashPlusSettings, resolveConfig, type Config, type RuntimeConfig } from './config/settings.ts'
+import { bashCallEndpoints } from './host/rpc/bash-calls.ts'
 import { bashInitEndpoints } from './host/rpc/bash-init.ts'
 import { commandEndpoints } from './host/rpc/commands.ts'
 import { compactionEndpoints } from './host/rpc/compaction.ts'
@@ -111,6 +112,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   installRpcRoute(ctx, {
     ...runtimeStatusEndpoints(() => cfg, hostConsole),
     ...bashInitEndpoints(() => cfg.bashInitEnabled),
+    ...bashCallEndpoints(() => ctx.get('jobs')),
     ...commandEndpoints(() => cfg),
     ...compactionEndpoints(ctx),
     ...presetEndpoints({

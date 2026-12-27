@@ -7,7 +7,8 @@
  * marker is only parsed to keep it out of the output pane (and to recover the
  * signal name the projection does not carry). A call the Host handed to a
  * background job shows the job id instead: its result is a hand-off notice,
- * not a finished command.
+ * not a finished command. While either still runs, the row ends in the buttons
+ * that move it to the background or stop it.
  * @module @xiaoso/dsh-tool-plus/web/client/rows/TerminalRow
  */
 
@@ -18,13 +19,17 @@ import { narrowTerminalCardMeta } from '../../contract.ts'
 import { CARD_LOCALE_NS } from '../labels.ts'
 import {
   argText, cardMeta, cardState, cardTitle, firstLine, isErrorResult, parseCardArgs, parseShellStatus, resultText,
-  terminalBlockLabels,
+  runningSince, terminalBlockLabels,
 } from '../row-utils.ts'
+import { CallControls } from '../CallControls.tsx'
 import { Facts } from '../Facts.tsx'
 import { CardBoundary, GenericCard, ToolCardShell, type CardBadge } from '../ToolCardShell.tsx'
 
-/** Props the slot hands this row, plus its own locale seat. */
-type RowProps = ToolCallViewProps & PropsLocale<typeof CARD_LOCALE_NS>
+/**
+ * Props the slot hands this row, plus its own locale seat. Every session-scoped
+ * slot also gets the session's id; the package that declares it is not one we depend on.
+ */
+type RowProps = ToolCallViewProps & PropsLocale<typeof CARD_LOCALE_NS> & { sessionId: string }
 
 /**
  * Render a `bash` call as a terminal card.
@@ -49,21 +54,24 @@ function TerminalCard(props: RowProps & { title: string }) {
   const state = cardState(block)
   if (isErrorResult(block) || command === null) return <GenericCard {...props} args={args} />
   // The rest of a multi-line command belongs to the body, which draws all of it.
-  const head = { ...props, args, state, summary: firstLine(command), summaryKind: 'code' as const }
+  const head = { ...props, args, state, runningSince: runningSince(block), summary: firstLine(command), summaryKind: 'code' as const }
+  const controls = (jobId?: string) => (attended: boolean) => (
+    <CallControls sessionId={props.sessionId} callId={props.callId} jobId={jobId} attended={attended} t={t} />
+  )
   if (meta !== null && meta.mode === 'background') {
-    return <ToolCardShell {...head} suffix={<Facts items={[t('bash.background', { jobId: meta.jobId })]} />} text={resultText(block)} />
+    return <ToolCardShell {...head} controls={controls(meta.jobId)} suffix={<Facts items={[t('bash.background', { jobId: meta.jobId })]} />} text={resultText(block)} />
   }
   const foreground = meta !== null && meta.mode === 'foreground' ? meta : null
   const status = parseShellStatus(resultText(block))
   const running = state === 'running'
   const interruption = status.timedOut || foreground?.timedOut === true
     ? t('timedOut')
-    : foreground?.aborted === true ? t('cancelled') : null
+    : foreground?.stoppedByUser === true ? t('stopped') : foreground?.aborted === true ? t('cancelled') : null
   // An interrupted run has no exit status to report: the deadline or the
   // cancellation is the outcome, and the row must not paint it as a clean exit.
   const exitCode = running || interruption !== null ? undefined : foreground?.exitCode ?? status.exitCode ?? undefined
   return (
-    <ToolCardShell {...head} badge={outcomeBadge(interruption, exitCode, status.signal, t)}>
+    <ToolCardShell {...head} controls={running ? controls() : undefined} badge={outcomeBadge(interruption, exitCode, status.signal, t)}>
       <TerminalBlock
         command={command}
         cwd={argText(args, 'cwd') ?? foreground?.workingDir ?? sessionCwd}

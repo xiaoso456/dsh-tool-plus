@@ -36,6 +36,9 @@ export type CardTranslate = TranslateNS<typeof CARD_LOCALE_NS>
  */
 export interface CardBlockView {
   readonly kind?: unknown
+  readonly phase?: unknown
+  /** Unix epoch ms its stage began at. */
+  readonly time?: unknown
   readonly callId?: unknown
   readonly parentCallId?: unknown
   readonly name?: unknown
@@ -69,6 +72,11 @@ const parsedArgs = new WeakMap<object, Record<string, unknown> | null>()
 /** Whether a block is the settled half of a call pair. */
 export function isSettled(block: CardBlockView): boolean {
   return block.kind === 'tool-result'
+}
+
+/** When a dispatched call began, or `undefined` for one that is over or still being written. */
+export function runningSince(block: CardBlockView): number | undefined {
+  return !isSettled(block) && block.phase === 'start' && typeof block.time === 'number' ? block.time : undefined
 }
 
 /**
@@ -315,6 +323,8 @@ export interface ShellStatus {
  * older `[timed out after 30000ms]` literal for results rendered by dsh.
  */
 const TIMEOUT_MARKER = /^\[(?:Command timed out(?: after [^\]\n]* seconds)?|timed out after [^\]\n]*)\]$/
+/** What a command the user stopped from its card ends with; the card's badge says it. */
+const STOPPED_MARKER = '[stopped by the user]'
 /** `[killed by signal: SIGTERM]`. */
 const SIGNAL_MARKER = /^\[killed by signal: ([^\]\n]+)\]$/
 /** `[exit code: 1]`, or `[exit code: null]` for an unknown status. */
@@ -349,6 +359,10 @@ export function parseShellStatus(text: string): ShellStatus {
     const killed = SIGNAL_MARKER.exec(last)
     if (killed !== null) {
       signal = killed[1]
+      rest = breakAt === -1 ? '' : trimmed.slice(0, breakAt)
+      continue
+    }
+    if (last === STOPPED_MARKER) {
       rest = breakAt === -1 ? '' : trimmed.slice(0, breakAt)
       continue
     }

@@ -552,6 +552,69 @@
           "arguments": "{\"command\": \"sleep 5; echo MOCK_E2E_LIMIT_DONE\", \"timeout\": 60, \"description\": \"跑五秒\"}"
         }
       ]
+    },
+    {
+      "name": "controls-01-server",
+      "match": {
+        "requestIndex": 0,
+        "firstUserMessageContains": "E2E-CONTROLS"
+      },
+      "reasoning": "起一个要跑很久的命令，等用户把它转到后台。",
+      "toolCalls": [
+        {
+          "id": "call_controls_01_server",
+          "name": "bash",
+          "arguments": "{\"command\": \"echo MOCK_SERVER_UP; sleep 45\", \"description\": \"启动开发服务器\"}"
+        }
+      ]
+    },
+    {
+      "name": "controls-02-tests",
+      "match": {
+        "requestIndex": 1,
+        "firstUserMessageContains": "E2E-CONTROLS"
+      },
+      "reasoning": "再跑一条，等用户把它停掉。",
+      "toolCalls": [
+        {
+          "id": "call_controls_02_tests",
+          "name": "bash",
+          "arguments": "{\"command\": \"echo MOCK_TESTS_UP; sleep 45; echo MOCK_TESTS_DONE\", \"description\": \"跑完整测试\"}"
+        }
+      ]
+    },
+    {
+      "name": "controls-03-final",
+      "match": {
+        "requestIndex": 2,
+        "firstUserMessageContains": "E2E-CONTROLS"
+      },
+      "reasoning": "两条都由用户处理了。",
+      "text": "MOCK_E2E_CONTROLS_FINAL"
+    },
+    {
+      "name": "ptccontrols-01-run",
+      "match": {
+        "requestIndex": 0,
+        "firstUserMessageContains": "E2E-PTCCONTROLS"
+      },
+      "reasoning": "同样两条，放进一段程序里跑。",
+      "toolCalls": [
+        {
+          "id": "call_ptccontrols_01_run",
+          "name": "run_code",
+          "arguments": "{\"code\": \"const first = await tools.bash({ command: 'echo MOCK_NESTED_ONE; sleep 45', description: '程序里的第一条' })\\nconst second = await tools.bash({ command: 'echo MOCK_NESTED_TWO; sleep 45', description: '程序里的第二条' })\\ninspect('PTC_CONTROLS', JSON.stringify({ first: first.output.text, stopped: second.stoppedByUser }))\", \"description\": \"在一段程序里跑两条慢命令\"}"
+        }
+      ]
+    },
+    {
+      "name": "ptccontrols-02-final",
+      "match": {
+        "requestIndex": 1,
+        "firstUserMessageContains": "E2E-PTCCONTROLS"
+      },
+      "reasoning": "程序跑完了。",
+      "text": "MOCK_E2E_PTCCONTROLS_FINAL"
     }
   ],
   "fallback": {

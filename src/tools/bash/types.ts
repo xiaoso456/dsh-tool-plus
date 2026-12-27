@@ -61,6 +61,8 @@ export interface BashForegroundOutput {
   exitCode: number | null
   timedOut: boolean
   aborted: boolean
+  /** The user stopped it from its card. */
+  stoppedByUser?: boolean
   /** The effective deadline in seconds (OMP `details.timeoutSeconds`); absent when disabled. */
   timeoutSeconds?: number
   /** The deadline the caller asked for, when clamping changed it (OMP `requestedTimeoutSeconds`). */

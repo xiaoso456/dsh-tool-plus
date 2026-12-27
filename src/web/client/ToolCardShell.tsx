@@ -7,8 +7,9 @@
  * states, in order, what the call is for (its `description`), what it acts on
  * (a link when that is a file), how it failed, what came of it, and a badge when
  * it did not end well. Everything the host publishes as a primitive — the
- * disclosure, the running shimmer, the status tag, the inspect pill — is used
- * as is, so the rows move and read like the shipped ones beside them.
+ * disclosure, the status tag, the inspect pill — is used as is, so the rows read
+ * like the shipped ones beside them. Only a running row looks different: its
+ * glyph turns and it counts the seconds (`Running.tsx`).
  *
  * Two properties matter more than the visuals:
  * - **Never throw.** Every value is coerced defensively, and {@link CardBoundary}
@@ -20,17 +21,18 @@
  * @module @xiaoso/dsh-tool-plus/web/client/ToolCardShell
  */
 
-import { Component, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Component, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import {
   DisclosureRow, IconApiOutlineRegular, IconBrowseOutlineRegular, IconEditOutlineRegular,
-  IconSearchOutlineRegular, IconSparkleRegular, InspectButton, Tag, TextShimmer,
+  IconSearchOutlineRegular, IconSparkleRegular, InspectButton, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { narrowReadFileCardMeta } from '../contract.ts'
 import { injectCardStyles } from './card-styles.ts'
 import { openablePath } from './card-paths.ts'
+import { Elapsed, RunningRing } from './Running.tsx'
 import {
-  callIntent, cardArgsRaw, cardMeta, cardState, firstLine, resultText, stateStatus, type CardBlockView,
+  callIntent, cardArgsRaw, cardMeta, cardState, firstLine, resultText, runningSince, stateStatus, type CardBlockView,
   type CardState, type CardTranslate,
 } from './row-utils.ts'
 import { leadingGlyph, type CardLeadingGlyph } from './rows/card-leading.ts'
@@ -65,8 +67,10 @@ export interface CardBadge {
 
 /** Props of {@link ToolCardShell}. */
 export interface ToolCardShellProps extends CardSeat {
-  /** Run state driving the shimmer and the status word. */
+  /** Run state driving the ring and the status word. */
   state: CardState
+  /** Unix time in ms a running call began at; the head then counts its seconds. */
+  runningSince?: number | undefined
   /** The call's parsed arguments; the head opens with the intent they state. */
   args?: Record<string, unknown> | null | undefined
   /** What the call acts on; empty renders no separator. */
@@ -83,6 +87,8 @@ export interface ToolCardShellProps extends CardSeat {
   badge?: CardBadge | null | undefined
   /** Small picture of the result, shown while the card is closed. */
   thumbnail?: ReactNode
+  /** Buttons behind the head, told whether someone is at the card. */
+  controls?: ((attended: boolean) => ReactNode) | undefined
   /** Body text used when no `children` card is supplied. */
   text?: string | null | undefined
   /** Card body; wins over `text` when supplied. */
@@ -96,7 +102,7 @@ function hasContent(node: ReactNode): boolean {
 
 /** The dot between two facts of the head. */
 function Separator() {
-  return <span className="twc-sep" data-shimmer-decoration aria-hidden />
+  return <span className="twc-sep" aria-hidden />
 }
 
 /** The row owns Enter/Space; without this the key would toggle it before the focused link fires. */
@@ -104,15 +110,32 @@ function keepActivationKeys(event: KeyboardEvent<HTMLElement>): void {
   if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
 }
 
+/** Whether the pointer or the keyboard is on the card; always so on a screen without hovering. */
+function useAttention() {
+  const [pointed, setPointed] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [canHover] = useState(() => typeof window === 'undefined' || window.matchMedia('(hover: hover)').matches)
+  return {
+    attended: pointed || focused || !canHover,
+    watch: {
+      onPointerEnter: () => { setPointed(true) },
+      onPointerLeave: () => { setPointed(false) },
+      // A click leaves the focus behind; only the keyboard's counts as still being there.
+      onFocus: (event: FocusEvent<HTMLElement>) => { setFocused(event.target.matches(':focus-visible')) },
+      onBlur: (event: FocusEvent<HTMLElement>) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) },
+    },
+  }
+}
+
 /** The summary's text. A path is split so that a narrow row clips its directories, not its name. */
 function Subject({ text, kind }: { text: string; kind: SummaryKind }) {
-  if (kind === 'code') return <TextShimmer className="twc-clip twc-code">{text}</TextShimmer>
+  if (kind === 'code') return <span className="twc-clip twc-code">{text}</span>
   const cut = kind === 'path' ? text.lastIndexOf('/') + 1 : 0
-  if (cut === 0) return <TextShimmer className="twc-clip">{text}</TextShimmer>
+  if (cut === 0) return <span className="twc-clip">{text}</span>
   return (
     <>
-      <TextShimmer className="twc-clip twc-directory">{text.slice(0, cut)}</TextShimmer>
-      <TextShimmer className="twc-clip">{text.slice(cut)}</TextShimmer>
+      <span className="twc-clip twc-directory">{text.slice(0, cut)}</span>
+      <span className="twc-clip">{text.slice(cut)}</span>
     </>
   )
 }
@@ -126,6 +149,7 @@ export function ToolCardShell(props: ToolCardShellProps) {
   injectCardStyles()
   const { t, state, title, children, filePath, openFile, inspect, badge, useDisclosure } = props
   const { expanded, toggle } = useDisclosure()
+  const { attended, watch } = useAttention()
   const bodyCard = hasContent(children) ? children : null
   const bodyText = typeof props.text === 'string' && props.text !== '' ? props.text : null
   const expandable = bodyCard !== null || bodyText !== null
@@ -147,7 +171,7 @@ export function ToolCardShell(props: ToolCardShellProps) {
 
   const head = (
     <>
-      {intent !== '' && <><Separator /><TextShimmer className="twc-clip twc-intent">{intent}</TextShimmer></>}
+      {intent !== '' && <><Separator /><span className="twc-clip twc-intent">{intent}</span></>}
       {summary !== '' && (
         <>
           <Separator />
@@ -160,37 +184,46 @@ export function ToolCardShell(props: ToolCardShellProps) {
             )}
         </>
       )}
-      {failure !== '' && <><Separator /><TextShimmer className="twc-clip twc-failure">{failure}</TextShimmer></>}
+      {failure !== '' && <><Separator /><span className="twc-clip twc-failure">{failure}</span></>}
       {hasContent(props.suffix) && <span className="twc-suffix">{props.suffix}</span>}
+      {props.runningSince !== undefined && <Elapsed since={props.runningSince} t={t} />}
       {!open && props.thumbnail}
       {badge !== undefined && badge !== null && (
         <Tag tone="neutral" className="twc-badge"><span className="twc-badgeDot" data-tone={badge.tone} aria-hidden />{badge.label}</Tag>
       )}
-      {/* Right behind the head it belongs to; under the body it would hold an empty line open until hovered. */}
-      {open && inspect !== undefined && (
-        <span className="twc-inspect" onClick={event => { event.stopPropagation() }} onKeyDown={keepActivationKeys}>
-          <InspectButton label={t('inspect')} onClick={inspect} />
-        </span>
-      )}
     </>
   )
+  // Right behind the head, and not part of it: the head is one button, and these are others.
+  const inspectable = open && inspect !== undefined
+  const accessory = props.controls === undefined && !inspectable
+    ? undefined
+    : (
+      <>
+        {props.controls?.(attended)}
+        {inspectable && <InspectButton label={t('inspect')} onClick={inspect} className="twc-inspect" />}
+      </>
+    )
+  /** With something behind it the head ends at its text; the rest of the line still opens the card. */
+  const toggleFromLine = (event: MouseEvent<HTMLElement>): void => {
+    if (expandable && event.target instanceof Element && event.target.matches('[data-disclosure-header]')) toggle()
+  }
 
   return (
-    <div className="twc-root" data-inspect-scope data-state={state} data-failed={failure !== '' || undefined} data-tool={title}>
+    <div className="twc-root" data-inspect-scope data-state={state} data-failed={failure !== '' || undefined} data-tool={title} onClick={toggleFromLine} {...props.controls === undefined ? {} : watch}>
       {status !== null && <span className="twc-visuallyHidden">{status}</span>}
       <DisclosureRow
         rowClassName="twc-row"
         leadingClassName="twc-leading"
         titleClassName="twc-title"
-        icon={LEADING_GLYPHS[leadingGlyph(props.toolName)]}
+        icon={state === 'running' ? <RunningRing /> : LEADING_GLYPHS[leadingGlyph(props.toolName)]}
         title={title}
-        running={state === 'running'}
         open={open}
         expandable={expandable}
         expandOnRowClick
         keepContentWhenOpen
         onToggle={toggle}
         collapsedContent={head}
+        headerAccessory={accessory}
       >
         <div className="twc-bodyWrap">
           {bodyCard ?? <pre className="twc-text">{bodyText}</pre>}
@@ -230,6 +263,7 @@ export function GenericCard(props: GenericCardProps) {
     <ToolCardShell
       {...props}
       state={state}
+      runningSince={runningSince(block)}
       summary={fallbackCardSummary(toolName, args, cwd, t, cardArgsRaw(block), home)}
       summaryKind={fallbackSummaryKind(toolName)}
       filePath={link}

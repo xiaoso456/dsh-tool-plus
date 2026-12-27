@@ -5,14 +5,14 @@
  */
 
 import { useMemo } from 'react'
-import { TextShimmer, diffTotals, type DiffHunk } from '@deepseek-ai/dsh-client-ui-primitives'
+import { diffTotals, type DiffHunk } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /** One fact after the head's separator dot. `whole` is for a word or two that says nothing once clipped. */
 export function Fact({ text, whole = false }: { text: string; whole?: boolean }) {
   return (
     <span className="twc-suffix" data-whole={whole || undefined}>
-      <span className="twc-sep" data-shimmer-decoration aria-hidden />
-      <TextShimmer className="twc-clip">{text}</TextShimmer>
+      <span className="twc-sep" aria-hidden />
+      <span className="twc-clip">{text}</span>
     </span>
   )
 }
@@ -27,8 +27,8 @@ export function DiffTotals({ diffs }: { diffs: DiffHunk[] }) {
   const { added, removed } = useMemo(() => diffTotals(diffs), [diffs])
   return (
     <span className="twc-totals">
-      <TextShimmer className="twc-added">{`+${String(added)}`}</TextShimmer>{' '}
-      <TextShimmer className="twc-removed">{`-${String(removed)}`}</TextShimmer>
+      <span className="twc-added">{`+${String(added)}`}</span>{' '}
+      <span className="twc-removed">{`-${String(removed)}`}</span>
     </span>
   )
 }
