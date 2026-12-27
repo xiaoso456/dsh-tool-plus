@@ -86,6 +86,12 @@ describe('calls of one step', () => {
     expect(performance.now() - startedAt).toBeLessThan(6_000)
   })
 
+  it('an alias set beside another command works in the next step', async () => {
+    const { callTogether, bash } = await conversationIn()
+    await callTogether(['bash', { command: 'sleep 0.5' }], ['bash', { command: `alias later='echo set beside'` }])
+    expect((await bash('later')).text).toContain('set beside')
+  })
+
   it('a stopped turn does not leave a read waiting', async () => {
     const { ctx } = await pluginHost(CONFIG)
     const { agent } = await conversationIn({ 'note.txt': 'a note\n' })

@@ -265,7 +265,8 @@ export async function debugCommand(config: RuntimeConfig, payload: CommandDebugP
   if (compareWith === undefined) return { primary: await run(script) }
   if (!isCommandName(compareWith.name)) throw new Error('命令名不合法')
   // A function comes before a builtin, so the line itself can stay as it was typed.
-  const standIn = `${compareWith.name}() { ${quoteShellArg(compareWith.path)} "$@"; }`
+  // Not `name() {`, which an alias of the user's of that name would break.
+  const standIn = `function ${compareWith.name} { ${quoteShellArg(compareWith.path)} "$@"; }`
   return { primary: await run(script), systemCompare: await run(`${standIn}\n${script}`) }
 }
 

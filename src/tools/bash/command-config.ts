@@ -157,6 +157,7 @@ function orderedEntries(settings: CommandSettings): Array<[string, CommandOverri
  * `builtin` entries render nothing (the default is already the builtin);
  * `system` entries reach for the program on PATH, and change nothing when there
  * is none; `custom` entries forward to the user's executable.
+ * `function name {`, not `name() {`, which an alias of the user's of that name would break.
  * @returns one line per effective override; empty when nothing is overridden.
  */
 export function buildCommandScript(settings: CommandSettings): string[] {
@@ -167,11 +168,11 @@ export function buildCommandScript(settings: CommandSettings): string[] {
     if (override.mode === 'system') {
       // `unset -f` first: a bundled fallback of that name is a function itself.
       // A name that is no builtin then finds its program by PATH as usual.
-      const forward = ` || ! type -P ${name} >/dev/null || ${name}() { "$(type -P ${name})" "$@"; }`
+      const forward = ` || ! type -P ${name} >/dev/null || function ${name} { "$(type -P ${name})" "$@"; }`
       lines.push(`unset -f ${name} 2>/dev/null; enable -n ${name} 2>/dev/null${builtins.has(name) ? forward : ' || true'}`)
     } else if (override.mode === 'custom' && override.path !== undefined) {
       const command = [quoteShellArg(override.path), ...(override.args ?? []).map(quoteShellArg)].join(' ')
-      lines.push(`${name}() { ${command} \"$@\"; }`)
+      lines.push(`function ${name} { ${command} \"$@\"; }`)
     }
   }
   return lines

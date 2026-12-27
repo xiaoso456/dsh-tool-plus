@@ -207,6 +207,32 @@ describe('the built-in init script', () => {
     }
   })
 
+  it('makes aliases usable: those a command sets, and those written into the script', async () => {
+    const mine = await run('greet', `${DEFAULT_INIT_SCRIPT}\nalias greet='echo hello'`)
+    expect(mine.output).toBe('hello\n')
+    const sessionKey = 'spec-alias'
+    await runWith("alias later='echo set earlier'", { initScriptEnabled: true, sessionKey })
+    expect((await runWith('later', { initScriptEnabled: true, sessionKey })).output).toBe('set earlier\n')
+  })
+
+  it("the safe rm says only what it has to say, also where Node warns about its proxy support", async () => {
+    const cli = path.join(tempDir({ 'cli.mjs': 'console.log(process.argv.slice(2).join("|"))' }), 'cli.mjs')
+    const result = await runWith(`${rmSafeFunction(process.execPath, cli)}; rm -r 'a b' c`, { env: { NODE_USE_ENV_PROXY: '1' } })
+    expect(result.output).toBe('-r|a b|c\n')
+  })
+
+  it.each([
+    ['the safe rm', 'rm', {}],
+    ['a choice of the Command Panel', 'zzcmd', { zzcmd: { mode: 'custom', path: '/opt/zz' } }],
+  ])("an alias of the user's does not keep %s from being defined", async (_label, name, commands) => {
+    vi.stubEnv('DSH_HOME', tempDir({
+      'tool-plus/bash-init.sh': `${DEFAULT_INIT_SCRIPT}\nalias ${name}='${name} -i'`,
+      'tool-plus/commands.json': JSON.stringify({ commands }),
+    }))
+    const result = await runWith(`declare -F ${name}; echo end`, { initScriptEnabled: true, rmSafe: true })
+    expect(result.output).toBe(`${name}\nend\n`)
+  })
+
   it('leaves the shell alone where the host passes nothing, as off Windows', async () => {
     const script = path.join(tempDir({ 'init.sh': DEFAULT_INIT_SCRIPT }), 'init.sh')
     const result = await runWith(`source ${quoteShellArg(script.replace(/\\/g, '/'))} && declare -F cd pushd cmd taskkill tasklist; echo ok`, { snapshotEnabled: false })
