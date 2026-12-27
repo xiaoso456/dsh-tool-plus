@@ -49,7 +49,9 @@ export function engineView(t: Translate, value: NativeStatusValue): ComponentVie
 }
 
 export function bundledCommandsView(t: Translate, value: BundledCommandsStatusValue): ComponentView {
-  return value.status === 'active' ? loaded(t, value.version) : broken(t, COMMANDS_PROBLEMS[value.reason])
+  if (value.status === 'active') return loaded(t, value.version)
+  const view = broken(t, COMMANDS_PROBLEMS[value.reason])
+  return value.reason === 'not-installed' ? { ...view, problem: view.problem?.replace('{dir}', () => value.dir) } : view
 }
 
 export function hiddenConsoleView(t: Translate, value: HiddenConsoleStatusValue): ComponentView {

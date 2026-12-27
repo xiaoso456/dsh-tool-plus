@@ -51,8 +51,10 @@ async function link(program: string, file: string): Promise<void> {
     await fs.promises.link(program, fresh).catch(() => fs.promises.copyFile(program, fresh))
     await fs.promises.rename(fresh, file)
   } catch (error) {
-    await fs.promises.rm(fresh, { force: true })
     if (!await isCurrent(file, program)) throw error
+  } finally {
+    // Also after a rename that went well: POSIX has it do nothing when both names are links to the same file already.
+    await fs.promises.rm(fresh, { force: true })
   }
 }
 
@@ -138,7 +140,7 @@ export async function bundledCommandsStatus(
   }
   if (!fs.existsSync(program)) return { status: 'failed', reason: 'binary-missing' }
   const dir = await install(program)
-  if (dir === undefined) return { status: 'failed', reason: 'not-installed' }
+  if (dir === undefined) return { status: 'failed', reason: 'not-installed', dir: commandsDirOf(program) }
   if (!await commandsRun(dir)) return { status: 'failed', reason: 'not-runnable' }
   return { status: 'active', version: program === shipped && version !== undefined ? version : 'local' }
 }

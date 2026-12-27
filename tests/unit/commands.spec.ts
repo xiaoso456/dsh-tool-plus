@@ -236,7 +236,9 @@ describe('the bundled commands', () => {
     it('says when the commands cannot be put in place, or do not run', async () => {
       const blocked = placed('')
       fs.writeFileSync(commandsDirOf(blocked), 'a file where the directory should be')
-      expect(await check({ program: blocked, shipped: blocked, version: '1' })).toEqual({ status: 'failed', reason: 'not-installed' })
+      const notInstalled = await check({ program: blocked, shipped: blocked, version: '1' })
+      expect(notInstalled).toEqual({ status: 'failed', reason: 'not-installed', dir: commandsDirOf(blocked) })
+      for (const locale of [zh, en]) expect(bundledCommandsView(key => locale[key], notInstalled).problem).toContain(commandsDirOf(blocked))
       const broken = placed('not a program')
       expect(await check({ program: broken, shipped: broken, version: '1' })).toEqual({ status: 'failed', reason: 'not-runnable' })
     })
@@ -307,7 +309,9 @@ describe('the bundled commands', () => {
 
   describe.skipIf(resolveDshCmdsBinary() === undefined)('in a shell', () => {
     // Only what every system has, and nothing of ours: the outcome must not depend on what this machine has installed.
-    const bare = windows ? 'C:/Windows/System32' : '/nowhere'
+    const bare = windows ? 'C:/Windows/System32' : tempDir()
+    // A script names the shell it wants.
+    if (!windows) fs.symlinkSync('/bin/bash', path.join(bare, 'bash'))
     const run = async (command: string, init = '', options = {}) => {
       vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': `export PATH='${bare}'\n${init}` }))
       const cwd = tempDir({ 'in.txt': 'abc\n', 's.sh': 'rev in.txt\n', 'x.sh': '#!/usr/bin/env bash\nrev in.txt\n' })
@@ -377,7 +381,9 @@ describe('the bundled commands', () => {
       'zip -q out.zip hello.txt && echo zipped': /^zipped$/,
       'free -h | grep -m1 Mem:': /^Mem:/,
     }
-    const { output } = await executeBash(Object.keys(checks).join('\n'), { cwd, sessionKey: 'commands-spec' })
+    // Ours first for once: the machine may have some of its own.
+    const ours = `export PATH="${slashed(commandsDirOf(resolveDshCmdsBinary()!))}${path.delimiter}$PATH"\n`
+    const { output } = await executeBash(ours + Object.keys(checks).join('\n'), { cwd, sessionKey: 'commands-spec' })
     const lines = output.trimEnd().split('\n')
     Object.entries(checks).forEach(([command, expected], i) => { expect(lines[i], command).toMatch(expected) })
   })

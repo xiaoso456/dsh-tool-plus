@@ -42,9 +42,9 @@ const EXPECTATIONS: ReadonlyArray<{ turn: string; tool: string; expect?: RegExp;
   {
     turn: '01-bash',
     tool: 'bash',
-    // Opt-in: only a rebuilt addon ships the tree builtin, so CI keeps the loose check.
+    // Opt-in: needs the bundled commands. Any `tree` will do, the system's own comes first.
     expect: process.env.PI_E2E_EXPECT_TREE
-      ? /MOCK_E2E_BASH_OK[\s\S]*tree 1\.[\s\S]*gzip-ok[\s\S]*envsubst-ok[\s\S]*zstd-ok[\s\S]*xz-ok[\s\S]*FF[\s\S]*42/
+      ? /MOCK_E2E_BASH_OK[\s\S]*tree v?\d[\s\S]*gzip-ok[\s\S]*envsubst-ok[\s\S]*zstd-ok[\s\S]*xz-ok[\s\S]*FF[\s\S]*42/
       : /MOCK_E2E_BASH_OK/,
   },
   { turn: '02-write', tool: 'write' },

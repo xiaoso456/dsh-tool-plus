@@ -63,9 +63,11 @@ export type BundledCommandsStatusValue =
   | { status: 'active'; version: string }
   /**
    * `not-loaded`: the package is complete now, but was not when the first shell needed it.
-   * `not-installed`: the links to the program could not be made. `not-runnable`: they are there, but do not start.
+   * `not-runnable`: the links to the program are there, but do not start.
    */
-  | { status: 'failed'; reason: 'package-missing' | 'binary-missing' | 'not-loaded' | 'not-installed' | 'not-runnable' }
+  | { status: 'failed'; reason: 'package-missing' | 'binary-missing' | 'not-loaded' | 'not-runnable' }
+  /** The links could not be made in `dir`. */
+  | { status: 'failed'; reason: 'not-installed'; dir: string }
 
 /** native/status result. */
 export interface NativeComponentsValue {
