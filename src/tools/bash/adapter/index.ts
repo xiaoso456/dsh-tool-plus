@@ -251,8 +251,15 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         }
       }
 
-      const jobSpec = (start: (job: JobHandle) => JobHooks): JobSpec =>
-        ({ ...jobOwnership, kind: 'bash' as const, label: command, run: start })
+      // The description heads the job in the host's list. Children left by `cmd &` keep their own
+      // command there: one call can leave several, and a shared heading would not tell them apart.
+      const jobSpec = (start: (job: JobHandle) => JobHooks): JobSpec => ({
+        ...jobOwnership,
+        kind: 'bash' as const,
+        label: command,
+        ...args.description === undefined ? {} : { description: args.description },
+        run: start,
+      })
 
       const runForeground = async (): Promise<BashForegroundOutput> => {
         const value = await runBash({ ...run, sessionKey: sessionId, signal: exec.signal })

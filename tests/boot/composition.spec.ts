@@ -140,6 +140,26 @@ describe('background jobs', () => {
     stop()
   })
 
+  it('is headed by the description of the call, and a child it left by its own command', async () => {
+    const { ctx, conversation } = await pluginHost(NARROW)
+    const { bash } = conversation()
+    const headings = new Map<string, string | undefined>()
+    const stop = ctx.jobs.events.subscribe({ owners: 'all' }, (event) => {
+      if (event.type === 'settled') headings.set(event.job.label, event.job.description)
+    })
+    await bash('echo asked', { async: true, description: 'Asked for it' })
+    await bash('sleep 2; echo outlived', { description: 'Outlived the window' })
+    await bash('echo untitled', { async: true })
+    await bash('sleep 2.5 &', { description: 'Left a child' })
+    await vi.waitFor(() => expect(Object.fromEntries(headings)).toMatchObject({
+      'echo asked': 'Asked for it',
+      'sleep 2; echo outlived': 'Outlived the window',
+      'echo untitled': undefined,
+      'sleep 2.5': undefined,
+    }), { timeout: 15_000 })
+    stop()
+  })
+
   it('its shell runs the init script too', async () => {
     vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': 'export FROM_INIT=yes\n' }))
     const { bash, jobOutput } = (await pluginHost(WINDOWED)).conversation()
