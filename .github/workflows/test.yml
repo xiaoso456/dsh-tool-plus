@@ -1,0 +1,65 @@
+name: Test
+
+# Never on an ordinary push: started by hand, or by pushing to a branch called
+# `ci/…`. The button only appears once this file is on the default branch.
+on:
+  workflow_dispatch:
+    inputs:
+      dsh:
+        description: "DSH version for the end-to-end run"
+        type: string
+        default: "0.4.0-rc.1"
+  push:
+    branches:
+      - "ci/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-22.04
+          - name: macOS
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # The mirror in .npmrc is for installs in China.
+      - run: pnpm install --frozen-lockfile --registry=https://registry.npmjs.org/
+
+      - run: pnpm presets:check
+
+      - run: pnpm typecheck
+
+      - id: build
+        run: pnpm build
+
+      - run: pnpm test
+
+      - name: End to end in a real DSH
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          PI_E2E_EXPECT_TREE: "1"
+        run: |
+          npm install --global "@deepseek-ai/dsh@${{ inputs.dsh || '0.4.0-rc.1' }}" --registry=https://registry.npmjs.org/
+          pnpm e2e
