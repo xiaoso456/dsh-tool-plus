@@ -49,6 +49,13 @@ export interface SelectControl extends ControlBase {
   value: string
 }
 
+/** Free text, edited in a dialog. */
+export interface TextControl extends ControlBase {
+  kind: 'text'
+  /** Empty stands for the default text. */
+  value: string
+}
+
 /** Several choices whose order matters. */
 export interface OrderControl extends ControlBase {
   kind: 'order'
@@ -59,7 +66,7 @@ export interface OrderControl extends ControlBase {
 }
 
 /** The control of one settings field. */
-export type FieldControl = NumberControl | ToggleControl | SelectControl | OrderControl
+export type FieldControl = NumberControl | ToggleControl | SelectControl | TextControl | OrderControl
 
 /** One rendered action control (button that calls a host RPC endpoint). */
 export interface ActionControl {
@@ -185,7 +192,7 @@ function hintText(t: (key: BashPlusLocaleKey) => string, { hintKey }: { hintKey?
 }
 
 /** The note beside the title of a changed setting, and the way back to the default. */
-function RowBadges(props: {
+export function RowBadges(props: {
   t: (key: BashPlusLocaleKey) => string
   overridden: boolean
   disabled: boolean
@@ -204,7 +211,7 @@ function RowBadges(props: {
 }
 
 /** 行标题：可选的信息图标，悬停/键盘聚焦时显示完整说明。 */
-function RowTitle(props: {
+export function RowTitle(props: {
   t: (key: BashPlusLocaleKey) => string
   labelKey: BashPlusLocaleKey
   tipKey?: BashPlusLocaleKey

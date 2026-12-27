@@ -14,7 +14,8 @@ import { bashToolDescription } from '../../src/tools/bash/description.ts'
 import { isBackgroundStart, renderBackgroundStart, renderBashResult } from '../../src/tools/bash/render.ts'
 import { resolveDeadline, timeoutDetails } from '../../src/tools/bash/timeout-meta.ts'
 import type { BashForegroundOutput } from '../../src/tools/bash/types.ts'
-import { resolveConfig } from '../../src/config/settings.ts'
+import { descriptionPromptIn } from '../../src/config/bash-description-prompt.ts'
+import { resolveConfig, type Config } from '../../src/config/settings.ts'
 import { resolveWindowsTempDir } from '../../src/tools/shared/windows-tmp-path.ts'
 import { mountPlugin, pluginHost } from '../support/plugin-host.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
@@ -287,6 +288,25 @@ describe('description', () => {
     const zeroRemovesIt = [/no time limit/.test(timeout.description), /timeout: 0/.test(background.description), /timeout: 0/.test(tool.description)]
     expect(zeroRemovesIt).toEqual(Array(3).fill(seconds === undefined))
     expect(timeout.description.match(/\d+(?=\.)/g)?.at(-1)).toBe(seconds)
+  })
+
+  it.each<[label: string, config: Config, expected: RegExp]>([
+    ['the default, optional', {}, /^Optional one-line .*5-10 words.*"npm install" → "Install package dependencies"\.$/],
+    ['the default, required', { bashDescriptionRequired: true }, /^One-line .*5-10 words/],
+    ['a blank text is the default', { bashDescriptionPrompt: ' \n' }, /^Optional one-line .*5-10 words/],
+    ['a text of the user, as it is', { bashDescriptionPrompt: 'Say it in Klingon.', bashDescriptionRequired: true }, /^Say it in Klingon\.$/],
+  ])('asks for command descriptions with %s', async (_label, config, expected) => {
+    const host = await pluginHost(config)
+    const tool = host.ctx.tools.get('bash', host.conversation().agent)!
+    expect((tool.parameters as { properties: { description: { description: string } } }).properties.description.description).toMatch(expected)
+  })
+
+  it('offers the default text in the language of the interface', () => {
+    const offered = (id: string, label: string): string | undefined => descriptionPromptIn({ id, label })?.text
+    expect(offered('en', 'English')).toBeUndefined()
+    expect(offered('zh', '中文')).toMatch(/必须用简体中文写.*"npm install" → "安装项目依赖"/)
+    // English examples would draw the model back to English.
+    expect(offered('fr', 'Français')).toMatch(/written in Français, 5-10 words \(shown in the UI\)\.$/)
   })
 
   it('does not mention `async` when the schema has no such parameter', () => {

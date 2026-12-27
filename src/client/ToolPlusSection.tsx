@@ -32,6 +32,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { IconWarningOutlineRegular, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { defaultDescriptionPrompt, descriptionPromptIn, type InterfaceLanguage } from '../config/bash-description-prompt.ts'
 import {
   BASH_SUBTABS,
   bashSubtabOf,
@@ -54,6 +55,7 @@ import { ControlButton, ERROR_TEXT } from './controls.tsx'
 import { prefersReducedMotion, useStylesheet } from './dom.ts'
 import { RowSlot, SettingsGroup } from './group.tsx'
 import { useRowStyles, NumberRow, OrderRow, RowText, SelectRow, ToggleRow, ActionRow, type FieldControl } from './rows.tsx'
+import { TextRow } from './TextRow.tsx'
 import { rmSafeStatusText } from './rm-safe-status-text.ts'
 import { NativeStatusPanel } from './NativeStatusPanel.tsx'
 import { useNativeStatus, type NativeStatus } from './use-native-status.ts'
@@ -67,6 +69,8 @@ import type { BashPlusLocaleKey } from './locales.ts'
 /** Registration-side face: the `tool-plus` entry's shared configuration form. */
 export interface ToolPlusSectionInjected {
   form: ConfigForm<ToolSettingsValue>
+  /** The language the interface is in now. */
+  language: () => InterfaceLanguage
 }
 
 /** Props the renderer binds for the section (owner + locale + injected face). */
@@ -285,17 +289,33 @@ function FieldRow(props: {
   t: (key: BashPlusLocaleKey) => string
   control: FieldControl
   form: ToolForm
+  language: InterfaceLanguage
   disabled: boolean
   openSelect: string | null
   onOpenChange: (field: string | null) => void
+  onNotice: (text: string, ok: boolean) => void
 }): ReactNode {
-  const { t, control, form, disabled, openSelect, onOpenChange } = props
+  const { t, control, form, language, disabled, openSelect, onOpenChange, onNotice } = props
   const shared = { t, disabled, onEdit: form.edit, onReset: form.resetField }
   switch (control.kind) {
     case 'number': return <NumberRow {...shared} control={control} />
     case 'boolean': return <ToggleRow {...shared} control={control} onToggle={form.edit} />
     case 'order': return <OrderRow {...shared} control={control} />
     case 'model': return <ModelRow {...shared} control={control} open={openSelect === control.field} onOpenChange={onOpenChange} />
+    // The one text there is: the prompt for command descriptions.
+    case 'text': {
+      const localized = descriptionPromptIn(language)
+      return (
+        <TextRow
+          {...shared}
+          control={control}
+          defaultText={defaultDescriptionPrompt(controlValue(form, 'bashDescriptionRequired') === true)}
+          templates={localized === undefined ? [] : [{ label: localized.language, text: localized.text }]}
+          onCommit={form.commit}
+          onSaved={() => onNotice(t('saved'), true)}
+        />
+      )
+    }
     case 'select': return (
       <SelectRow
         {...shared}
@@ -323,6 +343,7 @@ function ToolTabPanel(props: {
   tabsId: string
   t: (key: BashPlusLocaleKey) => string
   form: ToolForm
+  language: InterfaceLanguage
   presets: PresetsForm
   nativeStatus: NativeStatus
   writable: boolean
@@ -335,7 +356,7 @@ function ToolTabPanel(props: {
   onOpenCommands: () => void
   onNotice: (text: string, ok: boolean) => void
 }): ReactNode {
-  const { tab, tabsId, t, form, presets, nativeStatus, writable, openSelect, onOpenChange, actionState, actionResults, runAction, bashSubtab, onOpenCommands, onNotice } = props
+  const { tab, tabsId, t, form, language, presets, nativeStatus, writable, openSelect, onOpenChange, actionState, actionResults, runAction, bashSubtab, onOpenCommands, onNotice } = props
   // Controls stay put but stop accepting input while a save is in flight: an
   // edit made mid-save would otherwise race the write it is not part of.
   const disabled = !writable || form.shell.saving || presets.busy
@@ -431,7 +452,7 @@ function ToolTabPanel(props: {
               if (control === undefined) return null
               return (
                 <RowSlot key={field.name} open={isFieldVisible(field, form)} last={lastOpen === field.name}>
-                  <FieldRow t={t} control={control} form={form} disabled={disabled} openSelect={openSelect} onOpenChange={onOpenChange} />
+                  <FieldRow t={t} control={control} form={form} language={language} disabled={disabled} openSelect={openSelect} onOpenChange={onOpenChange} onNotice={onNotice} />
                 </RowSlot>
               )
             })}
@@ -547,6 +568,7 @@ function ToolPanel(props: {
   tabsId: string
   t: (key: BashPlusLocaleKey) => string
   form: ToolForm
+  language: InterfaceLanguage
   presets: PresetsForm
   nativeStatus: NativeStatus
   writable: boolean
@@ -586,7 +608,7 @@ function ToolPanel(props: {
 
 /** Render the Tool Plus settings section. */
 export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
-  const { t, form: configForm } = props
+  const { t, form: configForm, language } = props
   const form = useToolForm(configForm, ALL_FIELDS, DRAFT_KEY)
   const presets = usePresets(PRESET_DRAFT_KEY)
   const nativeStatus = useNativeStatus()
@@ -831,6 +853,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
             tabsId={tabsId.current}
             t={t}
             form={form}
+            language={language()}
             presets={presets}
             nativeStatus={nativeStatus}
             writable={writable}

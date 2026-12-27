@@ -20,10 +20,11 @@ export type ToolPlusFieldValue = number | boolean | string | readonly string[]
  * Field control kinds the settings UI renders.
  *
  * `order` holds the chosen options in the user's order; an option that is
- * switched off is absent. `model` holds `provider/model`, or an empty string for
+ * switched off is absent. `text` holds free text, edited in a dialog; empty
+ * stands for the default text. `model` holds `provider/model`, or an empty string for
  * the session's own model; its choices come from the host.
  */
-export type ToolPlusFieldKind = 'number' | 'boolean' | 'select' | 'order' | 'model' | 'action'
+export type ToolPlusFieldKind = 'number' | 'boolean' | 'select' | 'order' | 'model' | 'text' | 'action'
 
 /** One selectable option of a `select` field. */
 export interface ToolPlusSelectOption {
@@ -162,6 +163,7 @@ const FIELDS = [
 
   // Bash: behavior
   { name: 'bashDescriptionRequired', kind: 'boolean', default: false, labelKey: 'bashDescriptionRequired', hintKey: 'bashDescriptionRequiredHint', group: 'behavior', tool: 'bash' },
+  { name: 'bashDescriptionPrompt', kind: 'text', default: '', labelKey: 'bashDescriptionPrompt', hintKey: 'bashDescriptionPromptHint', group: 'behavior', tool: 'bash' },
   { name: 'enableRunInBackground', kind: 'boolean', default: true, labelKey: 'enableRunInBackground', hintKey: 'enableRunInBackgroundHint', group: 'behavior', tool: 'bash' },
   { name: 'minimizerEnabled', kind: 'boolean', default: true, labelKey: 'minimizerEnabled', hintKey: 'minimizerEnabledHint', group: 'behavior', tool: 'bash' },
   { name: 'interceptorEnabled', kind: 'boolean', default: false, labelKey: 'interceptorEnabled', hintKey: 'interceptorEnabledHint', group: 'behavior', tool: 'bash' },
@@ -321,7 +323,7 @@ type SettingField = Exclude<(typeof FIELDS)[number], { kind: 'action' }>
 type SettingValue<F> =
   F extends { kind: 'boolean' } ? boolean
     : F extends { kind: 'number' } ? number
-      : F extends { kind: 'model' } ? string
+      : F extends { kind: 'model' | 'text' } ? string
         : F extends { kind: 'order'; options: readonly { value: infer V }[] } ? readonly V[]
           : F extends { options: readonly { value: infer V }[] } ? V : never
 

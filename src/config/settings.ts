@@ -104,7 +104,8 @@ function schemaOf(field: ToolPlusField) {
   switch (field.kind) {
     case 'boolean': return z.boolean().default(field.default as boolean).volatile()
     case 'number': return z.number().default(field.default as number).volatile()
-    case 'model': return z.string().default(field.default as string).volatile()
+    case 'model':
+    case 'text': return z.string().default(field.default as string).volatile()
     case 'order': return z.array(z.union((field.options ?? []).map(option => option.value))).default([...field.default as readonly string[]]).volatile()
     default: {
       const values = [...(field.options ?? []).map(option => option.value), ...Object.keys(field.retired ?? {})]

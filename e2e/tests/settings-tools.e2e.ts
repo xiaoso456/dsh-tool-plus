@@ -14,7 +14,7 @@ import { test } from '@e2e-dev/web'
 import { expect, type Screen } from 'e2e'
 import { zh } from '../../src/client/locales.ts'
 import { TOOL_PLUS_FIELDS } from '../../src/config/fields.ts'
-import { expectNoPageErrors, newSession, openReady, openSettings, sendPrompt, toolNamesOf, waitForMainTurnRequest, waitForModelRequest } from './support/dsh-web'
+import { closeSettings, expectNoPageErrors, newSession, openReady, openSettings, sendPrompt, toolNamesOf, waitForMainTurnRequest, waitForModelRequest } from './support/dsh-web'
 
 /** 开关的无障碍名（`src/client/locales.ts` 的 `astGrepEnabled`）。 */
 const AST_GREP_TOGGLE = '启用 ast_grep'
@@ -175,6 +175,60 @@ test('「最大超时」存下后，模型看到的说明和命令的时限都�
     await setLimit(original)
   }
   await expectUnlimited()
+  await expectNoPageErrors(browser)
+})
+
+test('命令说明的提示词能套用中文模板，存下后模型就收到它，清空又回到默认', async ({ app, screen, browser }) => {
+  const { mockUrl } = await openReady(app, screen, browser)
+  const editor = screen.getByRole('textbox', { name: zh.bashDescriptionPrompt, exact: true })
+  const dialog = browser.locator('.tpt-dialog')
+  const inDialog = (name: string) => dialog.getByRole('button', { name, exact: true })
+
+  const openEditor = async (): Promise<void> => {
+    await openSettings(screen)
+    await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+    await screen.getByRole('tab', { name: zh.tabBash, exact: true }).tap()
+    await screen.getByRole('button', { name: `${zh.bashInitEdit} ${zh.bashDescriptionPrompt}`, exact: true }).tap()
+    await expect(editor).toBeVisible()
+  }
+  const saveEditor = async (): Promise<void> => {
+    await inDialog(zh.save).tap()
+    await expect(dialog).toBeHidden()
+    await closeSettings(screen)
+  }
+  /** 新会话里模型收到的 `description` 参数说明。 */
+  const received = async (): Promise<string> => {
+    const marker = `E2E-PROMPT-${String(Date.now())}`
+    await newSession(screen)
+    await sendPrompt(screen, marker)
+    const { tools } = (await waitForMainTurnRequest(mockUrl, marker)).body as { tools: Array<{ function: { name: string; parameters: { properties: Record<string, { description: string }> } } }> }
+    return tools.find(tool => tool.function.name === 'bash')!.function.parameters.properties.description!.description
+  }
+
+  const original = await received()
+  await openEditor()
+  // 没改过时框是空的，灰字就是模型现在收到的那一段。
+  expect(await editor.inputValue()).toBe('')
+  await expect(editor).toHaveAttribute('placeholder', original)
+  await app.screenshot('description-prompt-default')
+  await inDialog('简体中文').tap()
+  const chinese = await editor.inputValue()
+  expect(chinese).toContain('必须用简体中文写')
+  await app.screenshot('description-prompt-chinese')
+
+  // 没保存就关：先问，选「继续编辑」文字还在。
+  await inDialog(zh.bashInitCancel).tap()
+  await inDialog(zh.cmdCloseKeep).tap()
+  expect(await editor.inputValue()).toBe(chinese)
+  try {
+    await saveEditor()
+    expect(await received()).toBe(chinese)
+  } finally {
+    await openEditor()
+    await inDialog(zh.textEditorDefault).tap()
+    await saveEditor()
+  }
+  expect(await received()).toBe(original)
   await expectNoPageErrors(browser)
 })
 

@@ -34,6 +34,12 @@ export interface ToolForm {
   resetField: (field: string) => void
   /** @returns true when the Host accepted every submitted field. */
   save: () => Promise<boolean>
+  /**
+   * Write one field right away, for a dialog with a save button of its own.
+   * What is staged for the other fields stays staged.
+   * @returns true when the Host accepted the value.
+   */
+  commit: (field: string, value: ToolPlusFieldValue) => Promise<boolean>
   discard: () => void
 }
 
@@ -112,6 +118,7 @@ function controlOf(field: ToolPlusField, snap: Snapshot, staged: Staged): FieldC
     case 'boolean': return { ...common, kind: 'boolean', checked: value === true }
     case 'select':
     case 'model': return { ...common, kind: field.kind, value: String(value), options: field.options ?? [] }
+    case 'text': return { ...common, kind: 'text', value: String(value) }
     case 'order': return { ...common, kind: 'order', value: value as readonly string[], options: field.options ?? [], comparison: field.comparison }
     // Not part of the staged form: the section renders its own button row.
     case 'action': return undefined
@@ -251,6 +258,23 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
   }, [])
   const resetField = useCallback((field: string) => { stage(field, null) }, [stage])
 
+  const write = useCallback((field: string, outcome: Exclude<Outcome, { kind: 'invalid' }>): Promise<boolean> =>
+    outcome.kind === 'set' ? scope.set(field, outcome.value) : scope.unset(field), [scope])
+
+  const commit = useCallback(async (name: string, value: ToolPlusFieldValue): Promise<boolean> => {
+    const field = fields.find(candidate => candidate.name === name)
+    if (!writable || field === undefined) return false
+    const outcome = outcomeOf(field, value, baseOf(snap, field))
+    if (outcome.kind === 'invalid') return false
+    try {
+      if (changesDocument(outcome, storedOf(snap, field)) && !await write(name, outcome)) return false
+    } catch {
+      return false
+    }
+    setStaged(({ [name]: _written, ...others }) => others)
+    return true
+  }, [fields, snap, writable, write])
+
   const save = useCallback(async (): Promise<boolean> => {
     if (!writable || invalid) return false
     // Snapshot what this save submits: anything typed while the writes are in
@@ -261,7 +285,7 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
     let accepted = true
     try {
       for (const { field, outcome } of pending) {
-        accepted = (outcome.kind === 'set' ? await scope.set(field, outcome.value) : await scope.unset(field)) && accepted
+        if (outcome.kind !== 'invalid') accepted = await write(field, outcome) && accepted
       }
     } catch {
       accepted = false
@@ -273,7 +297,7 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
     if (accepted) setStaged(prev => unsaved(prev, submitted))
     else setFailed(true)
     return accepted
-  }, [scope, writable, invalid, staged, pending])
+  }, [write, writable, invalid, staged, pending])
 
   const discard = useCallback(() => {
     setFailed(false)
@@ -281,5 +305,5 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
   }, [])
 
   const shell: SettingsFormShell = { available: snap.status === 'ready', writable, dirty, invalid, saving, failed }
-  return { shell, status: snap.status, draftDropped, controls, edit: stage, resetField, save, discard }
+  return { shell, status: snap.status, draftDropped, controls, edit: stage, resetField, save, commit, discard }
 }

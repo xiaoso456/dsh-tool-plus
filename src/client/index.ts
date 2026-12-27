@@ -93,6 +93,12 @@ export function apply(ctx: ClientContext): void {
     order: 16,
     label: () => ctx.locale.bind(BASH_PLUS_LOCALE_NS)('nav'),
     locale: BASH_PLUS_LOCALE_NS,
-    inject: (): ToolPlusSectionInjected => ({ form }),
+    inject: (): ToolPlusSectionInjected => ({
+      form,
+      language: () => {
+        const { active, locales } = ctx.locale.getSnapshot()
+        return locales.find(({ id }) => id === active) ?? { id: active, label: active }
+      },
+    }),
   }, ToolPlusSection))), 'tool-plus: settings page')
 }

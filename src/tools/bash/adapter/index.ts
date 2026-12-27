@@ -17,6 +17,7 @@ import type { JobHandle, JobHooks, JobId, JobSpec, JobView } from '@deepseek-ai/
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import { descriptionPrompt } from '../../../config/bash-description-prompt.ts'
 import type { RuntimeConfig } from '../../../config/settings.ts'
 import { TOOL_SECTION_ORDERS } from '../../../tool-section-orders.ts'
 import { bashCardMeta } from '../../../web/host/bash.ts'
@@ -145,7 +146,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       description: {
         type: 'string',
         ...(cfg.bashDescriptionRequired ? { required: true } : {}),
-        description: `${cfg.bashDescriptionRequired ? 'One-line' : 'Optional one-line'} description of what this command does in active voice, 5-10 words (shown in the UI). Examples: "ls" → "List files in current directory"; "git status" → "Show working tree status"; "npm install" → "Install package dependencies".`,
+        description: descriptionPrompt(cfg),
       },
       timeout: { type: 'number', description: timeoutParameterDescription(cfg) },
       cwd: { type: 'string', description: 'Working directory for this command. Defaults to the session workspace; a relative path is resolved against the session cwd.' },
