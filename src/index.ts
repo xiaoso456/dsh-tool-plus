@@ -30,6 +30,7 @@ import { registerAstEdit } from './tools/ast-edit/adapter/index.ts'
 import { registerAstEditSettling } from './tools/ast-edit/adapter/settle.ts'
 import { registerAstGrep } from './tools/ast-grep/adapter/index.ts'
 import { installBashLifecycle, registerBash } from './tools/bash/adapter/index.ts'
+import { ensureCommandsInstalled } from './tools/bash/dsh-cmds-install.ts'
 import { sweepStaleSnapshots } from './tools/bash/shell-snapshot.ts'
 import { sweepStaleSpillFiles } from './tools/bash/spill.ts'
 import { runtimeLogger, setRuntimeLogger } from './tools/shared/logger.ts'
@@ -68,6 +69,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   sweepStaleSnapshots()
   sweepStaleSpillFiles()
   sweepStaleArtifacts()
+
+  // Not awaited: a shell that comes before it is done waits for it.
+  void ensureCommandsInstalled()
 
   // Config-sensitive tool surfaces (bash prompt/schema, read hashline mode,
   // edit mode, and optional ast_grep / ast_edit toggles) re-register cleanly

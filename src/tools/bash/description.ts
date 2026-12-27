@@ -1,11 +1,9 @@
 /**
  * bash 的工具描述：**由当前配置决定**，不再是写死的一段话。
  *
- * 为什么必须随配置变（issue #4）：持久性取决于两条路径的选择——
- * - autoBackgroundMs > 0（默认）：每条命令都登记成作业，作业在独立 Shell（键里带 :async: 与 jobId）里跑完即删，
- *   所以只有会话工作目录（插件层回写 state.cwd）会跟随 cd，变量/别名/函数都不保留；
- * - autoBackgroundMs === 0：命令直接走直连路径，复用会话的持久 Shell，变量与函数都保持；
- * - useShellCommandWrapper：命令被 bash -c 包一层子进程，变量回流不到会话 Shell，即使上一条成立也不持久。
+ * 为什么必须随配置变（issue #4）：命令都跑在会话的持久 Shell 里，变量、别名、函数会保留；
+ * 但 useShellCommandWrapper 把命令包进一层 bash -c，里面设的东西回不到会话 Shell，就不能这么说。
+ * 能否转后台、能否显式 async 也各由一项设置决定。
  *
  * 写死一句话就等于对其中一种配置说假话。上游 oh-my-pi 的做法也是按配置渲染描述
  * （它的提示词模板按 autoBackgroundEnabled 分支），这里是同一思路的 DSH 版本：
@@ -19,8 +17,7 @@ import { hardLimitMs, resolveDeadline } from './timeout-meta.ts'
 /** 描述里与持久性有关的三个事实。 */
 export interface BashDescriptionFacts {
   /**
-   * 每次调用是否可能换一个 Shell（= 不能承诺变量保持）。
-   * 自动后台开着时成立；bash -c 包裹时也成立，因为它把命令放进子进程。
+   * 每次调用是否各在一层新的 Shell 里（= 变量不保留）：只在 bash -c 包裹时成立。
    */
   perCallShell: boolean
   /** 超阈值的长命令是否会自动转后台（影响要不要写那段提示）。 */
@@ -36,7 +33,7 @@ export interface BashDescriptionFacts {
  */
 export function bashDescriptionFacts(cfg: RuntimeConfig): BashDescriptionFacts {
   return {
-    perCallShell: cfg.autoBackgroundMs > 0 || cfg.useShellCommandWrapper === true,
+    perCallShell: cfg.useShellCommandWrapper === true,
     autoBackground: cfg.autoBackgroundMs > 0,
     explicitAsync: cfg.enableRunInBackground,
   }
@@ -46,9 +43,9 @@ export function bashDescriptionFacts(cfg: RuntimeConfig): BashDescriptionFacts {
 const PERSISTENT = 'The bash tool runs commands in one persistent shell: the session working directory and exported shell variables '
   + '(including aliases and shell functions) carry over between calls. '
 
-/** 非持久时的第一句：只有工作目录跟随 cd。 */
-const PER_CALL = 'The bash tool runs a command in a shell; the session working directory follows `cd` across calls, but other shell state '
-  + '(`export`-ed variables, aliases, shell functions) does not persist between calls. '
+/** 非持久时的第一句：命令里设的都不保留；只有开头的 `cd <dir> &&` 由插件接手（cd-workdir.ts），会留到下一次。 */
+const PER_CALL = 'The bash tool runs a command in a shell of its own; shell state (`export`-ed variables, aliases, shell functions) '
+  + 'does not persist between calls, and neither does `cd`, except a leading `cd <dir> && ...`. '
 
 /** 命令形态：两种 shell 配置下都成立，接在持久性说明之后。 */
 const COMMAND_STYLE = 'One fact command/pipeline; dependencies use `&&`. '

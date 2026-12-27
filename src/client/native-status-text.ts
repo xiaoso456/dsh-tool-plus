@@ -26,6 +26,7 @@ const COMMANDS_PROBLEMS: Record<Extract<BundledCommandsStatusValue, { status: 'f
   'package-missing': ['componentMissing', 'bundledCommandsMissing'],
   'binary-missing': ['componentBinaryMissing', 'bundledCommandsBinaryMissing'],
   'not-loaded': ['componentNotLoaded', 'bundledCommandsNotLoaded'],
+  'not-installed': ['componentNotWorking', 'bundledCommandsNotInstalled'],
 }
 
 const CONSOLE_PROBLEMS: Record<Extract<HiddenConsoleStatusValue, { status: 'failed' }>['reason'], [BashPlusLocaleKey, BashPlusLocaleKey]> = {

@@ -10,8 +10,10 @@ import { browseDirectory } from '../../src/host/command-browse.ts'
 import { closeSessionShells, executeBash } from '../../src/tools/bash/bash-executor.ts'
 import { buildCatalog, debugCommand, inspectShellEnv, scanCommands } from '../../src/tools/bash/command-catalog.ts'
 import { buildCommandScript, parseCommandSettings, writeCommandSettings, type CommandOverride } from '../../src/tools/bash/command-config.ts'
-import { bundledCommandsStatus, bundledCommandsStatusFromFacts, renderDshCmdsFallbackSnippet, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
+import { DSH_CMDS_COMMANDS, resolveDshCmdsBinary } from '../../src/tools/bash/dsh-cmds.ts'
+import { bundledCommandsDir, bundledCommandsStatus, bundledCommandsStatusFromFacts, commandsPathSnippet, installCommands } from '../../src/tools/bash/dsh-cmds-install.ts'
 import { readPathPrograms, splitPathEntries } from '../../src/tools/bash/path-programs.ts'
+import { mountPlugin } from '../support/plugin-host.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
 
 const windows = process.platform === 'win32'
@@ -58,9 +60,9 @@ describe('the saved choices', () => {
 })
 
 describe('the catalog', () => {
-  const raw = { builtins: ['cd', 'cat'], disabled: [], commands: ['cd', 'cat', 'git'], functions: ['zip', 'conda'] }
-  const system = (name: string) => name === 'tree' ? 'C:/Windows/System32/tree.com' : ['cd', 'git'].includes(name) ? `C:/bin/${name}.exe` : undefined
-  const listed = ['zip', 'cat', 'cd', 'conda', 'git', 'ghost', 'tree']
+  const raw = { builtins: ['cd', 'cat'], disabled: [], commands: ['cd', 'cat', 'git', 'zip', 'gzip', 'rev'], functions: ['conda', 'rev'] }
+  const system = (name: string) => name === 'tree' ? 'C:/Windows/System32/tree.com' : ['cd', 'git', 'gzip'].includes(name) ? `C:/bin/${name}.exe` : undefined
+  const listed = ['zip', 'cat', 'cd', 'conda', 'git', 'ghost', 'tree', 'gzip', 'rev']
   const rows = (overrides: Parameters<typeof buildCatalog>[1]) => Object.fromEntries(
     buildCatalog(raw, overrides, system).entries.filter(({ name }) => listed.includes(name)).map(({ name, ...row }) => [name, row]))
 
@@ -71,6 +73,9 @@ describe('the catalog', () => {
       cd: { origin: 'bash', active: 'builtin', systemPath: 'C:/bin/cd.exe' },
       conda: { origin: 'fn', active: 'function' },
       git: { origin: 'sys', active: 'path' },
+      // Also among ours, but the system and the user come first.
+      gzip: { origin: 'sys', active: 'path' },
+      rev: { origin: 'fn', active: 'function' },
     })
   })
 
@@ -101,14 +106,14 @@ describe('the catalog', () => {
     const files = [path.join(first, program('both')), path.join(second, program('both')), path.join(second, program('late'))]
     for (const file of files) fs.chmodSync(file, 0o755)
     fs.writeFileSync(path.join(second, 'notes.txt'), '')
-    const { names, find } = await readPathPrograms([first, path.join(first, 'gone'), second].join(path.delimiter))
+    const { names, find } = await readPathPrograms([first, path.join(first, 'gone'), second])
     expect([...names].sort()).toEqual(['both', 'late'])
     expect(['both', 'late', 'folder', 'absent'].map(find)).toEqual([files[0], files[2], undefined, undefined])
   })
 
   it.runIf(windows)('tries the Windows extensions in their order, in any case', async () => {
     const dir = tempDir({ 'Tool.CMD': '', 'tool.exe': '', 'script': '' })
-    const { names, find } = await readPathPrograms(dir + path.delimiter)
+    const { names, find } = await readPathPrograms([dir])
     expect(find('TOOL')).toBe(path.join(dir, 'tool.exe'))
     // A shell runs such a file, but it is not a command name Windows would offer.
     expect(find('script')).toBe(path.join(dir, 'script'))
@@ -204,11 +209,12 @@ describe('the bundled commands', () => {
   })
 
   it.each([
-    ['the program of the package', { inUse: '/pkg/dsh-cmds', shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'active', version: '0.1.1' }],
-    ['another program than the one of the package', { inUse: '/mine/dsh-cmds', shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'active', version: 'local' }],
-    ['a package that was never installed', { inUse: undefined, shipped: undefined, version: undefined }, { status: 'failed', reason: 'package-missing' }],
-    ['a package without a program for this system', { inUse: undefined, shipped: undefined, version: '0.1.1' }, { status: 'failed', reason: 'binary-missing' }],
-    ['a package installed after the first shell', { inUse: undefined, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'failed', reason: 'not-loaded' }],
+    ['the program of the package', { inUse: '/pkg/dsh-cmds', installed: true, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'active', version: '0.1.1' }],
+    ['another program than the one of the package', { inUse: '/mine/dsh-cmds', installed: true, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'active', version: 'local' }],
+    ['a package that was never installed', { inUse: undefined, installed: false, shipped: undefined, version: undefined }, { status: 'failed', reason: 'package-missing' }],
+    ['a package without a program for this system', { inUse: undefined, installed: false, shipped: undefined, version: '0.1.1' }, { status: 'failed', reason: 'binary-missing' }],
+    ['a package installed after the first shell', { inUse: undefined, installed: false, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'failed', reason: 'not-loaded' }],
+    ['commands that could not be put in place', { inUse: '/pkg/dsh-cmds', installed: false, shipped: '/pkg/dsh-cmds', version: '0.1.1' }, { status: 'failed', reason: 'not-installed' }],
   ])('the settings page on %s', (_case, facts, status) => {
     const actual = bundledCommandsStatusFromFacts(facts)
     expect(actual).toEqual(status)
@@ -217,16 +223,99 @@ describe('the bundled commands', () => {
     }
   })
 
-  it('are reported as working where they are', () => {
-    expect(bundledCommandsStatus().status).toBe(resolveDshCmdsBinary() === undefined ? 'failed' : 'active')
+  it('are reported as working where they are', async () => {
+    expect((await bundledCommandsStatus()).status).toBe(resolveDshCmdsBinary() === undefined ? 'failed' : 'active')
   })
 
-  it('stand in for a missing command only', async () => {
-    const snippet = renderDshCmdsFallbackSnippet('/no/such/dsh-cmds')
-    const { output } = await executeBash(`rev() { echo mine; }\n${snippet}\nrev`, { sessionKey: 'commands-spec-fallback' })
-    expect(output.split('\n')[0]).toBe('mine')
-    // Windows ships a `tree` that is not this one.
-    expect(renderDshCmdsFallbackSnippet('x', { platform: 'win32' })).toContain('/system32/tree.com')
+  describe('as files', () => {
+    const fileOf = (dir: string, name: string) => path.join(dir, windows ? `${name}.exe` : name)
+
+    it('are there under every name, replaced when the program changes, and left alone otherwise', async () => {
+      const from = tempDir({ old: 'program 1', new: 'program 2' })
+      const dir = path.join(tempDir(), 'deep/bin')
+      const contents = () => new Set(DSH_CMDS_COMMANDS.map(name => fs.readFileSync(fileOf(dir, name), 'utf8')))
+      // Two DSH may start at the same time.
+      await Promise.all([1, 2, 3].map(() => installCommands(path.join(from, 'old'), dir)))
+      expect(contents()).toEqual(new Set(['program 1']))
+      const before = fs.statSync(fileOf(dir, 'zip'), { bigint: true }).ino
+      await installCommands(path.join(from, 'old'), dir)
+      expect(fs.statSync(fileOf(dir, 'zip'), { bigint: true }).ino).toBe(before)
+      fs.rmSync(fileOf(dir, 'rev'))
+      await installCommands(path.join(from, 'new'), dir)
+      expect(contents()).toEqual(new Set(['program 2']))
+      expect(fs.readdirSync(dir)).toHaveLength(DSH_CMDS_COMMANDS.length)
+    })
+
+    it.skipIf(resolveDshCmdsBinary() === undefined)('are put there when the plugin starts', async () => {
+      vi.stubEnv('DSH_HOME', tempDir())
+      const host = await mountPlugin({})
+      await vi.waitFor(() => { for (const name of DSH_CMDS_COMMANDS) expect(fs.existsSync(fileOf(bundledCommandsDir(), name)), name).toBe(true) }, 10_000)
+      await host.dispose()
+    })
+
+    it('a directory that cannot be written costs the commands, not the shell', async () => {
+      vi.stubEnv('DSH_HOME', path.join(tempDir({ file: '' }), 'file'))
+      expect(await executeBash('echo fine', { sessionKey: 'commands-spec-unwritable' })).toMatchObject({ output: 'fine\n', exitCode: 0 })
+      if (resolveDshCmdsBinary() !== undefined) expect(await bundledCommandsStatus()).toEqual({ status: 'failed', reason: 'not-installed' })
+    })
+  })
+
+  describe.skipIf(resolveDshCmdsBinary() === undefined)('in a shell', () => {
+    // Only what every system has, and nothing of ours: the outcome must not depend on what this machine has installed.
+    const bare = windows ? 'C:/Windows/System32' : '/nowhere'
+    const run = async (command: string, init = '', options = {}) => {
+      vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': `export PATH='${bare}'\n${init}` }))
+      const cwd = tempDir({ 'in.txt': 'abc\n', 's.sh': 'rev in.txt\n', 'x.sh': '#!/usr/bin/env bash\nrev in.txt\n' })
+      fs.chmodSync(path.join(cwd, 'x.sh'), 0o755)
+      return (await executeBash(command, { cwd, initScriptEnabled: true, sessionKey: `commands-spec-${path.basename(cwd)}`, ...options })).output.trim()
+    }
+
+    it.each([
+      'rev in.txt', 'cat in.txt | rev', 'echo "$(rev in.txt)"', 'source ./s.sh', 'bash s.sh', 'sh s.sh', './x.sh', "bash -c 'rev in.txt'",
+      'echo in.txt | xargs rev', 'env rev in.txt', 'find . -name in.txt -exec rev {} \\;',
+    ])('answer to `%s`', async (command) => {
+      expect(await run(command)).toBe('cba')
+    })
+
+    it('answer in a command that is wrapped in `bash -c`', async () => {
+      expect(await run('rev in.txt', '', { useShellCommandWrapper: true })).toBe('cba')
+    })
+
+    it('come after what the user has, however and whenever it got there', async () => {
+      const mine = tempDir({ [windows ? 'rev.cmd' : 'rev']: windows ? '@echo mine\r\n' : '#!/bin/sh\necho mine\n' })
+      if (!windows) fs.chmodSync(path.join(mine, 'rev'), 0o755)
+      const add = `export PATH="${slashed(mine)}${path.delimiter}$PATH"`
+      expect(await run('rev in.txt', add)).toBe('mine')
+      expect(await run(`${add}; rev in.txt`)).toBe('mine')
+      expect(await run('rev in.txt', 'rev() { echo function; }')).toBe('function')
+      expect(await run('rev in.txt', "alias rev='echo alias'; shopt -s expand_aliases")).toBe('alias in.txt')
+    })
+
+    it.runIf(windows)('replace the `tree` of Windows, but not another one or a function', async () => {
+      expect(await run('tree --version')).toMatch(/^tree 1\./)
+      expect(await run('tree', 'tree() { echo function; }')).toBe('function')
+      const mine = tempDir({ 'tree.cmd': '@echo mine\r\n' })
+      expect(await run('tree', `export PATH="${slashed(mine)};$PATH"`)).toBe('mine')
+      expect(await run("tree --version", "alias tree='tree -a'; shopt -s expand_aliases")).toMatch(/^tree 1\./)
+    })
+
+    it('are listed as ours, unless the system has the command', async () => {
+      const mine = tempDir({ [windows ? 'zip.exe' : 'zip']: '' })
+      if (!windows) fs.chmodSync(path.join(mine, 'zip'), 0o755)
+      vi.stubEnv('DSH_HOME', tempDir({ 'tool-plus/bash-init.sh': `export PATH='${slashed(mine)}${path.delimiter}${bare}'\n` }))
+      const { entries } = await scanCommands(resolveConfig({ snapshotEnabled: false }), true)
+      const of = (name: string) => entries.find(entry => entry.name === name)
+      for (const name of DSH_CMDS_COMMANDS.filter(name => name !== 'zip')) expect(of(name), name).toMatchObject({ origin: 'new', active: 'builtin' })
+      expect(of('rev')?.systemPath).toBeUndefined()
+      expect(of('rev.exe')).toBeUndefined()
+      expect(of('zip')).toMatchObject({ origin: 'sys', active: 'path' })
+      expect(fs.existsSync(bundledCommandsDir())).toBe(true)
+    }, 30_000)
+  })
+
+  it('are added to PATH in the form of the system', () => {
+    expect(commandsPathSnippet("/home/o'neil/bin", 'linux')).toContain(`:/home/o'`)
+    expect(commandsPathSnippet('C:\\Users\\me\\bin', 'win32')).toContain(';C:/Users/me/bin')
   })
 
   it.skipIf(resolveDshCmdsBinary() === undefined)('work, each of them', async () => {

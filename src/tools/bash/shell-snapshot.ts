@@ -40,6 +40,8 @@ function loadFnEnvHelper(): string {
 const fnEnvHelper = loadFnEnvHelper();
 
 const cachedSnapshotPaths = new Map<string, string>();
+/** Calls that come while a file is being made share it: another one would mean another session shell. */
+const inflightSnapshots = new Map<string, Promise<string | null>>();
 const SNAPSHOT_TIMEOUT_MS = 2_000;
 
 /**
@@ -291,7 +293,24 @@ export async function getOrCreateSnapshot(
 	const cacheKey = JSON.stringify([shell, capture, additions]);
 	const cached = cachedSnapshotPaths.get(cacheKey);
 	if (cached && markInUse(cached)) return cached;
+	const inflight = inflightSnapshots.get(cacheKey);
+	if (inflight) return inflight;
 
+	const creation = createSnapshot(shell, env, { capture, additions, timeoutMs }).then((snapshotPath) => {
+		inflightSnapshots.delete(cacheKey);
+		if (snapshotPath !== null) cachedSnapshotPaths.set(cacheKey, snapshotPath);
+		return snapshotPath;
+	});
+	inflightSnapshots.set(cacheKey, creation);
+	return creation;
+}
+
+/** Write a new snapshot file; null when that is not possible. */
+async function createSnapshot(
+	shell: string,
+	env: Record<string, string | undefined>,
+	{ capture, additions, timeoutMs }: { capture: boolean; additions: readonly string[]; timeoutMs: number },
+): Promise<string | null> {
 	const dir = snapshotDir();
 	const snapshotPath = path.join(dir, `snapshot-${crypto.randomUUID()}.sh`);
 	try {
@@ -315,7 +334,6 @@ export async function getOrCreateSnapshot(
 		runtimeLogger().warn("shell-snapshot: cannot write the snapshot", { dir, err: String(err) });
 		return null;
 	}
-	cachedSnapshotPaths.set(cacheKey, snapshotPath);
 	return snapshotPath;
 }
 

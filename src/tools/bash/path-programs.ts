@@ -56,11 +56,11 @@ async function runnableFiles(dir: string): Promise<string[]> {
   }
 }
 
-/** Read every directory of `pathValue`. */
-export async function readPathPrograms(pathValue: string): Promise<PathPrograms> {
+/** Read the directories of a `$PATH`, in its order. */
+export async function readPathPrograms(pathEntries: readonly string[]): Promise<PathPrograms> {
   const windows = process.platform === 'win32'
   const keyOf = (file: string): string => windows ? file.toLowerCase() : file
-  const directories = await Promise.all([...new Set(splitPathEntries(pathValue))].map(async (dir) => {
+  const directories = await Promise.all([...new Set(pathEntries)].map(async (dir) => {
     const files = await runnableFiles(dir)
     return { dir, files: new Map(files.map(file => [keyOf(file), file])) }
   }))

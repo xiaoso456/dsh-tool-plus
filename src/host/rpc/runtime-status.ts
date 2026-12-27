@@ -14,7 +14,7 @@ import {
   type BrowserDetectValue,
   type NativeComponentsValue,
 } from '../../rpc/runtime-status.ts'
-import { bundledCommandsStatus } from '../../tools/bash/dsh-cmds.ts'
+import { bundledCommandsStatus } from '../../tools/bash/dsh-cmds-install.ts'
 import { rmSafeStatus } from '../../tools/bash/rm-safe-status.ts'
 import { readNativeStatus } from '../../tools/shared/native-status.ts'
 import { probeBrowsers } from '../browser-detect.ts'
@@ -27,9 +27,9 @@ export function runtimeStatusEndpoints(config: () => RuntimeConfig, hostConsole:
   return {
     [BROWSER_DETECT_ENDPOINT]: (): BrowserDetectValue => ({ found: probeBrowsers() }),
     [FILE_OPEN_SPEED_ENDPOINT]: probeFileOpen,
-    [NATIVE_STATUS_ENDPOINT]: (): NativeComponentsValue => ({
+    [NATIVE_STATUS_ENDPOINT]: async (): Promise<NativeComponentsValue> => ({
       engine: readNativeStatus(),
-      bundledCommands: bundledCommandsStatus(),
+      bundledCommands: await bundledCommandsStatus(),
       hiddenConsole: hiddenConsoleStatus(hostConsole, installedConsoleVersion()),
     }),
     [RM_SAFE_STATUS_ENDPOINT]: () => rmSafeStatus(config()),

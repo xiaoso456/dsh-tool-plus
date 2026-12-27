@@ -49,7 +49,7 @@ export function emptyCommandSettings(): CommandSettings {
 }
 
 /** Directory the plugin owns under $DSH_HOME. */
-function stateDir(): string {
+export function stateDir(): string {
   const home = process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh')
   return path.join(home, 'tool-plus')
 }

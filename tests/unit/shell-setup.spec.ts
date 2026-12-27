@@ -107,6 +107,12 @@ describe('the snapshot file', () => {
     expect(text.trimEnd().endsWith('OURS=last')).toBe(true)
   }, 30_000)
 
+  it('calls that come while it is being made get the same file', async () => {
+    // Another file would mean another session shell, where the variables of the others are missing.
+    const make = () => getOrCreateSnapshot(bash, { HOME: tempDir().replace(/\\/g, '/') }, { captureUserRc: true, additions: ['SHARED=1'], platform: 'linux', timeoutMs: 20_000 })
+    expect(new Set(await Promise.all([make(), make(), make()])).size).toBe(1)
+  }, 30_000)
+
   it('still has our lines when the rc cannot be captured', async () => {
     const file = await getOrCreateSnapshot('no-such-bash', {}, { captureUserRc: true, additions: ['OURS=1'], platform: 'linux' })
     expect(fs.readFileSync(file!, 'utf8')).toContain('OURS=1')

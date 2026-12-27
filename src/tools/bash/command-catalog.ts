@@ -18,9 +18,10 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { shellBuiltins } from '@oh-my-pi/pi-natives'
 import type { RuntimeConfig } from '../../config/settings.ts'
-import { createWarmShell } from './bash-executor.ts'
+import { createStartedShell } from './bash-executor.ts'
 import { readCommandSettings, type CommandOverride } from './command-config.ts'
 import { DSH_CMDS_COMMANDS, fallbackAnswers } from './dsh-cmds.ts'
+import { bundledCommandsDir } from './dsh-cmds-install.ts'
 import { quoteShellArg } from './shell-quote.ts'
 import { DEFAULT_INIT_FUNCTIONS, defaultInitScriptPath } from './init-script.ts'
 import { readPathPrograms, splitPathEntries } from './path-programs.ts'
@@ -135,7 +136,10 @@ export function buildCatalog(
   const disabled = new Set(raw.disabled)
   // Those only pass a call on: what answers is still the program of that name.
   const functions = new Set(raw.functions.filter(name => !DEFAULT_INIT_FUNCTIONS.includes(name)))
-  const bundled = new Set(DSH_CMDS_COMMANDS.filter(name => functions.has(name)))
+  const known = new Set(raw.commands)
+  // A function comes before PATH, so one of such a name is the user's; only `tree` gets one from this plugin.
+  const bundled = new Set(DSH_CMDS_COMMANDS.filter(name =>
+    known.has(name) && fallbackAnswers(name, system(name)) && (name === 'tree' || !functions.has(name))))
 
   /** A choice is itself a shell function or a disabled builtin, so a chosen name is read past what it did to the shell. */
   const originOf = (name: string, chosen: boolean, systemPath: string | undefined): CommandOrigin => {
@@ -192,7 +196,7 @@ async function runInFreshShell(
   command: string,
   { timeoutMs, maxOutput = Infinity }: { timeoutMs: number; maxOutput?: number },
 ): Promise<CommandDebugRunResult> {
-  const shell = await createWarmShell(shellOptions(config))
+  const shell = await createStartedShell(shellOptions(config))
   if (shell === null) throw new Error('无法创建 shell（初始化失败）')
   let output = ''
   let truncated = false
@@ -232,8 +236,15 @@ export async function scanCommands(config: RuntimeConfig, force = false): Promis
   if (!force && cached?.shell === shell && Date.now() - cached.catalog.scannedAt < CACHE_TTL_MS) return cached.catalog
   const started = Date.now()
   const parsed = parseScanOutput(await runScript(config, SCAN_SCRIPT, 30_000))
-  const programs = await readPathPrograms(parsed.pathValue ?? process.env.PATH ?? process.env.Path ?? '')
-  const commands = [...new Set([...parsed.commands, ...programs.names])]
+  // The plugin's own programs are on that PATH too; they are no answer to what the system has.
+  const own = path.resolve(bundledCommandsDir())
+  const directories = splitPathEntries(parsed.pathValue ?? process.env.PATH ?? process.env.Path ?? '')
+  const isOwn = (dir: string): boolean => path.resolve(dir) === own
+  const [programs, bundled] = await Promise.all([
+    readPathPrograms(directories.filter(dir => !isOwn(dir))),
+    readPathPrograms(directories.filter(isOwn)),
+  ])
+  const commands = [...new Set([...parsed.commands, ...programs.names, ...bundled.names])]
   const catalog = {
     ...buildCatalog({ ...parsed, commands }, readCommandSettings().commands, programs.find),
     scanMs: Date.now() - started,

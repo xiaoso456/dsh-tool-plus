@@ -11,7 +11,7 @@
  */
 
 import { commandOverridesSnippet } from './command-config.ts'
-import { dshCmdsFallbackSnippet } from './dsh-cmds.ts'
+import { commandsPathSnippet, ensureCommandsInstalled } from './dsh-cmds-install.ts'
 import { initScriptSetup } from './init-script.ts'
 import { rmSafeFunction } from './rm-safe.ts'
 import { getOrCreateSnapshot } from './shell-snapshot.ts'
@@ -51,11 +51,12 @@ export async function shellStartup(
   const rmSafe = options.rmSafe === true
   // Off yields neither a line nor an environment, so switching it off cannot leave a changed PATH behind.
   const init = initScriptSetup(options.initScriptEnabled === true)
+  const commandsDir = await ensureCommandsInstalled()
   // Later lines win.
   const additions = [
     init.sourceLine,
-    // Only where nothing on this machine provides the command.
-    dshCmdsFallbackSnippet(),
+    // After the init script, which may set a PATH of its own.
+    commandsDir === undefined ? undefined : commandsPathSnippet(commandsDir),
     // The Command Panel's choices.
     commandOverridesSnippet(),
     rmSafe ? rmSafeFunction() : undefined,

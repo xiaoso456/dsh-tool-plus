@@ -61,8 +61,11 @@ export type HiddenConsoleStatusValue =
 export type BundledCommandsStatusValue =
   /** `version` is `local` for a program that is not the package's own, such as a build in a checkout. */
   | { status: 'active'; version: string }
-  /** `not-loaded`: the package is complete now, but was not when the first shell needed it. */
-  | { status: 'failed'; reason: 'package-missing' | 'binary-missing' | 'not-loaded' }
+  /**
+   * `not-loaded`: the package is complete now, but was not when the first shell needed it.
+   * `not-installed`: the commands could not be put into the plugin's directory, or were removed from it.
+   */
+  | { status: 'failed'; reason: 'package-missing' | 'binary-missing' | 'not-loaded' | 'not-installed' }
 
 /** native/status result. */
 export interface NativeComponentsValue {

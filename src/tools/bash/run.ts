@@ -1,11 +1,10 @@
 /**
  * One bash run in the plugin's terms. The foreground path and background jobs
- * differ only in which shell they use, who may cancel it, and who listens to
- * the stream. What the executor is asked for, and how its answer becomes the
- * tool's value, is decided here once for both.
+ * differ only in who may cancel it and who listens to the stream. What the
+ * executor is asked for, and how its answer becomes the tool's value, is
+ * decided here once for both.
  * @module @xiaoso/dsh-tool-plus/bash/run
  */
-import type { Shell } from '@oh-my-pi/pi-natives'
 import type { RuntimeConfig } from '../../config/settings.ts'
 import { executeBash } from './bash-executor.ts'
 import { registerChildJobs, type ChildJobHost } from './child-jobs.ts'
@@ -31,12 +30,10 @@ export interface BashRun {
   /** Command-scoped environment. */
   env: Record<string, string>
   config: RuntimeConfig
-  /** Runs sharing a key share one persistent shell; an `:async:` key gets its own. */
+  /** Runs sharing a key share one persistent shell; one that overlaps another works on a copy of it. */
   sessionKey: string
   signal: AbortSignal
   onChunk?: (chunk: string) => void
-  /** A shell leased from the warm pool, for `:async:` keys only. */
-  warmShell?: Shell
   /** Where `cmd &` children go that outlive the command; without it they run on unseen. */
   childJobs?: ChildJobHost
 }
@@ -59,7 +56,6 @@ export async function runBash(run: BashRun): Promise<BashForegroundOutput> {
     artifactPath: allocateSpillFile(),
     onMinimizedSave: saveOriginalText,
     ...run.onChunk !== undefined ? { onChunk: run.onChunk } : {},
-    ...run.warmShell !== undefined ? { warmShell: run.warmShell } : {},
     observeJobs: run.childJobs !== undefined,
   })
   const backgroundJobs = run.childJobs === undefined ? [] : registerChildJobs({
@@ -79,6 +75,7 @@ export async function runBash(run: BashRun): Promise<BashForegroundOutput> {
     ...result.minimized !== undefined ? { minimized: result.minimized } : {},
     ...result.rmSafeInjectionFailed === true ? { rmSafeInjectionFailed: true } : {},
     ...backgroundJobs.length > 0 ? { backgroundJobs } : {},
+    ...result.fork !== undefined && (!result.fork.carried || result.fork.jobs) ? { fork: result.fork } : {},
     output: {
       text: result.output,
       truncated: result.truncated,

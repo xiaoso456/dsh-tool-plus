@@ -2,6 +2,7 @@
  * The mounted plugin with real shells and the real job registry, called the way
  * a model step calls it: what holds only once all the parts are together.
  */
+import * as path from 'node:path'
 import type { JobEvent } from '@deepseek-ai/dsh-jobs'
 import { describe, expect, it, vi } from 'vitest'
 import * as ToolPlus from '../../src/index.ts'
@@ -81,8 +82,35 @@ describe('a call', () => {
     await bash(`export KEPT=yes; cd '${elsewhere}'`)
     const { text } = await bash('echo "[$KEPT]"; pwd')
     expect(text).toContain(elsewhere.replace(/\\/g, '/').split('/').at(-1))
-    const promised = host.ctx.tools.get('bash')!.description.includes('carry over between calls')
-    expect(text.includes('[yes]')).toBe(promised)
+    expect(host.ctx.tools.get('bash')!.description).toContain('carry over between calls')
+    expect(text).toContain('[yes]')
+  })
+
+  it('wrapped in `bash -c`, it keeps nothing it set and is not said to', async () => {
+    const host = await pluginHost({ useShellCommandWrapper: true })
+    const [start, elsewhere] = [tempDir(), tempDir()]
+    const { bash } = host.conversation(start)
+    await bash(`export KEPT=yes; cd '${elsewhere}'`)
+    const { text } = await bash('echo "[$KEPT]"; pwd')
+    expect(text).toContain('[]')
+    expect(text).toContain(path.basename(start))
+    // The one form the description makes an exception for.
+    await bash(`cd '${elsewhere}' && true`)
+    expect((await bash('pwd')).text).toContain(path.basename(elsewhere))
+    const { description } = host.ctx.tools.get('bash')!
+    expect(description).not.toContain('carry over between calls')
+    expect(description).toContain('except a leading `cd <dir> && ...`')
+  })
+
+  it('goes on with the same state while another one runs in the background', async () => {
+    const { bash, jobOutput } = (await pluginHost(NARROW)).conversation()
+    await bash('export KEPT=yes')
+    const slow = await bash('sleep 3; export LATE=yes; echo "slow [$KEPT]"')
+    expect(slow.text).toContain('backgrounded as job')
+    await bash('export MEANWHILE=yes')
+    expect((await bash('echo "[$KEPT$MEANWHILE$LATE]"')).text).toContain('[yesyes]')
+    expect(await jobOutput(slow)).toContain('slow [yes]')
+    expect((await bash('echo "[$KEPT$MEANWHILE$LATE]"')).text).toContain('[yesyesyes]')
   })
 })
 
@@ -108,6 +136,9 @@ describe('background jobs', () => {
       value ??= result.value
       return result
     })
+    // Starting the session's shell can take longer than the window on a busy machine.
+    await bash('true')
+    value = undefined
     const slow = await bash('echo early; sleep 1.5; echo late', { timeout: 0 })
     // It says what was printed so far, and in the value too: a PTC program reads `output.text`.
     expect(slow.text).toMatch(/^early\n\n\[backgrounded as job \S+, no deadline; result arrives as follow-up; never poll\]$/)
@@ -116,6 +147,15 @@ describe('background jobs', () => {
     // The id is the one dsh's own job tools take.
     const id = /as job (\S+),/.exec(slow.text)![1]
     expect(await call('job_output', { job_id: id })).toMatchObject({ isError: false, text: expect.stringContaining('late') })
+  })
+
+  it('every call is one the registry can let go of, whatever the threshold', async () => {
+    const { ctx, conversation } = await pluginHost(PERSISTENT)
+    const { agent, bash } = conversation()
+    const running = bash('sleep 1; echo inline')
+    await vi.waitFor(() => expect(ctx.jobs.list(agent.id)).toMatchObject([{ label: 'sleep 1; echo inline', attached: true }]))
+    expect((await running).text).toContain('inline')
+    expect(ctx.jobs.list(agent.id)).toEqual([])
   })
 
   it('the job list leaves a call out until it moves to the background', async () => {

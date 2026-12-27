@@ -120,9 +120,6 @@ export const TOOL_PLUS_GROUP_LABELS: Record<string, BashPlusLocaleKey> = {
   // 「预设」组没有对应字段（内容来自 presets/status RPC，不是设置键），但它同样
   // 是「全局」tab 里的一个分组，标题走同一张表，避免第二处文案来源。
   timing: 'groupTiming',
-  // 「Shell 预热」自成一卡：它管的是 shell 的生命周期（什么时候建、留几个、
-  // 放多久），和超时/后台阈值不是一类东西，塞进 timing 会让人以为它也影响超时。
-  warmShell: 'groupWarmShell',
   output: 'groupOutput',
   truncation: 'groupTruncation',
   bashDescription: 'groupBashDescription',
@@ -184,11 +181,6 @@ const FIELDS = [
   { name: 'snapshotEnabled', kind: 'boolean', default: true, labelKey: 'snapshotEnabled', hintKey: 'snapshotEnabledHint', group: 'shellEnv', tool: 'bash' },
   { name: 'bashInitEnabled', kind: 'boolean', default: true, labelKey: 'bashInitEnabled', hintKey: 'bashInitEnabledHint', group: 'shellEnv', tool: 'bash' },
   { name: 'useShellCommandWrapper', kind: 'boolean', default: false, labelKey: 'useShellCommandWrapper', hintKey: 'useShellCommandWrapperHint', tipKey: 'useShellCommandWrapperTip', group: 'shellEnv', tool: 'bash' },
-  // Bash: per-job shell warm pool, in its own group. The switch precedes its
-  // gated fields.
-  { name: 'warmShellEnabled', kind: 'boolean', default: true, labelKey: 'warmShellEnabled', hintKey: 'warmShellEnabledHint', group: 'warmShell', tool: 'bash' },
-  { name: 'warmShellCount', kind: 'number', default: 2, labelKey: 'warmShellCount', hintKey: 'warmShellCountHint', group: 'warmShell', tool: 'bash', visibility: { requiresEnabled: 'warmShellEnabled' } },
-  { name: 'warmShellTtlMs', kind: 'number', default: 300_000, labelKey: 'warmShellTtlMs', hintKey: 'warmShellTtlMsHint', group: 'warmShell', tool: 'bash', visibility: { requiresEnabled: 'warmShellEnabled' } },
   // Bash (output)
   { name: 'minimizerEnabled', kind: 'boolean', default: true, labelKey: 'minimizerEnabled', hintKey: 'minimizerEnabledHint', group: 'output', tool: 'bash' },
   { name: 'outputMaxBytes', kind: 'number', default: 51_200, labelKey: 'outputMaxBytes', hintKey: 'outputMaxBytesHint', group: 'output', tool: 'bash' },

@@ -2,7 +2,11 @@
 
 系统里常缺、由 `@xiaoso/dsh-tool-plus-cmds` 补上的 18 条命令。它是一个普通的可执行程序（源码在 [`crates/dsh-cmds/`](../../crates/dsh-cmds/)），支持 Windows、macOS、Linux 的 x64 与 arm64，随插件作为可选依赖安装。
 
-**只在系统没有时才补**：PATH 里已有同名程序，或命令面板里改过这条命令，就用你的。唯一的例外是 Windows 自带的 `tree.com`，它不是 Unix 的 `tree`，按没有处理。
+插件启动时，它们被放进 `~/.dsh/tool-plus/bin/`（18 个硬链接，共约 3.5 MB），这个目录加在 shell 的 `PATH` 最后。脚本、`xargs`、`find -exec` 里也能用；升级后文件会自动换新。
+
+**只在系统没有时才补**：`PATH` 前面有同名程序，或命令面板里改过这条命令，就用你的。唯一的例外是 Windows 自带的 `tree.com`，它不是 Unix 的 `tree`，按没有处理；但脚本里仍会用到它。
+
+把 `PATH` 整个换掉（如 `export PATH=/usr/bin`）之后，这些命令就找不到了。
 
 | 命令 | 用途 | 说明 |
 |---|---|---|

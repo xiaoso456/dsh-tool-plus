@@ -24,7 +24,7 @@ pnpm presets:check && pnpm typecheck && pnpm build && pnpm test
 - **不支持内部协议**（`artifact://`、`local://` 等），由 `assertFilesystemPath` 统一拒绝。
 - **网页读取由原生 `Reader` 驱动**，不要加 TS 站点抓取器。内网和本机地址（包括跳转后的）不得发给第三方读取服务，用 `isPublicUrl` 判断。
 - **bash 只有一条运行路径** `runBash`。影响 shell 的设置只从 `shellOptions(config)` 取，命令面板和状态探测也用它。
-- **内建命令名单问 `shellBuiltins()`**，不要手抄。兜底命令只在系统没有时才定义，不得盖过用户自装的程序或命令面板的设置。
+- **内建命令名单问 `shellBuiltins()`**，不要手抄。兜底命令是文件，放在 `PATH` 最后一个目录（`dsh-cmds-install.ts`），不要在新建 shell 时逐个查找，也不得盖过用户自装的程序或命令面板的设置。
 - **不做运行时自愈**：不用 `postinstall` 改写，不在启动时修补依赖。可选原生包缺失时静默降级。
 - **`@oh-my-pi/pi-agent-core` 只在构建时用**，不要引用它的 `compaction.ts`。
 - **改 Windows 路径或 `/tmp` 映射前**，先读 `docs/reference/windows-paths.md`。
@@ -49,7 +49,7 @@ pnpm presets:check && pnpm typecheck && pnpm build && pnpm test
 - 压缩那两行不随开关增删。
 - 不要改 DSH 内置的预设，用宿主的 `isBuiltInPreset` 判断，不要抄名单。
 - 按模块名认行，不按行 id。
-- 用户配置只通过 `ctx.configEditor.edit()` 改；启动时不写任何文件。
+- 用户配置只通过 `ctx.configEditor.edit()` 改；启动时不写任何配置文件。
 - 升级 dsh 版本时，把官方的 `packages/bundle/web-app/presets/{standard,ptc}.patch.yml` 拷进 `presets/baseline/`，跑 `pnpm presets:build`，逐条看完 diff 再继续。
 
 ## 测试

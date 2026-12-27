@@ -72,6 +72,28 @@ describe('a child that outlives the call', () => {
 })
 
 describe('stopping', () => {
+  it.each(['deadline', 'job_kill'])('a command by its %s takes its own children along, and nothing an earlier one left', async (how) => {
+    // With a threshold, a command whose deadline is near would move to the background instead.
+    const { conversation, cwd, live } = await start({ autoBackgroundMs: 0 })
+    const loop = (file: string): string => `bash -c 'while :; do echo t >> ${file}; sleep 0.1; done' > /dev/null 2>&1 &`
+    const size = (file: string): number => fs.existsSync(path.join(cwd, file)) ? fs.statSync(path.join(cwd, file)).size : 0
+    await conversation.bash(loop('earlier'))
+    const command = `${loop('own')} sleep 30`
+    if (how === 'deadline') expect((await conversation.bash(command, { timeout: 2 })).text).toContain('timed out')
+    else {
+      const [, id] = /as job (\S+),/.exec((await conversation.bash(command, { async: true })).text)!
+      await expect.poll(() => size('own'), { timeout: 5_000 }).toBeGreaterThan(0)
+      await conversation.call('job_kill', { job_id: id })
+    }
+    expect(size('own')).toBeGreaterThan(0)
+    await sleep(2_500)
+    const [own, earlier] = [size('own'), size('earlier')]
+    await sleep(700)
+    expect(size('own')).toBe(own)
+    expect(size('earlier')).toBeGreaterThan(earlier)
+    expect(live()).toHaveLength(1)
+  }, 20_000)
+
   /** A child that writes a line every 100 ms, so a dead one is told from a silent one. */
   const ticking = (prefix: string): string => `${prefix} bash -c 'while :; do echo t >> ticks; sleep 0.1; done' > /dev/null 2>&1 &`
   const ticks = (cwd: string): number => fs.existsSync(path.join(cwd, 'ticks')) ? fs.readFileSync(path.join(cwd, 'ticks'), 'utf8').length : 0

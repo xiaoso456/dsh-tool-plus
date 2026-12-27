@@ -13,6 +13,7 @@ import { parseExitStatus } from '@deepseek-ai/dsh-shell'
 import { outputMeta } from '../omp/tools/output-meta.ts'
 import { childJobsNotice } from './child-jobs.ts'
 import { clampNotice, timedOutText, type TimeoutDetails } from './timeout-meta.ts'
+import type { ShellForkOutcome } from './bash-executor.ts'
 import type { BashForegroundOutput, CollectedOutput } from './types.ts'
 
 /** Format a byte count for human-readable display. */
@@ -45,6 +46,15 @@ export function renderBackgroundStart(jobId: string, soFar: string, deadline: Ti
   const limit = deadline.timeoutSeconds === undefined ? 'no deadline' : `deadline ${deadline.timeoutSeconds}s total`
   lines.push(`[backgrounded as job ${jobId}, ${limit}; result arrives as follow-up; never poll]`)
   return lines.join('\n')
+}
+
+/** What the next command has to do without because this one ran on a copy of a busy shell (OMP's wording). */
+export function forkNotices(fork: ShellForkOutcome | undefined): string[] {
+  if (fork === undefined) return []
+  return [
+    ...fork.carried ? [] : ['[shell busy; state not kept]'],
+    ...fork.jobs ? ["[jobs invisible to later bash calls' wait, jobs and %N]"] : [],
+  ]
 }
 
 /** Whether a result's text is such a hand-off; sessions recorded up to 0.4.0-beta.7 begin with another wording. */
@@ -132,6 +142,7 @@ export function renderBashResult(value: BashForegroundOutput): string {
   if (clamp !== undefined) notices.push(clamp)
   const children = childJobsNotice(value.backgroundJobs ?? [])
   if (children !== undefined) notices.push(children)
+  notices.push(...forkNotices(value.fork))
 
   const markers: string[] = []
   if (value.timedOut) {

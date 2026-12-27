@@ -60,6 +60,15 @@ export function resolveDeadline(timeoutSeconds: number | undefined, limits: Time
   }
 }
 
+/**
+ * How long a call waits for its command before letting it run on in the background.
+ * @param thresholdMs - the configured threshold; 0 means it is never let go of by itself.
+ */
+export function foregroundWindowMs(thresholdMs: number, { effectiveMs }: Deadline): number {
+  if (thresholdMs <= 0) return MAX_TIMER_MS
+  return Math.max(1, effectiveMs === 0 ? thresholdMs : Math.min(thresholdMs, effectiveMs - 1_000))
+}
+
 /** The deadline facts a settled result carries. */
 export type TimeoutDetails = Pick<BashForegroundOutput, 'timeoutSeconds' | 'requestedTimeoutSeconds' | 'timeoutDisabled'>
 

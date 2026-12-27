@@ -23,7 +23,7 @@ import { TOOL_SECTION_ORDERS } from '../../../tool-section-orders.ts'
 import { bashCardMeta } from '../../../web/host/bash.ts'
 import { resolveToCwd } from '../../omp/tools/path-utils.ts'
 import { normalizeWindowsUnixTmpPath } from '../../shared/windows-tmp-path.ts'
-import { closeSessionWarmShells, startBashJob, type ManagedBashJob } from '../background.ts'
+import { startBashJob, type ManagedBashJob } from '../background.ts'
 import { closeSessionShells } from '../bash-executor.ts'
 import { checkBashInterception, DEFAULT_BASH_INTERCEPTOR_RULES } from '../bash-interceptor.ts'
 import { extractCdWorkdir } from '../cd-workdir.ts'
@@ -34,7 +34,7 @@ import { CallNotify } from '../notify.ts'
 import { isBackgroundStart, parseExitStatus, renderBackgroundStart, renderBashResult } from '../render.ts'
 import { runBash } from '../run.ts'
 import { cleanupSnapshots } from '../shell-snapshot.ts'
-import { resolveDeadline, timeoutDetails } from '../timeout-meta.ts'
+import { foregroundWindowMs, resolveDeadline, timeoutDetails } from '../timeout-meta.ts'
 import type { BashBackgroundOutput, BashForegroundOutput, BashToolArgs } from '../types.ts'
 
 const ANONYMOUS_SESSION = 'anonymous'
@@ -107,13 +107,12 @@ function presentBashResult(args: unknown, result: ToolResult): ToolResultView | 
 
 /**
  * Install per-agent and plugin-wide teardown hooks for bash persistent shells,
- * warm shells, shell snapshots, and tracked session working directories.
+ * shell snapshots, and tracked session working directories.
  */
 export function installBashLifecycle(ctx: Context): void {
   ctx.effect(
     () => () => {
       closeSessionShells('')
-      closeSessionWarmShells()
       cleanupSnapshots()
       sessionStates.clear()
     },
@@ -121,7 +120,6 @@ export function installBashLifecycle(ctx: Context): void {
   )
   ctx.on('agent/disposed', ({ agent }) => {
     closeSessionShells(agent.session.id)
-    closeSessionWarmShells(agent.session.id)
     sessionStates.delete(agent.session.id)
   })
 }
@@ -158,7 +156,7 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
       schema: {
         oneOf: [
           { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'background' }, jobId: { type: 'string', required: true }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true } } } } },
-          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, backgroundJobs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { jobId: { type: 'string' }, command: { type: 'string', required: true }, pid: { type: 'integer' }, deadlineMs: { type: 'number' } } } }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
+          { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', required: true, const: 'foreground' }, exitCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] }, timedOut: { type: 'boolean', required: true }, aborted: { type: 'boolean', required: true }, timeoutSeconds: { type: 'number' }, requestedTimeoutSeconds: { type: 'number' }, timeoutDisabled: { type: 'boolean' }, rmSafeInjectionFailed: { type: 'boolean' }, backgroundJobs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { jobId: { type: 'string' }, command: { type: 'string', required: true }, pid: { type: 'integer' }, deadlineMs: { type: 'number' } } } }, fork: { type: 'object', additionalProperties: false, properties: { carried: { type: 'boolean', required: true }, jobs: { type: 'boolean', required: true } } }, wallTimeMs: { type: 'number', required: true }, workingDir: { type: 'string' }, minimized: { type: 'object', additionalProperties: false, properties: { filter: { type: 'string', required: true }, inputBytes: { type: 'number', required: true }, outputBytes: { type: 'number', required: true } } }, output: { type: 'object', additionalProperties: false, required: true, properties: { text: { type: 'string', required: true }, truncated: { type: 'boolean', required: true }, spillPath: { type: 'string' }, originalSpillPath: { type: 'string' }, totalLines: { type: 'number' }, totalBytes: { type: 'number' }, outputLines: { type: 'number' }, outputBytes: { type: 'number' }, elidedLines: { type: 'number' }, elidedBytes: { type: 'number' } } } } },
         ],
       },
       render: (_args, value) => [{ type: 'text', text: value.kind === 'background' ? value.output.text : renderBashResult(value) }],
@@ -288,8 +286,9 @@ export function registerBash(ctx: Context, getConfig: () => RuntimeConfig): () =
         return handOff(id, managed!)
       }
 
-      if (liveCfg.autoBackgroundMs > 0 && jobs !== undefined && backgroundSlotsAvailable() && !exec.signal.aborted) {
-        const autoBgWaitMs = Math.max(1, deadline.effectiveMs === 0 ? liveCfg.autoBackgroundMs : Math.min(liveCfg.autoBackgroundMs, deadline.effectiveMs - 1_000))
+      // A job from the start, so that it can be let go of while it runs.
+      if (jobs !== undefined && backgroundSlotsAvailable() && !exec.signal.aborted) {
+        const autoBgWaitMs = foregroundWindowMs(liveCfg.autoBackgroundMs, deadline)
         let managed: ManagedBashJob
         let id: JobId
         try {

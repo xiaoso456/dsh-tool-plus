@@ -125,7 +125,7 @@ Full tables and within-group comparisons: [Performance and comparison](docs/benc
 ## Notes
 
 - No standalone `pwsh` tool: shell work is handled by the more capable `bash`
-- **bash state**: by default each command gets its own shell and only the working directory follows `cd`; set "Auto-background threshold" under Bash → Behavior to `0` to share one persistent shell, where exported variables, aliases and shell functions carry over; the cost is that long commands no longer move to the background (in PTC mode they are ended at the `run_code` time limit, 120 s by default). The change applies immediately — the description the model sees is rewritten with it, no restart.
+- **bash state**: the commands of a session share one shell, so the working directory, exported variables, aliases and shell functions carry over between calls. Sessions do not affect each other, and a closed session or a DSH restart starts over. While another command is running, in parallel or in the background, a command gets a copy of that shell and carries back what it set. With "Wrap commands in bash -c" on, the variables, aliases and functions a command sets are not kept.
 - Pointed a command at the wrong program in the command panel: change it back there, or delete `$DSH_HOME/tool-plus/commands.json` to return to the defaults
 
 **Safe rm sends deleted files to the system trash.** Where they land, and whether you can see them:

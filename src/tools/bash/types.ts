@@ -3,6 +3,8 @@
  * @module @xiaoso/dsh-tool-plus/types
  */
 
+import type { ShellForkOutcome } from './bash-executor.ts'
+
 /** Parsed tool arguments; execute validates value constraints absent from ParameterSchemaSpec. */
 export interface BashToolArgs {
   command: string
@@ -75,6 +77,8 @@ export interface BashForegroundOutput {
   rmSafeInjectionFailed?: boolean
   /** Children the command left running; absent when there are none. */
   backgroundJobs?: BackgroundChild[]
+  /** Another command held the session's shell, and running on a copy of it left something behind there. */
+  fork?: ShellForkOutcome
   output: CollectedOutput
 }
 

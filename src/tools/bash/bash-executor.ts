@@ -76,13 +76,6 @@ export interface BashExecutorOptions extends ShellStartupOptions {
 	minimizerEnabled?: boolean;
 	/** Wrap the command in `bash -c '…'` before execution (full bash environment). */
 	useShellCommandWrapper?: boolean;
-	/**
-	 * A pristine Shell leased from the warm pool for this one-shot execution.
-	 * Honoured only for `:async:` session keys: a borrowed shell is never
-	 * installed into the persistent-session map, and it is dropped (or retained
-	 * for live background children) after the run.
-	 */
-	warmShell?: Shell;
 	/** OutputSink tail rolling budget (bytes). Falls back to DEFAULT_MAX_BYTES (50KB). */
 	spillThreshold?: number;
 	/** OutputSink head window (bytes). Falls back to 20KB. */
@@ -131,13 +124,36 @@ export interface BashResult {
 	rmSafeInjectionFailed?: boolean;
 	/** Children still running at the end, with {@link BashExecutorOptions.observeJobs}. */
 	jobs?: ShellJob[];
+	/**
+	 * Set when the command overlapped another one on the session's persistent
+	 * shell and so ran in a fork of it, which saw the shell's state as of before
+	 * that command.
+	 */
+	fork?: ShellForkOutcome;
 }
 
-const shellSessions = new Map<string, Shell>();
-const brokenShellSessions = new Set<string>();
-const shellSessionQuarantines = new Map<string, Promise<unknown>>();
-/** Session keys with a command currently in flight on the persistent Shell. */
-const shellSessionsInUse = new Set<string>();
+/** How a command that ran in a fork of the busy persistent shell ({@link BashResult.fork}) left the session. */
+export interface ShellForkOutcome {
+	/**
+	 * What it set (variables, functions, aliases, options, traps) carried back into
+	 * the session's shell, a name both set keeping the value of the command that
+	 * ended last; `false`: it stayed in the fork.
+	 */
+	carried: boolean;
+	/** It left background jobs running in the fork, where later commands' `jobs`, `wait` and `%N` miss them. */
+	jobs: boolean;
+}
+
+/** The persistent Shell of one session key. */
+interface ShellSession {
+	shell: Shell;
+	/** Set while the shell sources its startup lines; settles when it is done, however that went. */
+	starting: Promise<void> | undefined;
+	/** A command is in flight on it. */
+	busy: boolean;
+}
+
+const shellSessions = new Map<string, ShellSession>();
 
 /**
  * Release every persistent shell owned by `sessionId` (foreground shells and
@@ -151,12 +167,6 @@ export function closeSessionShells(sessionId: string): void {
 			shellSessions.delete(key);
 			released++;
 		}
-	}
-	for (const key of brokenShellSessions) {
-		if (key.startsWith(sessionId)) brokenShellSessions.delete(key);
-	}
-	for (const key of shellSessionsInUse) {
-		if (key.startsWith(sessionId)) shellSessionsInUse.delete(key);
 	}
 	if (released > 0) runtimeLogger().info("bash-runtime released session shells", { sessionId, count: released });
 }
@@ -176,14 +186,22 @@ const RETAIN_REAP_INTERVAL_MS = 5_000;
 // N-API chunk bridge drains. The JS watchdog must not race that teardown.
 const NATIVE_TIMEOUT_FALLBACK_GRACE_MS = 5_000;
 
-async function retainShellWithLiveBackgroundJobs(shell: Shell): Promise<void> {
+// Upper bound on how long a cancelled run that returned before its native run
+// settled keeps the persistent session busy. Native cancellation normally
+// settles it in ~2s, but a wedged native run (e.g. a grandchild holding the
+// stdout pipe) could otherwise hold the session key for the life of the
+// process; past this bound the session is dropped.
+const CANCELLED_RUN_SETTLE_TIMEOUT_MS = 30_000;
+
+/** Keeps `shell` alive while it has live background jobs; whether it had any. */
+async function retainShellWithLiveBackgroundJobs(shell: Shell): Promise<boolean> {
 	let live: number;
 	try {
 		live = await shell.liveBackgroundJobCount();
 	} catch {
-		return;
+		return false;
 	}
-	if (live <= 0) return;
+	if (live <= 0) return false;
 	retainedShells.add(shell);
 	const interval = setInterval(() => {
 		void shell
@@ -199,26 +217,52 @@ async function retainShellWithLiveBackgroundJobs(shell: Shell): Promise<void> {
 			});
 	}, RETAIN_REAP_INTERVAL_MS);
 	interval.unref?.();
+	return true;
 }
 
-function quarantineShellSession(
-	sessionKey: string,
-	runPromise: Promise<ShellRunResult>,
-	abortCleanupPromise: Promise<void> | undefined,
-): void {
-	brokenShellSessions.add(sessionKey);
-	const cleanup = abortCleanupPromise
-		? Promise.allSettled([runPromise, abortCleanupPromise])
-		: Promise.allSettled([runPromise]);
-	shellSessionQuarantines.set(sessionKey, cleanup);
-	void cleanup
-		.finally(() => {
-			if (shellSessionQuarantines.get(sessionKey) === cleanup) {
-				shellSessionQuarantines.delete(sessionKey);
-				brokenShellSessions.delete(sessionKey);
-			}
-		})
-		.catch(() => undefined);
+/** A persistent Shell whose command ended. */
+interface ShellRelease {
+	sessionKey: string;
+	session: ShellSession;
+	/** It serves a single `:async:` run and is dropped after it. */
+	oneShot: boolean;
+}
+
+/**
+ * Ends a command's turn on the persistent shell cached under `sessionKey`.
+ * The session stays cached, background jobs included, unless `reset` (its state
+ * is unknown: the run failed or never settled), the session was closed
+ * meanwhile, or it belongs to a single `:async:` run.
+ */
+async function releasePersistentShell(
+	{ sessionKey, session, oneShot }: ShellRelease,
+	{ reset }: { reset: boolean },
+): Promise<void> {
+	session.busy = false;
+	const closed = shellSessions.get(sessionKey) !== session;
+	if (!reset && !closed && !oneShot) return;
+	if (!closed) shellSessions.delete(sessionKey);
+	// Dropping the only reference to a Shell SIGKILLs any `nohup`/`&` children
+	// (kill-on-drop). If the command left a live background job, retain the
+	// Shell so the process survives; it is reaped once its last job exits.
+	if (!reset) await retainShellWithLiveBackgroundJobs(session.shell);
+}
+
+/**
+ * {@link releasePersistentShell} for a cancelled command that returned before its
+ * native run settled (an abort, or the JS watchdog): the session stays in use, so
+ * overlapping commands run on forks of it, until the run settles and the session
+ * carries on as after Ctrl+C. A run still pending at the deadline is wedged; its
+ * session is dropped.
+ */
+function releaseOnceSettled(release: ShellRelease, settled: Promise<unknown>): void {
+	const { promise: deadline, resolve } = Promise.withResolvers<false>();
+	const timer = setTimeout(resolve, CANCELLED_RUN_SETTLE_TIMEOUT_MS, false);
+	timer.unref?.();
+	void Promise.race([settled.then(() => true), deadline]).then((usable) => {
+		clearTimeout(timer);
+		return releasePersistentShell(release, { reset: !usable });
+	});
 }
 
 /** Everything a shell needs before a run: options, command form, and identity. */
@@ -233,8 +277,7 @@ interface PreparedBashExecution {
 
 /**
  * Resolve the shell-side setup shared by {@link executeBash} and
- * {@link createWarmShell}. Keeping it in one place is what makes a warmed
- * shell byte-for-byte interchangeable with a cold one.
+ * {@link createStartedShell}, so that the latter sees what a session does.
  */
 async function prepareBashExecution(
 	command: string,
@@ -274,46 +317,72 @@ async function prepareBashExecution(
 	};
 }
 
-/** A warm shell must finish initialization promptly; a hung init is discarded. */
-const WARM_SHELL_INIT_TIMEOUT_MS = 30_000;
+/** Bounds the startup lines (the user's rc and init script); a command that needs the shell runs them again. */
+const SHELL_START_TIMEOUT_MS = 30_000;
+
+/** Runs the startup lines of `shell` and nothing else; whether that worked. */
+async function startShell(shell: Shell, { cwd, commandEnv }: PreparedBashExecution): Promise<boolean> {
+	try {
+		const result = await shell.run({ command: ":", cwd, env: commandEnv, timeoutMs: SHELL_START_TIMEOUT_MS });
+		return !result.cancelled && !result.timedOut && result.exitCode === 0;
+	} catch (error) {
+		runtimeLogger().debug("shell start failed", error);
+		return false;
+	}
+}
 
 /**
- * Create and initialize one pristine shell for the warm pool. The no-op run is
- * what actually pays the process start, snapshot sourcing and init-script
- * cost; returning a shell that has never run a command keeps it reusable.
+ * A shell of its own, started, that has not run a command yet.
  * @param options - the same shell-affecting options a real run would use.
- * @returns the initialized shell, or null when it could not be produced.
+ * @returns the shell, or null when it could not be started.
  */
-export async function createWarmShell(options?: BashExecutorOptions): Promise<Shell | null> {
-	let shell: Shell | undefined;
+export async function createStartedShell(options?: BashExecutorOptions): Promise<Shell | null> {
+	const prepared = await prepareBashExecution(":", options);
+	const shell = new Shell(prepared.shellOptions);
+	if (await startShell(shell, prepared)) return shell;
+	void shell.abort().catch(() => undefined);
+	return null;
+}
+
+/**
+ * The session cached under the key, or a new one that is starting. A fork of a
+ * shell that has not started yet is unrelated to it, and what a command sets
+ * there is lost; so the start is a step of its own, which every command waits
+ * for and none can stop. One that fails leaves the shell as good as new: the
+ * commands then run the startup lines themselves.
+ */
+function openShellSession(prepared: PreparedBashExecution): ShellSession {
+	const existing = shellSessions.get(prepared.sessionKey);
+	if (existing) return existing;
+	const shell = new Shell(prepared.shellOptions);
+	const session: ShellSession = { shell, busy: false, starting: undefined };
+	session.starting = startShell(shell, prepared).then(() => {
+		session.starting = undefined;
+	});
+	shellSessions.set(prepared.sessionKey, session);
+	return session;
+}
+
+/** Waits for `started` within the command's own limits; what ended the wait otherwise. */
+async function waitForStart(
+	started: Promise<void>,
+	{ signal, timeoutMs }: { signal: AbortSignal | undefined; timeoutMs: number },
+): Promise<"timeout" | "abort" | undefined> {
+	const { promise: interrupted, resolve } = Promise.withResolvers<"timeout" | "abort">();
+	const timer = timeoutMs > 0 ? setTimeout(resolve, timeoutMs, "timeout") : undefined;
+	const onAbort = () => resolve("abort");
+	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
-		const prepared = await prepareBashExecution(":", options);
-		shell = new Shell(prepared.shellOptions);
-		const result = await shell.run({
-			command: prepared.command,
-			cwd: prepared.cwd,
-			env: prepared.commandEnv,
-			timeoutMs: WARM_SHELL_INIT_TIMEOUT_MS,
-		});
-		if (result.cancelled || result.timedOut || result.exitCode !== 0) {
-			void shell.abort().catch(() => undefined);
-			return null;
-		}
-		return shell;
-	} catch (error) {
-		if (shell !== undefined) void shell.abort().catch(() => undefined);
-		runtimeLogger().debug("warm shell initialization failed", error);
-		return null;
+		return await Promise.race([started.then(() => undefined), interrupted]);
+	} finally {
+		clearTimeout(timer);
+		signal?.removeEventListener("abort", onAbort);
 	}
 }
 
 export async function executeBash(command: string, options?: BashExecutorOptions): Promise<BashResult> {
 	const prepared = await prepareBashExecution(command, options);
-	const { commandEnv, injectionFailedMarker, shellOptions, sessionKey } = prepared;
-	const borrowedWarmShell =
-		options?.warmShell !== undefined && options.sessionKey?.includes(":async:") === true
-			? options.warmShell
-			: undefined;
+	const { commandEnv, injectionFailedMarker, sessionKey } = prepared;
 
 	// Create output sink for truncation and artifact handling
 	const sink = new OutputSink({
@@ -343,9 +412,6 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	};
 
 	if (options?.signal?.aborted) {
-		if (borrowedWarmShell !== undefined) {
-			void borrowedWarmShell.abort().catch(() => undefined);
-		}
 		return {
 			exitCode: undefined,
 			cancelled: true,
@@ -354,34 +420,44 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		};
 	}
 
-	const persistentSessionBroken = brokenShellSessions.has(sessionKey);
-	if (persistentSessionBroken) {
-		shellSessions.delete(sessionKey);
+	const session = openShellSession(prepared);
+	let requestedTimeoutMs = options?.timeout;
+	if (session.starting !== undefined) {
+		const waitedSince = performance.now();
+		const interruption = await waitForStart(session.starting, {
+			signal: options?.signal,
+			timeoutMs: requestedTimeoutMs ?? 0,
+		});
+		if (interruption !== undefined) {
+			return {
+				exitCode: undefined,
+				cancelled: true,
+				...injectionFailedMarker,
+				...(interruption === "timeout" ? { timedOut: true } : {}),
+				...(await settle(interruption === "timeout" ? undefined : "Command cancelled")),
+			};
+		}
+		if (requestedTimeoutMs !== undefined && requestedTimeoutMs > 0) {
+			requestedTimeoutMs = Math.max(1, Math.ceil(requestedTimeoutMs - (performance.now() - waitedSince)));
+		}
 	}
 
 	// A persistent Shell runs one command at a time (the native session is a
 	// mutex-guarded queue and `abort()` kills every in-flight run on it). When
-	// parallel bash calls overlap on the same key, the first one owns the
-	// persistent session; the rest degrade to isolated one-shot shells — the
-	// same path quarantined sessions take.
-	//
-	// A warm lease is already exclusive (the pool pops it synchronously), so it
-	// never enters the persistent map: the map is keyed by the agent's session,
-	// while the lease belongs to exactly one `:async:` job.
-	const useWarmShell = borrowedWarmShell !== undefined;
-	const sessionBusy = !useWarmShell && shellSessionsInUse.has(sessionKey);
-	let shellSession = useWarmShell || persistentSessionBroken || sessionBusy
-		? undefined
-		: shellSessions.get(sessionKey);
-	if (!useWarmShell && !shellSession && !persistentSessionBroken && !sessionBusy) {
-		shellSession = new Shell(shellOptions);
-		shellSessions.set(sessionKey, shellSession);
-	}
-	const executionShell = shellSession ?? borrowedWarmShell ?? new Shell(shellOptions);
-	const ownsPersistentSession = shellSession !== undefined;
-	if (ownsPersistentSession) {
-		shellSessionsInUse.add(sessionKey);
-	}
+	// calls overlap on the same key, the first one owns the persistent session;
+	// the rest run in one-shot forks of it, which start from the session's state
+	// before the owner's command and carry what they set back into it once they
+	// end. A cancelled command keeps owning the session until its native run settles.
+	const forked = session.busy;
+	const executionShell = forked ? session.shell.fork() : session.shell;
+	if (!forked) session.busy = true;
+	// A fork's run settled: carry what it set into the session's shell, and keep
+	// the fork alive while background jobs it started run (dropping it kills them).
+	const settleFork = async (): Promise<{ fork?: ShellForkOutcome }> => {
+		if (!forked) return {};
+		const carried = session.shell.adopt(executionShell);
+		return { fork: { carried, jobs: await retainShellWithLiveBackgroundJobs(executionShell) } };
+	};
 	const userSignal = options?.signal;
 	const runAbortController = new AbortController();
 	let abortCleanupPromise: Promise<void> | undefined;
@@ -406,7 +482,6 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 
 	let timeoutTimer: NodeJS.Timeout | undefined;
 	const timeoutDeferred = Promise.withResolvers<"timeout">();
-	const requestedTimeoutMs = options?.timeout;
 	const deadlineTimeoutMs = requestedTimeoutMs === 0 ? undefined : Math.max(1_000, requestedTimeoutMs ?? 300_000);
 	const nativeTimeoutMs = requestedTimeoutMs !== undefined && requestedTimeoutMs > 0 ? requestedTimeoutMs : undefined;
 	const nativeOwnsTimeout = nativeTimeoutMs !== undefined;
@@ -417,7 +492,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		timeoutTimer = setTimeout(() => {
 			// Explicit timeouts are enforced inside pi-natives via `timeoutMs`.
 			// Give native cancellation time to flush pipeline output and drain the
-			// N-API bridge before this result-only watchdog quarantines the run.
+			// N-API bridge before this result-only watchdog gives up on the run.
 			if (!nativeOwnsTimeout) {
 				abortCurrentExecution();
 			}
@@ -426,6 +501,16 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	}
 
 	let resetSession = false;
+	// Set when the command returns before its native run settled.
+	let unsettled: Promise<unknown> | undefined;
+	// The shell lives on, so what a stopped command left in it has to be stopped by itself.
+	const stopChildren = (result: ShellRunResult): void => {
+		if (options?.observeJobs !== true) return;
+		for (const child of leftShellJobs(executionShell, result.jobs ?? [])) {
+			child.cancel();
+			child.release();
+		}
+	};
 
 	try {
 		if (options?.observeJobs === true) observeShellJobs(executionShell);
@@ -456,12 +541,9 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		if (winner.kind === "timeout" || winner.kind === "abort") {
 			acceptingChunks = false;
 			const cleanupPromise = abortShell();
-			if (shellSession) {
-				resetSession = true;
-				quarantineShellSession(sessionKey, runPromise, cleanupPromise);
-			} else {
-				void Promise.allSettled([runPromise, cleanupPromise]);
-			}
+			const settled = Promise.allSettled([runPromise.then(stopChildren), cleanupPromise]);
+			if (forked) void settled.then(settleFork);
+			else unsettled = settled;
 			return {
 				exitCode: undefined,
 				cancelled: true,
@@ -476,30 +558,25 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		}
 
 		// Handle timeout
+		if (winner.result.timedOut || winner.result.cancelled) stopChildren(winner.result);
 		if (winner.result.timedOut) {
-			resetSession = true;
-			if (shellSession) {
-				quarantineShellSession(sessionKey, runPromise, abortCleanupPromise);
-			}
 			return {
 				exitCode: undefined,
 				cancelled: true,
 				timedOut: true,
 				...injectionFailedMarker,
+				...(await settleFork()),
 				...(await settle()),
 			};
 		}
 
 		// Handle cancellation
 		if (winner.result.cancelled) {
-			resetSession = true;
-			if (shellSession) {
-				quarantineShellSession(sessionKey, runPromise, abortCleanupPromise);
-			}
 			return {
 				exitCode: undefined,
 				cancelled: true,
 				...injectionFailedMarker,
+				...(await settleFork()),
 				...(await settle("Command cancelled")),
 			};
 		}
@@ -535,6 +612,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			originalOutputPath,
 			workingDir: winner.result.workingDir,
 			...(options?.observeJobs === true ? { jobs: leftShellJobs(executionShell, winner.result.jobs ?? []) } : {}),
+			...(await settleFork()),
 			...(await settle()),
 		};
 	} catch (err) {
@@ -547,27 +625,10 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		if (userSignal) {
 			userSignal.removeEventListener("abort", abortHandler);
 		}
-		if (ownsPersistentSession) {
-			shellSessionsInUse.delete(sessionKey);
-			if (resetSession || options?.sessionKey?.includes(":async:")) {
-				// `:async:` keys are per-job (jobId is unique), so the Shell would
-				// otherwise stay in the process-global map forever after completion.
-				shellSessions.delete(sessionKey);
-				// Dropping the only reference to a per-call `:async:` Shell SIGKILLs
-				// any `nohup`/`&` children (kill-on-drop). If the command left a live
-				// background job, retain the Shell so the process survives across
-				// turns; it is reaped once its last job exits and still dies with the
-				// harness. Skip on resetSession (cancel/error) — those tear down.
-				if (!resetSession && shellSession) {
-					await retainShellWithLiveBackgroundJobs(shellSession);
-				}
-			}
-		} else if (borrowedWarmShell !== undefined && !resetSession) {
-			// The lease is never returned to the pool (it is dirty). If it left a
-			// live background child, keep the Shell alive exactly like a per-job
-			// Shell; otherwise the local reference is the last one and drop kills
-			// the native session.
-			await retainShellWithLiveBackgroundJobs(borrowedWarmShell);
+		if (!forked) {
+			const release = { sessionKey, session, oneShot: options?.sessionKey?.includes(":async:") === true };
+			if (unsettled !== undefined) releaseOnceSettled(release, unsettled);
+			else await releasePersistentShell(release, { reset: resetSession });
 		}
 	}
 }

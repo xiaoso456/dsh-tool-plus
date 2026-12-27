@@ -20,15 +20,13 @@ import { resolveWindowsTempDir } from '../../src/tools/shared/windows-tmp-path.t
 import { mountPlugin, pluginHost } from '../support/plugin-host.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
 
-const { runs, results, createWarmShell } = vi.hoisted(() => ({
+const { runs, results } = vi.hoisted(() => ({
   runs: [] as Array<{ command: string } & BashExecutorOptions>,
   results: [] as Array<Partial<BashResult>>,
-  createWarmShell: vi.fn(async (): Promise<unknown> => null),
 }))
 
 vi.mock('../../src/tools/bash/bash-executor.ts', async importOriginal => ({
   ...await importOriginal<object>(),
-  createWarmShell,
   executeBash: async (command: string, options: BashExecutorOptions) => {
     runs.push({ command, ...options })
     return {
@@ -42,7 +40,6 @@ vi.mock('../../src/tools/bash/bash-executor.ts', async importOriginal => ({
 beforeEach(() => {
   runs.length = 0
   results.length = 0
-  createWarmShell.mockReset().mockResolvedValue(null)
 })
 
 const windows = process.platform === 'win32'
@@ -202,25 +199,6 @@ describe('environment', () => {
     await tool.execute({ command: 'without service' }, exec)
     expect(runs.map(({ command, env }) => [command, env?.DSH_SHELL])).toEqual([['after reload', '1'], ['without service', undefined]])
     await host.dispose()
-  })
-})
-
-describe('warm shells', () => {
-  const shell = () => ({ abort: vi.fn(async () => undefined) })
-
-  it('the second job of a session leases the shell warmed after the first', async () => {
-    const warmed = shell()
-    createWarmShell.mockResolvedValueOnce(warmed)
-    const conversation = (await pluginHost({ ...WINDOWED, warmShellEnabled: true, warmShellCount: 1 })).conversation()
-    await conversation.bash('first')
-    await vi.waitFor(() => expect(createWarmShell).toHaveBeenCalled())
-    await conversation.bash('second')
-    expect(runs.map(({ warmShell }) => warmShell)).toEqual([undefined, warmed])
-  })
-
-  it('none are made when the pool is off', async () => {
-    await (await pluginHost({ ...WINDOWED, warmShellEnabled: false })).conversation().bash('only')
-    expect(createWarmShell).not.toHaveBeenCalled()
   })
 })
 
