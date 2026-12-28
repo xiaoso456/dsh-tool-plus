@@ -24,7 +24,7 @@
 | `uuidgen` | 生成 UUID | [uuidgen.md](./uuidgen.md) |
 | `free` | 查看内存 | [free.md](./free.md) |
 
-每篇写明支持哪些参数、与原版的差异、拒绝哪些参数。行为以 Linux 上的命令为准，压缩命令还要用官方测试验收，见 [testing.md](./testing.md)。`gzip`、`xz`、`zstd` 之外的还没对齐，已知差距见 [gaps.md](./gaps.md)。
+每篇写明支持哪些参数、与原版的差异、拒绝哪些参数。行为以 Linux 上的命令为准，压缩命令还要用官方测试验收，见 [testing.md](./testing.md)。`gzip`、`xz`、`zstd`、`bc`、`zip` 之外的还没对齐，已知差距见 [gaps.md](./gaps.md)。
 
 ## 加一条命令
 

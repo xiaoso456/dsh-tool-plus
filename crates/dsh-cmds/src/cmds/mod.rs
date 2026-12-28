@@ -8,7 +8,7 @@ pub mod hexdumpcmd;
 pub mod revcmd;
 pub mod treecmd;
 pub mod uuidgencmd;
-pub mod zipcmd;
+pub mod zip;
 
 use crate::{host::dispatch, native};
 
@@ -38,7 +38,7 @@ pub const COMMAND_NAMES: &[&str] = &[
 /// Dispatch a subcommand by name, returning `None` if unknown.
 pub fn run(name: &str, args: &[String]) -> Option<i32> {
 	let code = match name {
-		"zip" => dispatch::<zipcmd::Zip>(name, args),
+		"zip" => zip::run(args),
 		"tree" => dispatch::<treecmd::Tree>(name, args),
 		"gzip" | "gunzip" | "zcat" => gzip::run(name, args),
 		"envsubst" => dispatch::<envsubstcmd::Envsubst>(name, args),

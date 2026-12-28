@@ -1,21 +1,26 @@
 use std::io::{self, Read};
 
-use super::LineEndings;
+use super::options::LineEnds;
+
+/// Whether something is no text, judged by its beginning.
+pub fn is_binary(start: &[u8]) -> bool {
+	start.iter().any(|byte| matches!(byte, 0..=6 | 14..=25 | 28..=31))
+}
 
 /// Streams a file through Info-ZIP's `-l` / `-ll` line-ending conversion.
 /// A CR immediately before LF is never doubled, so already-CRLF input is
 /// stable under `-l`; `-ll` turns CRLF into LF and leaves lone CR untouched.
-pub(super) struct LineEndingReader<R> {
-	inner:       R,
-	mode:        LineEndings,
-	output:      Vec<u8>,
-	position:    usize,
+pub struct Converted<R> {
+	inner: R,
+	mode: LineEnds,
+	output: Vec<u8>,
+	position: usize,
 	last_was_cr: bool,
-	pending_cr:  bool,
+	pending_cr: bool,
 }
 
-impl<R: Read> LineEndingReader<R> {
-	pub(super) fn new(inner: R, mode: LineEndings) -> Self {
+impl<R: Read> Converted<R> {
+	pub fn new(inner: R, mode: LineEnds) -> Self {
 		Self {
 			inner,
 			mode,
@@ -29,14 +34,14 @@ impl<R: Read> LineEndingReader<R> {
 	fn translate(&mut self, input: &[u8]) {
 		for &byte in input {
 			match self.mode {
-				LineEndings::LfToCrlf => {
+				LineEnds::ToCrlf => {
 					if byte == b'\n' && !self.last_was_cr {
 						self.output.push(b'\r');
 					}
 					self.output.push(byte);
 					self.last_was_cr = byte == b'\r';
 				},
-				LineEndings::CrlfToLf => {
+				LineEnds::FromCrlf => {
 					if self.pending_cr {
 						if byte == b'\n' {
 							self.output.push(b'\n');
@@ -57,7 +62,7 @@ impl<R: Read> LineEndingReader<R> {
 	}
 }
 
-impl<R: Read> Read for LineEndingReader<R> {
+impl<R: Read> Read for Converted<R> {
 	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
 		let mut input = [0u8; 8192];
 		while self.position == self.output.len() {

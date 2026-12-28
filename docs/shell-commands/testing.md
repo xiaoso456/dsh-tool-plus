@@ -34,3 +34,15 @@ Windows 上要在 `crates/dsh-cmds` 里运行 cargo：那里的 `.cargo/config.t
 
 - 语言的公共部分由 `cargo test` 验收：`tests/howard-bc/` 是 Gavin Howard 的 bc 7.1.0 里适用的 22 组官方测试。没放进来的几组用到它独有的扩展（`abs`、`divmod`、`maxibase`、`strings` 等），或者期望与 GNU 不同（`sqrt(1)`、长数字不折行）。
 - 改动解析或数值后，再与 GNU bc 逐条对比：同一段程序喂给两边，比较标准输出、标准错误（去掉 `adr=` 的数字）和退出码。Windows 上可以用 MSYS2 的 `bc` 包。`-l` 的函数要用随机参数、几种 `scale` 对比，应当逐位相同。
+
+## zip
+
+- `tests/zip.rs` 的预期结果取自 Linux 上的 zip 3.0。加用例时先对着它跑一遍：在 Linux 上编译好测试，把 `target/debug/dsh-cmds` 临时换成下面的脚本，再直接运行 `target` 里的测试程序。目录里的顺序和 [zip.md](./zip.md) 列出的差异会报失败，其余都应当通过。
+
+  ```sh
+  #!/bin/sh
+  shift
+  exec /usr/bin/zip "$@"
+  ```
+
+- 改动 `pack` 或 `tail`、更新 `zip` 库之后，用系统的 `unzip -tq` 检查这几种归档：加密的、写到管道的、从标准输入读的、`-fz`、`-Z bzip2`、超过 4 GB 的，以及由 zip 3.0 创建、我们改过的。

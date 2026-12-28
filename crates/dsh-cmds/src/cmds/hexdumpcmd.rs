@@ -8,6 +8,7 @@
 
 use std::{
 	fmt::Write as _,
+	fs::File,
 	io::{BufWriter, Read, Write as _},
 	path::Path,
 };
@@ -115,7 +116,7 @@ fn run_hexdump(matches: ArgMatches, host: &mut Host, default_canonical: bool) ->
 				}
 				continue;
 			}
-			let mut file = match host.fs().open(host.resolve(Path::new(name))) {
+			let mut file = match File::open(host.resolve(Path::new(name))) {
 				Ok(file) => file,
 				Err(error) => {
 					host.error(format!("{name}: {error}"), 1);

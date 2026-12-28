@@ -6,11 +6,11 @@
 #![cfg_attr(all(unix, not(test)), no_main)]
 
 mod cmds;
+mod files;
 mod getopt;
 mod host;
 mod native;
 mod human;
-mod vfs;
 
 use std::{env, path::Path};
 

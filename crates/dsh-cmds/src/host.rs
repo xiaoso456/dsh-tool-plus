@@ -2,7 +2,7 @@
 //!
 //! Preserves the `Host` / `Utility` / `matches_parser!` contract used by all
 //! extracted command modules, backed directly by standard process stdio,
-//! environment variables, current directory, and `BlockingFs`.
+//! environment variables, and the current directory.
 
 use std::{
 	collections::HashMap,
@@ -12,11 +12,8 @@ use std::{
 	fs,
 	io::{self, IsTerminal, Read, Write},
 	path::{Path, PathBuf},
-	process::{Command, ExitStatus, Stdio},
 	sync::{Arc, Mutex},
 };
-
-use crate::vfs::BlockingFs;
 
 /// Shared writer handle that supports `clone()` and `Write` for both real
 /// stdio and in-memory test capture buffers.
@@ -79,7 +76,10 @@ pub fn strerror(error: &io::Error) -> String {
 		FileTooLarge => "File too large",
 		InvalidFilename => "File name too long",
 		BrokenPipe => "Broken pipe",
-		_ => return error.to_string(),
+		_ => {
+			let text = error.to_string();
+			return text.split(" (os error").next().unwrap_or(&text).to_owned();
+		},
 	};
 	known.to_owned()
 }
@@ -102,17 +102,6 @@ impl Write for OutputStream {
 	}
 }
 
-/// External subcommand invocation request (used by `zip -T` to invoke `unzip -t`).
-pub struct ShellCommand {
-	pub argv: Vec<OsString>,
-}
-
-impl ShellCommand {
-	pub fn new(argv: Vec<OsString>) -> Self {
-		Self { argv }
-	}
-}
-
 /// Process/test execution environment passed to every `Utility::run`.
 pub struct Host {
 	pub stdin: Box<dyn Read>,
@@ -121,7 +110,6 @@ pub struct Host {
 	name: String,
 	cwd: PathBuf,
 	env: HashMap<String, String>,
-	fs: BlockingFs,
 }
 
 impl Host {
@@ -134,16 +122,11 @@ impl Host {
 			name: name.into(),
 			cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
 			env: env::vars().collect(),
-			fs: BlockingFs,
-		}
+				}
 	}
 
 	pub fn cwd(&self) -> &Path {
 		&self.cwd
-	}
-
-	pub fn fs(&self) -> &BlockingFs {
-		&self.fs
 	}
 
 	pub fn resolve(&self, path: impl AsRef<Path>) -> PathBuf {
@@ -185,25 +168,8 @@ impl Host {
 		self.stderr.clone()
 	}
 
-	pub fn stdout_writer(&mut self) -> &mut OutputStream {
-		&mut self.stdout
-	}
-
 	pub fn error(&mut self, msg: impl Display, _code: i32) {
 		let _ = writeln!(self.stderr, "{}: {msg}", self.name);
-	}
-
-	pub fn run_command(&mut self, cmd: ShellCommand) -> io::Result<ExitStatus> {
-		let Some((program, args)) = cmd.argv.split_first() else {
-			return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty command"));
-		};
-		let mut proc = Command::new(program);
-		proc.args(args)
-			.current_dir(&self.cwd)
-			.stdin(Stdio::null())
-			.stdout(Stdio::inherit())
-			.stderr(Stdio::inherit());
-		proc.status()
 	}
 }
 
@@ -211,7 +177,6 @@ impl Host {
 pub trait Utility: clap::CommandFactory + Sized {
 	const NAME: &'static str;
 	const USAGE_ERROR: u8 = 2;
-	const RUNS_COMMANDS: bool = false;
 
 	fn rewrite_argv(argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
 		Ok(argv)
@@ -363,8 +328,7 @@ pub fn run_util_named<U: Utility + FromMatches>(
 				name: name.to_string(),
 				cwd: cwd.as_ref().to_path_buf(),
 				env: env_map,
-				fs: BlockingFs,
-			};
+						};
 			let exit_code = util.run(&mut host);
 			let stdout_bytes = stdout_buf.lock().unwrap().clone();
 			let stderr_bytes = stderr_buf.lock().unwrap().clone();

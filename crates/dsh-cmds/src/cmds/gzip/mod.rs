@@ -21,7 +21,10 @@ use self::{
 	list::{Row, Table, ratio},
 	options::{HELP, Mode, Options, Request},
 };
-use crate::host::{Host, strerror};
+use crate::{
+	files::other_links,
+	host::{Host, strerror},
+};
 
 const FAILED: i32 = 1;
 const WARNED: i32 = 2;
@@ -231,7 +234,7 @@ impl<'a> Session<'a> {
 
 		let file = File::open(&path).map_err(|error| self.fail(&path, &strerror(&error)))?;
 		if replaces && !self.options.force {
-			let links = files::other_links(&file, &metadata);
+			let links = other_links(&file, &metadata);
 			if links > 0 {
 				let links = format!("{links} other link{}", if links == 1 { "" } else { "s" });
 				return Err(self.warn(&format!("{PROGRAM}: {} has {links} -- file ignored", path.display())));
