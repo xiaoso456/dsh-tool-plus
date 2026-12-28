@@ -29,12 +29,13 @@ export async function sessionLogNote(ctx: Context, session: Session): Promise<st
     const compressed = file.endsWith('.zstd')
     if (compressed && !await shellFinds('zstdcat')) return undefined
     const search = "grep -oE '.{0,200}WORD.{0,200}'"
+    // The host shows a summary as Markdown, where a single line break is only a space.
     return [
       `The conversation before this point is complete in the session log: ${file}`,
       `It is ${compressed ? 'zstd-compressed ' : ''}JSON Lines, one event per line, and lines can be very long. Search it with bash and print only the surroundings of a match:`,
-      compressed ? `zstdcat < "${file}" | ${search}` : `${search} "${file}"`,
+      `\`\`\`sh\n${compressed ? `zstdcat < "${file}" | ${search}` : `${search} "${file}"`}\n\`\`\``,
       'Do this when you need an exact detail that the summary leaves out.',
-    ].join('\n')
+    ].join('\n\n')
   } catch (error) {
     ctx.logger.warn(`compaction: the session log could not be found: ${String(error)}`)
     return undefined

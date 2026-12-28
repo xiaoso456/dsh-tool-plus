@@ -12,5 +12,5 @@ const NOTE = /<earlier-conversation>[\s\S]*?<\/earlier-conversation>\s*/g
  */
 export function withHistoryNote(summary: string, note: string | undefined): string {
   const body = summary.replace(NOTE, '').trimEnd()
-  return note === undefined ? body : `${body}\n\n<earlier-conversation>\n${note}\n</earlier-conversation>`
+  return note === undefined ? body : `${body}\n\n<earlier-conversation>\n\n${note}\n\n</earlier-conversation>`
 }
