@@ -2,6 +2,8 @@
 
 生成 UUID（v1/v3/v4/v5/v6/v7）。行为对照 util-linux 2.41。
 
+实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+
 代码：[`crates/dsh-cmds/src/cmds/uuidgencmd.rs`](../../crates/dsh-cmds/src/cmds/uuidgencmd.rs)
 
 ## 能力面
@@ -31,7 +33,7 @@
 | v1 clock sequence | 每次随机 | 持久化并在时钟回拨时递增 | 批量生成仍唯一（时间戳按 index 递增），但不保证跨进程单调 |
 | v6/v7 时钟序列 | v6 随机；v7 毫秒 + index + 随机尾 | libuuid 维护时钟状态 | 同一毫秒内不保证严格单调，RFC 只要求“尽量单调” |
 | `-C` 批量 | 时间型按 index 递增时间戳 | 逐个调用生成 | 输出均为合法 UUID |
-| 其它 | 无已知差异 | — | 输出小写、带连字符，与参考实现相同 |
+| 其它 | 见 [gaps.md](./gaps.md) | — | 输出小写、带连字符，与参考实现相同 |
 
 ## 设计要点
 

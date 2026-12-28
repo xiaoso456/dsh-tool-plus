@@ -2,6 +2,8 @@
 
 创建、更新、检查 ZIP 归档。行为对照 Info-ZIP zip 3.0。
 
+实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+
 代码：[`crates/dsh-cmds/src/cmds/zipcmd/`](../../crates/dsh-cmds/src/cmds/zipcmd/)
 
 ## 能力面

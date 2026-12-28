@@ -27,6 +27,10 @@ It also contains a verbatim copy of one upstream file set from the project
   plugin's own two agent-preset declarations from them; the generated files are
   `presets/tool-plus-{standard,ptc}.patch.yml`. MIT, notice below.
 
+The command lines of zstd (BSD-3-Clause) and XZ Utils (0BSD) are vendored in
+`crates/dsh-cmds/vendor/`. They are not part of this package but of
+`@xiaoso/dsh-tool-plus-cmds`; see `crates/dsh-cmds/THIRD_PARTY_NOTICES.md`.
+
 ---
 
 oh-my-pi - MIT

@@ -2,6 +2,8 @@
 
 以十六进制、八进制、十进制或字符查看二进制内容。`hd` 等于 `hexdump -C`。行为对照 util-linux 2.41。
 
+实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+
 代码：[`crates/dsh-cmds/src/cmds/hexdumpcmd.rs`](../../crates/dsh-cmds/src/cmds/hexdumpcmd.rs)
 
 ## 能力面
@@ -38,7 +40,7 @@
 | `-c` 的字符分类 | 固定 ASCII（`\t` 与 `0x20..=0x7e`） | 受 locale 影响 | 跨平台可复现 |
 | 空输入 | 不输出任何内容 | 相同 | 已验证 |
 | `-s` 超过文件尾 | 只输出文件长度偏移 | BusyBox 同行为；util-linux 按 getopt+读逻辑也如此 | 不做额外报错 |
-| 其它 | 无已知差异 | — | 7 种固定版式在 8 MiB 语料上与参考实现逐字节相同 |
+| 其它 | 见 [gaps.md](./gaps.md) | — | 7 种固定版式在 8 MiB 语料上与参考实现逐字节相同 |
 
 ## 设计要点
 

@@ -8,6 +8,7 @@
  *   package.json
  *   index.mjs          # exports `resolveBinary(platform?, arch?)`
  *   README.md
+ *   THIRD_PARTY_NOTICES.md
  *   bin/<platform>-<arch>/dsh-cmds(.exe)
  *
  * Zero `postinstall` scripts: every platform binary ships inside the single
@@ -27,6 +28,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 const PACKAGE_NAME = '@xiaoso/dsh-tool-plus-cmds'
+const NOTICES = 'THIRD_PARTY_NOTICES.md'
 const PACKAGE_DIR_NAME = 'dsh-tool-plus-cmds'
 const REPO_URL = 'git+https://github.com/xiaoso456/dsh-tool-plus.git'
 const HOMEPAGE = 'https://github.com/xiaoso456/dsh-tool-plus#readme'
@@ -133,7 +135,7 @@ export function resolveBinary(platform = process.platform, arch = process.arch) 
       '.': './index.mjs',
       './package.json': './package.json',
     },
-    files: ['bin', 'index.mjs', 'README.md'],
+    files: ['bin', 'index.mjs', 'README.md', NOTICES],
     repository: {
       type: 'git',
       url: REPO_URL,
@@ -145,6 +147,7 @@ export function resolveBinary(platform = process.platform, arch = process.arch) 
     },
   }
 
+  fs.copyFileSync(path.resolve('crates/dsh-cmds', NOTICES), path.join(pkgDir, NOTICES))
   fs.writeFileSync(path.join(pkgDir, 'index.mjs'), indexJs, 'utf8')
   fs.writeFileSync(path.join(pkgDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
   fs.writeFileSync(

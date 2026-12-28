@@ -2,6 +2,8 @@
 
 任意精度十进制计算器，用于脚本里的算数和进制换算。行为对照 GNU bc 1.07.1。
 
+实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+
 代码：[`crates/dsh-cmds/src/cmds/bccmd.rs`](../../crates/dsh-cmds/src/cmds/bccmd.rs)
 
 ## 能力面
@@ -53,7 +55,7 @@
 
 ## 设计要点
 
-- 词法 → 递归下降（赋值 / 或 / 与 / 比较 / 加减 / 乘除模 / 一元 / 幂 / postfix / primary），幂右结合且比一元负号紧（`-2^2 = -4`，与 GNU 一致）；数字字母只接受 `0-9A-Z`（GNU 的 DIGIT 定义），标识符只接受小写字母开头。
+- 词法 → 递归下降（赋值 / 或 / 与 / 比较 / 加减 / 乘除模 / 一元 / 幂 / postfix / primary），幂右结合且比一元负号紧（`-2^2 = -4`，GNU 得 4，见 [gaps.md](./gaps.md)）；数字字母只接受 `0-9A-Z`（GNU 的 DIGIT 定义），标识符只接受小写字母开头。
 - 解释循环是「解析一条语句 → 执行 → 再解析下一条」：`quit`/`halt` 之后的内容不会被执行；解析错误按 yacc 的 `error ENDOFLINE` 方式恢复到下一个换行/分号；标准模式的扩展错误按 execution block 跳过整行。
 - 数值语义：加减取较大 scale；乘法 scale 相加；除法与取模按 `scale` 变量截断（向零）；幂按 `min(scale(a)*exp, max(scale, scale(a)))` 截断。
 - 非十进制常量按 GNU `push_constant` 的规则转换：单个整数位原样保留，其余位夹到 `ibase-1`；小数部分按 `数字个数` 位截断（`.B` 在 ibase=16 下是 `.6`，不是精确的 `.6875`）。

@@ -77,10 +77,12 @@ jobs:
 
       - name: Run Rust unit & CLI tests
         if: matrix.run_tests
-        run: cargo test --manifest-path crates/dsh-cmds/Cargo.toml
+        working-directory: crates/dsh-cmds
+        run: cargo test
 
       - name: Build release binary
-        run: cargo build --release --manifest-path crates/dsh-cmds/Cargo.toml --target ${{ matrix.target }}
+        working-directory: crates/dsh-cmds
+        run: cargo build --release --target ${{ matrix.target }}
 
       - uses: actions/upload-artifact@v4
         with:

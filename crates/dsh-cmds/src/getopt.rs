@@ -1,0 +1,91 @@
+//! Command lines read the way GNU programs read them: options and names in any
+//! order, `-dk`, `-Ssuffix`, `--suffix=x`, `--` before names, and long names cut
+//! short. The messages are those of the C library on Linux.
+
+pub struct Spec {
+	/// The letters, each followed by `:` when it takes a value, as for `getopt()`.
+	pub short: &'static str,
+	/// Long names with the letter they stand for.
+	pub long: &'static [(&'static str, char)],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Item {
+	Option(char, Option<String>),
+	Operand(String),
+}
+
+impl Spec {
+	/// `None` for an unknown letter, or whether it takes a value.
+	fn takes_value(&self, letter: char) -> Option<bool> {
+		let at = self.short.find(letter).filter(|_| letter != ':')?;
+		Some(self.short[at + letter.len_utf8()..].starts_with(':'))
+	}
+
+	fn find_long(&self, given: &str) -> Result<(&'static str, char), String> {
+		if let Some(exact) = self.long.iter().find(|(name, _)| *name == given) {
+			return Ok(*exact);
+		}
+		let candidates: Vec<_> = self.long.iter().filter(|(name, _)| name.starts_with(given)).collect();
+		match candidates.as_slice() {
+			[] => Err(format!("unrecognized option '--{given}'")),
+			[first, others @ ..] if others.iter().all(|other| other.1 == first.1) => Ok(**first),
+			_ => {
+				let names: Vec<_> = candidates.iter().map(|(name, _)| format!("'--{name}'")).collect();
+				Err(format!("option '--{given}' is ambiguous; possibilities: {}", names.join(" ")))
+			},
+		}
+	}
+
+	pub fn parse(&self, args: &[String]) -> Result<Vec<Item>, String> {
+		let mut items = Vec::new();
+		let mut args = args.iter();
+		while let Some(arg) = args.next() {
+			if arg == "--" {
+				items.extend(args.by_ref().cloned().map(Item::Operand));
+			} else if let Some(long) = arg.strip_prefix("--") {
+				items.push(self.read_long(long, &mut args)?);
+			} else if let Some(letters) = arg.strip_prefix('-').filter(|letters| !letters.is_empty()) {
+				self.read_short(letters, &mut args, &mut items)?;
+			} else {
+				items.push(Item::Operand(arg.clone()));
+			}
+		}
+		Ok(items)
+	}
+
+	fn read_long<'a>(&self, given: &str, rest: &mut impl Iterator<Item = &'a String>) -> Result<Item, String> {
+		let (given, attached) = given.split_once('=').map_or((given, None), |(name, value)| (name, Some(value.to_owned())));
+		let (name, letter) = self.find_long(given)?;
+		if self.takes_value(letter) != Some(true) {
+			return match attached {
+				Some(_) => Err(format!("option '--{name}' doesn't allow an argument")),
+				None => Ok(Item::Option(letter, None)),
+			};
+		}
+		let value = attached.or_else(|| rest.next().cloned()).ok_or_else(|| format!("option '--{name}' requires an argument"))?;
+		Ok(Item::Option(letter, Some(value)))
+	}
+
+	fn read_short<'a>(
+		&self,
+		letters: &str,
+		rest: &mut impl Iterator<Item = &'a String>,
+		items: &mut Vec<Item>,
+	) -> Result<(), String> {
+		for (at, letter) in letters.char_indices() {
+			match self.takes_value(letter) {
+				None => return Err(format!("invalid option -- '{letter}'")),
+				Some(false) => items.push(Item::Option(letter, None)),
+				Some(true) => {
+					let attached = &letters[at + letter.len_utf8()..];
+					let value = if attached.is_empty() { rest.next().cloned() } else { Some(attached.to_owned()) };
+					let value = value.ok_or_else(|| format!("option requires an argument -- '{letter}'"))?;
+					items.push(Item::Option(letter, Some(value)));
+					break;
+				},
+			}
+		}
+		Ok(())
+	}
+}

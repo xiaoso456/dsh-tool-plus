@@ -3,16 +3,14 @@
 pub mod bccmd;
 pub mod envsubstcmd;
 pub mod freecmd;
-pub mod gzipcmd;
+pub mod gzip;
 pub mod hexdumpcmd;
 pub mod revcmd;
 pub mod treecmd;
 pub mod uuidgencmd;
-pub mod xzcmd;
 pub mod zipcmd;
-pub mod zstdcmd;
 
-use crate::host::dispatch;
+use crate::{host::dispatch, native};
 
 /// All 18 subcommand names exposed by `dsh-cmds` (excludes `strings`, which is
 /// built into `@oh-my-pi/pi-natives` >= 19.6.0).
@@ -42,10 +40,10 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
 	let code = match name {
 		"zip" => dispatch::<zipcmd::Zip>(name, args),
 		"tree" => dispatch::<treecmd::Tree>(name, args),
-		"gzip" | "gunzip" | "zcat" => dispatch::<gzipcmd::Gzip>(name, args),
+		"gzip" | "gunzip" | "zcat" => gzip::run(name, args),
 		"envsubst" => dispatch::<envsubstcmd::Envsubst>(name, args),
-		"zstd" | "unzstd" | "zstdcat" => dispatch::<zstdcmd::Zstd>(name, args),
-		"xz" | "unxz" | "xzcat" => dispatch::<xzcmd::Xz>(name, args),
+		"zstd" | "unzstd" | "zstdcat" => native::zstd(name, args),
+		"xz" | "unxz" | "xzcat" => native::xz(name, args),
 		"bc" => dispatch::<bccmd::Bc>(name, args),
 		"uuidgen" => dispatch::<uuidgencmd::Uuidgen>(name, args),
 		"hexdump" => dispatch::<hexdumpcmd::Hexdump>(name, args),

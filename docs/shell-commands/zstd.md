@@ -1,44 +1,19 @@
 # zstd
 
-Zstandard 压缩与解压。`unzstd` 等于 `zstd -d`，`zstdcat` 等于 `zstd -dc`，三个名字是同一份实现。行为对照官方 zstd。
+`.zst` 压缩与解压。`unzstd` 等于 `zstd -d`，`zstdcat` 等于 `zstd -dcf`。
 
-代码：[`crates/dsh-cmds/src/cmds/zstdcmd.rs`](../../crates/dsh-cmds/src/cmds/zstdcmd.rs)
+**就是官方的 zstd 1.6.0 命令行**，源码在 [`crates/dsh-cmds/vendor/zstd/`](../../crates/dsh-cmds/vendor/)，参数、输出和退出码都由它决定，用法见 `zstd -H`。字典（`--train`、`-D`）、多线程（`-T0`）、`--long`、`--ultra`、`--patch-from`、`-l`、`-b` 都在；和发行版一样能读写 `--format=gzip|xz|lzma`，也能读 v0.1 起的旧格式。
 
-## 能力面
+代码：[`crates/dsh-cmds/src/native.rs`](../../crates/dsh-cmds/src/native.rs) 只负责把参数交给它。
 
-| 类别 | 参数 |
-|---|---|
-| 模式 | 默认压缩、`-d` 解压、`-t` 校验、`-l` 列表 |
-| 输出 | `-c` 写到 stdout、`-o FILE` 指定输出、`-S SUF` 自定义后缀（默认 `.zst`，解压认 `.tzst`→`.tar`） |
-| 文件 | `-f` 覆盖、`--rm` 成功后删除源文件（默认保留，符合 zstd 语义） |
-| 级别 | `-1`..`-19`、`--fast[=N]`（负数级别） |
-| 其它 | `-q` 静默、`-v` 打印大小、`-h`、`-V` |
-| 调用名 | `unzstd` = `-d`；`zstdcat` = `-dc` |
+## 要知道的
 
-## 与官方 zstd 的差异
-
-| 项 | 本实现 | 官方 zstd |
-|---|---|---|
-| `-l` 输出 | 简化（compressed / uncompressed / ratio / name） | 带帧数与 checksum 列 |
-| `-v` | 打印输入输出字节数 | 更详细的进度与比例 |
-| 默认级别 | 3 | 3 |
-
-## 明确拒绝的参数（报可读原因）
-
-| 参数 | 原因 |
-|---|---|
-| `-D` / `--patch-from` | 字典文件未实现 |
-| `-T` | 多线程压缩未实现（不启 zstdmt） |
-| `--long` / `--ultra` / `--train` | 长距离模式、超高级别、字典训练均未实现 |
-| `--format` | 只产出原生 zstd 帧（gzip/xz/lzma 输出不支持） |
-
-## 设计要点
-
-- 数字级别的解析：clap 只接受单字符短选项，`-19` 会被拆开；因此实现 `rewrite_argv`，把纯数字 token 改写成隐藏参数 `--level=N` 后再交给 clap。
-- 输出先写 `<目标>.part` 再 rename，失败清理临时文件。
-- `zstd` 默认**不删**源文件，只有 `--rm` 才删；这点与 gzip 相反，已在行为上对齐。
-
-## 局限
-
-- 字典、多线程、长距离模式未实现。
-- 级别不能接在别的短选项后面：写 `-q -19`，不要写 `-q19`。
+- `zstdcat 文件` 不看后缀，`x.zstd` 也能读。`zstd -d x.zstd` 会报 `unknown suffix`，官方也是这样；写成 `zstd -d x.zstd -o x` 或 `zstd -dc x.zstd`。
+- 默认保留输入文件，`--rm` 才删，与 gzip、xz 相反。
+- 官方的 zstd 用 `zcat`、`xz` 等名字启动时会换一种格式；这里这些名字属于 gzip 和 xz。
+- 在 Windows 上输出的文字不带 `\r`，与 Linux 一样。
+- 官方 1.6.0 在 Windows 上的问题，我们不改，等上游：
+  - `--output-dir-flat` 发现不了用 `/` 写的、或只有大小写不同的重名，加 `-f --rm` 会**丢掉其中一个文件**。上游已修（[#5142](https://github.com/meta/zstd/pull/5142)），在 1.6.0 之后的版本里。
+  - 没有 `--output-dir-mirror`。
+  - `-r` 会跳过没有“存档”属性的文件，例如只读文件。
+- Windows 没有 `SIGPIPE`：读的一方提前退出时，命令安静结束，退出码是 141（`native/closed_pipe.c`）。

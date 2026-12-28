@@ -2,6 +2,8 @@
 
 以树形列出目录内容，替代 Windows 自带的 `tree.com`（两者参数完全不同）。行为对照 tree 2.1。
 
+实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+
 代码：[`crates/dsh-cmds/src/cmds/treecmd.rs`](../../crates/dsh-cmds/src/cmds/treecmd.rs)
 
 ## 能力面

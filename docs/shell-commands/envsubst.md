@@ -2,6 +2,8 @@
 
 把 stdin 里的 `$VAR` / `${VAR}` 换成环境变量的值，也可以只替换指定的几个。行为对照 GNU gettext。
 
+实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+
 代码：[`crates/dsh-cmds/src/cmds/envsubstcmd.rs`](../../crates/dsh-cmds/src/cmds/envsubstcmd.rs)
 
 ## 能力面
@@ -21,7 +23,7 @@
 | 项 | 本实现 | GNU gettext |
 |---|---|---|
 | `-v` 无 SHELL-FORMAT | 报错退出 1（`missing SHELL-FORMAT`） | 同样要求操作数 |
-| 其它 | 无已知差异 | — |
+| 其它 | 见 [gaps.md](./gaps.md) | — |
 
 ## 设计要点
 

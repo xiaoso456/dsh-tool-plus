@@ -9,6 +9,7 @@ use std::{
 	env,
 	ffi::OsString,
 	fmt::Display,
+	fs,
 	io::{self, IsTerminal, Read, Write},
 	path::{Path, PathBuf},
 	process::{Command, ExitStatus, Stdio},
@@ -36,10 +37,57 @@ impl OutputStream {
 	}
 }
 
+/// What a shell reports for a program that SIGPIPE ended.
+#[cfg(windows)]
+const ENDED_BY_CLOSED_PIPE: i32 = 128 + 13;
+
+/// Ends the program quietly when nobody reads its output any more, as in
+/// `zcat x.gz | head`. Elsewhere a signal does that; Windows only fails the write.
+fn unless_closed<T>(result: io::Result<T>) -> io::Result<T> {
+	#[cfg(windows)]
+	if let Err(error) = &result {
+		use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA};
+		let code = error.raw_os_error().unwrap_or_default().cast_unsigned();
+		if matches!(code, ERROR_BROKEN_PIPE | ERROR_NO_DATA) {
+			std::process::exit(ENDED_BY_CLOSED_PIPE);
+		}
+	}
+	result
+}
+
+/// Metadata of a pipe looks like that of a file from 1601.
+#[cfg(windows)]
+fn is_on_disk(file: &fs::File) -> bool {
+	use std::os::windows::io::AsRawHandle;
+	use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
+	// SAFETY: the handle is open as long as `file` is.
+	unsafe { GetFileType(file.as_raw_handle()) == FILE_TYPE_DISK }
+}
+
+/// An error in the words it has on Linux, whatever the system and its language.
+pub fn strerror(error: &io::Error) -> String {
+	use io::ErrorKind::*;
+	let known = match error.kind() {
+		NotFound => "No such file or directory",
+		PermissionDenied => "Permission denied",
+		AlreadyExists => "File exists",
+		IsADirectory => "Is a directory",
+		NotADirectory => "Not a directory",
+		DirectoryNotEmpty => "Directory not empty",
+		StorageFull => "No space left on device",
+		ReadOnlyFilesystem => "Read-only file system",
+		FileTooLarge => "File too large",
+		InvalidFilename => "File name too long",
+		BrokenPipe => "Broken pipe",
+		_ => return error.to_string(),
+	};
+	known.to_owned()
+}
+
 impl Write for OutputStream {
 	fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
 		match self {
-			Self::Stdout => io::stdout().write(buf),
+			Self::Stdout => unless_closed(io::stdout().write(buf)),
 			Self::Stderr => io::stderr().write(buf),
 			Self::Buffer(inner) => inner.lock().unwrap().write(buf),
 		}
@@ -47,7 +95,7 @@ impl Write for OutputStream {
 
 	fn flush(&mut self) -> io::Result<()> {
 		match self {
-			Self::Stdout => io::stdout().flush(),
+			Self::Stdout => unless_closed(io::stdout().flush()),
 			Self::Stderr => io::stderr().flush(),
 			Self::Buffer(inner) => inner.lock().unwrap().flush(),
 		}
@@ -90,10 +138,6 @@ impl Host {
 		}
 	}
 
-	pub fn name(&self) -> &str {
-		&self.name
-	}
-
 	pub fn cwd(&self) -> &Path {
 		&self.cwd
 	}
@@ -113,6 +157,24 @@ impl Host {
 
 	pub fn var(&self, key: &str) -> Option<&str> {
 		self.env.get(key).map(String::as_str)
+	}
+
+	pub fn stdin_is_terminal(&self) -> bool {
+		io::stdin().is_terminal()
+	}
+
+	/// The file standard input was redirected from, if it is one.
+	pub fn stdin_file(&self) -> Option<fs::Metadata> {
+		#[cfg(unix)]
+		let owned = std::os::fd::AsFd::as_fd(&io::stdin()).try_clone_to_owned();
+		#[cfg(windows)]
+		let owned = std::os::windows::io::AsHandle::as_handle(&io::stdin()).try_clone_to_owned();
+		let file = fs::File::from(owned.ok()?);
+		#[cfg(windows)]
+		if !is_on_disk(&file) {
+			return None;
+		}
+		file.metadata().ok().filter(fs::Metadata::is_file)
 	}
 
 	pub fn stdout_clone(&self) -> OutputStream {

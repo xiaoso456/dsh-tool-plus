@@ -2,6 +2,8 @@
 
 显示内存与交换区的总量、已用、可用、缓存和提交量。排版对照 procps-ng 4.0.4。
 
+实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+
 代码：[`crates/dsh-cmds/src/cmds/freecmd.rs`](../../crates/dsh-cmds/src/cmds/freecmd.rs)
 
 ## 能力面
