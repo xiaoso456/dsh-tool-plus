@@ -5,6 +5,28 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.4.3] - 2026-12-28
+
+### 升级须知
+
+- **升级后重启一次 DSH**。
+- **用到 `gzip`、`xz`、`zstd` 的脚本**，如果依赖旧版自己的输出文字或退出码，请对照 Linux 上的行为检查一遍。
+
+### Added
+
+- **压缩后的摘要会附上完整历史的位置**：压缩时在摘要末尾写上会话日志文件的路径和搜索命令，模型发现缺细节时可以用 `bash` 搜索这个文件，找回原文。对交接文档（handoff）、独立摘要（soft）和 `/compact` 生效，默认打开，可以在 设置 → Tool Plus → 压缩 的「内容保留」里关掉。
+
+### Changed
+
+- **自带的 `zstd` 和 `xz` 换成官方命令行**（zstd 1.6.0、XZ Utils 5.8.5），`gzip` 按 GNU gzip 1.14 重写，参数、输出和退出码都与 Linux 一致。系统里已有的仍然优先。（`@xiaoso/dsh-tool-plus-cmds` 0.1.2）
+- **Windows 上不再需要另装 VC 运行库**，自带的命令就能运行。
+
+### Fixed
+
+- **`zstdcat 文件` 可以直接读 `.zstd` 文件**，以前报后缀不认识。
+
+[对比 0.4.2](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.4.2...tool-plus-v0.4.3)
+
 ## [0.4.2] - 2026-12-27
 
 ### 升级须知
