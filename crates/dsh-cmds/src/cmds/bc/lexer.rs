@@ -67,6 +67,8 @@ pub enum Token {
 	/// An operator, a bracket or a separator.
 	Sign(&'static str),
 	Newline,
+	/// A comment that goes on to the end of the program.
+	OpenComment,
 	End,
 }
 
@@ -139,7 +141,10 @@ impl Lexer {
 				b' ' | b'\t' | b'\r' => self.at += 1,
 				b'#' => self.at = self.line_end(),
 				_ if rest.starts_with(b"/*") => {
-					let Some(length) = self.find_closing(2, b"*/") else { return Token::End };
+					let Some(length) = self.find_closing(2, b"*/") else {
+						self.at = self.text.len();
+						return Token::OpenComment;
+					};
 					self.advance(length + 4);
 				},
 				b'\\' if let Some(length) = continuation(rest) => {

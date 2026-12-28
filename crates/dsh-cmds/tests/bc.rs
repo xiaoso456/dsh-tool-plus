@@ -197,6 +197,7 @@ fn drops_what_is_wrong_and_goes_on() {
 		("define f(x) {\n1 1\nreturn x\n}\n5", "5\n", &["(standard_in) 2: syntax error"]),
 		("if (0) {\n1\n}\nelse {\n2\n}\n3", "3\n", &["(standard_in) 4: syntax error"]),
 		("1 @ 2\n3", "3\n", &["(standard_in) 1: illegal character: @", "(standard_in) 1: syntax error"]),
+		("1\n2 /* a\n3", "1\n", &["EOF encountered in a comment.", "(standard_in) 2: syntax error"]),
 		("1; 1/0; 2\n3", "1\n3\n", &["Divide by zero"]),
 		("1%0; 2\nsqrt(-1)\n0^-1\n3", "3\n", &["Modulo by zero", "Square root of a negative number", "divide by zero"]),
 		("f(1)\n3", "3\n", &["Runtime error (func=(main), adr=2): Function f not defined."]),

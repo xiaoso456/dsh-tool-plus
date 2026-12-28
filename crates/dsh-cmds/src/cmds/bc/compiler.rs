@@ -212,6 +212,9 @@ impl<'a> Compiler<'a> {
 				};
 				self.report(line, format!("illegal character: {shown}"));
 			}
+			if token == Token::OpenComment {
+				self.report(self.lexer.line(), "EOF encountered in a comment.".to_owned());
+			}
 			self.next = Some(token);
 		}
 		self.next.as_ref().unwrap_or(&Token::End)
