@@ -11,7 +11,7 @@ import { test } from '@e2e-dev/web'
 import { expect } from 'e2e'
 import { zh } from '../../src/client/locales.ts'
 import { BASH_SUBTABS, bashSubtabOf, isFieldShown, TOOL_PLUS_FIELDS, TOOL_PLUS_TABS, toolPlusField, type ToolPlusField } from '../../src/config/fields.ts'
-import { closeSettings, currentTheme, expectNoPageErrors, openReady, openSettings, setTheme } from './support/dsh-web'
+import { closeSettings, currentTheme, expectNoPageErrors, openPluginPage, openReady, openSettings, setTheme } from './support/dsh-web'
 
 const fieldsOf = (tab: string): ToolPlusField[] => TOOL_PLUS_FIELDS.filter(field => field.tool === tab)
 
@@ -203,5 +203,71 @@ test('点一下就能测出打开文件的速度', async ({ app, screen, browser
   })
   expect(checkAgain.ran).toBe(true)
   expect(checkAgain.sizes).toHaveLength(1)
+  await expectNoPageErrors(browser)
+})
+
+test('插件页的「设置」标签里直接是设置，跟着整页滚动，改了能存', async ({ app, screen, browser }) => {
+  await openReady(app, screen, browser)
+  await openPluginPage(screen)
+  await expect(screen.getByRole('tab', { name: zh.tabWeb, exact: true })).toBeVisible()
+  // 页头已经有名字和简介，这里不再写一遍。
+  await expect(screen.getByRole('heading', { name: zh.pageTitle, exact: true, level: 2 })).toHaveCount(0)
+  // 设置就在这一页，组件行不再带一个打开同一份设置的链接。
+  await expect(screen.getByRole('switch', '启用组件 Oh My Pi 工具增强')).toHaveCount(1)
+  await expect(screen.getByRole('button', '配置 Oh My Pi 工具增强')).toHaveCount(0)
+
+  // Read 页签很长：面板自己不滚，保存栏停在窗口底部。
+  await screen.getByRole('tab', { name: zh.tabRead, exact: true }).tap()
+  const layout = () => browser.evaluate(() => {
+    const panel = document.querySelector('.tps-panel')!
+    const footer = document.querySelector('.tps-footer')!.getBoundingClientRect()
+    return { inner: panel.scrollHeight - panel.clientHeight, belowWindow: Math.max(0, Math.round(footer.bottom - window.innerHeight)), footerTop: Math.round(footer.top) }
+  })
+  await expect.poll(async () => { const { inner, belowWindow } = await layout(); return { inner, belowWindow } }).toEqual({ inner: 0, belowWindow: 0 })
+  await app.screenshot('plugin-page-settings')
+
+  const toggle = screen.getByRole('checkbox', zh.browserReaderEnabled)
+  const save = screen.getByRole('button', { name: zh.save, exact: true })
+  await expect(toggle).toBeChecked()
+  await toggle.uncheck()
+  await save.tap()
+  await expect(screen.getByText(zh.saved, { exact: true })).toBeVisible()
+
+  // 设置弹窗里是同一份设置。
+  await openSettings(screen)
+  await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+  await screen.getByRole('tab', { name: zh.tabRead, exact: true }).last().tap()
+  await expect(screen.getByRole('checkbox', zh.browserReaderEnabled).last()).not.toBeChecked()
+  await app.screenshot('settings-dialog-over-plugin-page')
+  await closeSettings(screen)
+
+  await toggle.check()
+  await save.tap()
+  await expect(toggle).toBeChecked()
+  await expect(save).toBeDisabled()
+  await expectNoPageErrors(browser)
+})
+
+test('停用插件，设置里的入口跟着消失，启用后回来', async ({ app, screen, browser }) => {
+  await openReady(app, screen, browser)
+  const entry = screen.getByRole('button', { name: 'Tool Plus', exact: true })
+  const toggle = screen.getByRole('switch', '启用组件 Oh My Pi 工具增强')
+  await openPluginPage(screen)
+  try {
+    await toggle.tap()
+    await expect(toggle).not.toBeChecked({ timeout: 30_000 })
+    await expect(screen.getByRole('tab', { name: zh.tabWeb, exact: true })).toHaveCount(0, { timeout: 30_000 })
+    await openSettings(screen)
+    await expect(screen.getByRole('button', '通用设置')).toBeVisible()
+    await expect(entry).toHaveCount(0)
+    await closeSettings(screen)
+  } finally {
+    await toggle.tap()
+    await expect(toggle).toBeChecked({ timeout: 30_000 })
+  }
+  await expect(screen.getByRole('tab', { name: zh.tabWeb, exact: true })).toBeVisible({ timeout: 30_000 })
+  await openSettings(screen)
+  await expect(entry).toBeVisible()
+  await closeSettings(screen)
   await expectNoPageErrors(browser)
 })

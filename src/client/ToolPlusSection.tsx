@@ -1,8 +1,8 @@
 /**
- * Tool Plus settings section — the plugin's own page in the Settings panel,
- * registered into the `settings.section` slot (nav id `tool-plus`). The page
- * renders one tab per tool or family of tools (Bash / Read / Write & Edit /
- * Search / …) plus a leading 全局 / Global tab — the plugin-level
+ * Tool Plus settings — one page shown in two places: the Settings panel
+ * (`settings.section`, nav id `tool-plus`) and the 设置 tab of this plugin's
+ * page in the plugin manager (`plugins.bundle.config`). The page renders one
+ * tab per tool or family of tools (Bash / Read / Write & Edit / Search / …) plus a leading 全局 / Global tab — the plugin-level
  * container, holding 对话卡片 (the plugin-wide browser-card switch), the state
  * of the native packages (`NativeStatusPanel`) and the presets
  * (`PresetPanel`); switching a tab shows that tool's configurable fields,
@@ -22,14 +22,19 @@
  * (ui-settings-plugins): `role="tablist"` + tab/panel roles, aria wiring,
  * and arrow/Home/End keyboard roaming.
  *
- * The page is pinned to the host settings pane: the heading, intro and tablist
- * stay put, the save bar sits at the bottom, and the tab panel is the only
- * scroller — so the scrollbar spans just the band between them.
+ * In the Settings panel the page is pinned to the host pane: the heading, intro
+ * and tablist stay put, the save bar sits at the bottom, and the tab panel is
+ * the only scroller — so the scrollbar spans just the band between them. On the
+ * plugin page it flows: it is as tall as its content, the host page scrolls,
+ * and the save bar sticks to the bottom while the settings are in view. The
+ * host already draws the plugin's name and description there.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+// Type-only: the `plugins.bundle.config` slot declaration.
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { IconWarningOutlineRegular, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import { defaultDescriptionPrompt, descriptionPromptIn, type InterfaceLanguage } from '../config/bash-description-prompt.ts'
@@ -68,17 +73,17 @@ import { CommandPanel } from './CommandPanel.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
 
 /** Registration-side face: the `tool-plus` entry's shared configuration form. */
-export interface ToolPlusSectionInjected {
+export interface ToolPlusSettingsInjected {
   form: ConfigForm<ToolSettingsValue>
   /** The language the interface is in now. */
   language: () => InterfaceLanguage
 }
 
-/** Props the renderer binds for the section (owner + locale + injected face). */
-export type ToolPlusSectionProps =
-  PropsRuntime<'settings.section'>
-  & PropsLocale<'tool-plus'>
-  & InjectFace<ToolPlusSectionInjected>
+/** What both registrations hand the page. */
+type SharedProps = PropsLocale<'tool-plus'> & InjectFace<ToolPlusSettingsInjected>
+
+/** `pinned` fills the host pane and scrolls inside; `flow` grows with its content in a page that scrolls. */
+type PageLayout = 'pinned' | 'flow'
 
 /** How long a tab change moves: the underline and what comes in below it. */
 const TAB_MOTION_MS = 240
@@ -141,6 +146,10 @@ const CSS = `
 .tps-subtab[aria-selected="true"]{color:var(--dsw-alias-label-primary);font-weight:500}
 .tps-subtab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px;border-radius:3px}
 .tps-subtabIndicator{position:absolute;bottom:0;left:0;height:2px;border-radius:2px;background:var(--dsw-alias-state-business-primary);pointer-events:none;transform-origin:left center}
+.tps-section[data-layout="flow"]{--tps-gutter:0px}
+/* Clipped sideways only: the new panel slides in from the side. */
+.tps-section[data-layout="flow"] .tps-panel{flex:none;overflow:clip visible;scrollbar-gutter:auto}
+.tps-section[data-layout="flow"] .tps-footer{position:sticky;bottom:0;z-index:1;padding-bottom:10px;background:var(--dsw-alias-bg-base)}
 .tps-skeleton{display:flex;flex:1 1 auto;flex-direction:column;gap:12px;min-height:0}
 .tps-skeletonLabel{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .tps-skeletonCard{flex:none;height:96px;border-radius:12px;background:var(--dsw-alias-bg-skeleton);animation:tps-breathe 1.4s ease-in-out infinite}
@@ -582,9 +591,19 @@ function ToolPanel(props: {
   )
 }
 
-/** Render the Tool Plus settings section. */
-export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
-  const { t, form: configForm, language } = props
+/** The page in the Settings panel. */
+export function ToolPlusSection({ t, form, language }: PropsRuntime<'settings.section'> & SharedProps): ReactNode {
+  return <ToolPlusSettings t={t} form={form} language={language} layout="pinned" />
+}
+
+/** The page in the 设置 tab of this plugin's page in the plugin manager. */
+export function ToolPlusBundleConfig({ t, form, language }: PropsRuntime<'plugins.bundle.config'> & SharedProps): ReactNode {
+  return <ToolPlusSettings t={t} form={form} language={language} layout="flow" />
+}
+
+/** Render the settings page. */
+function ToolPlusSettings(props: Pick<SharedProps, 't' | 'form' | 'language'> & { layout: PageLayout }): ReactNode {
+  const { t, form: configForm, language, layout } = props
   const form = useToolForm(configForm, ALL_FIELDS, DRAFT_KEY)
   const presets = usePresets(PRESET_DRAFT_KEY)
   const nativeStatus = useNativeStatus()
@@ -695,7 +714,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   // sizes itself with `max-height` (as a settings dialog usually does).
   useLayoutEffect(() => {
     const root = sectionRef.current
-    if (root === null || typeof ResizeObserver === 'undefined') return
+    if (layout !== 'pinned' || root === null || typeof ResizeObserver === 'undefined') return
     const pane = scrollPaneOf(root)
     if (pane === null) return
     let frame = 0
@@ -721,7 +740,7 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
       window.removeEventListener('resize', schedule)
       root.style.height = ''
     }
-  }, [form.shell.available])
+  }, [form.shell.available, layout])
 
   // The panel's scrollbar eats into its content box; reserve exactly that much
   // on the chrome that sits outside the scroller (tab strip, save bar), so
@@ -729,23 +748,31 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   // overlay scrollbars (which report 0) do not get a phantom gap.
   useLayoutEffect(() => {
     const root = sectionRef.current
-    if (root === null) return
+    if (layout !== 'pinned' || root === null) return
     const panel = root.querySelector<HTMLElement>('.tps-panel')
     if (panel === null) return
     root.style.setProperty('--tps-gutter', `${Math.max(0, panel.offsetWidth - panel.clientWidth)}px`)
-  }, [form.shell.available, active])
+  }, [form.shell.available, active, layout])
 
   const writable = form.shell.writable
   const dirty = form.shell.dirty || presets.dirty
   const saving = form.shell.saving || presets.busy
 
+  const heading = layout === 'pinned'
+    ? (
+      <>
+        <h2 className="tps-heading">{t('pageTitle')}</h2>
+        <p className="tps-intro">{t('pageDescription')}</p>
+      </>
+    )
+    : null
+
   // Loading and unavailable get a real state instead of an empty page: a blank
   // section reads as "nothing to configure", which is not what happened.
   if (form.status !== 'ready') {
     return (
-      <div ref={sectionRef} className="tps-section">
-        <h2 className="tps-heading">{t('pageTitle')}</h2>
-        <p className="tps-intro">{t('pageDescription')}</p>
+      <div ref={sectionRef} className="tps-section" data-layout={layout}>
+        {heading}
         {form.status === 'loading'
           ? (
             <div className="tps-skeleton" role="status" aria-live="polite">
@@ -774,9 +801,8 @@ export function ToolPlusSection(props: ToolPlusSectionProps): ReactNode {
   const view = active === 'bash' ? `bash-${bashSubtab}` : active
 
   return (
-    <div ref={sectionRef} className="tps-section" style={{ '--tps-enter-from': `${enterSide * ENTER_OFFSET_PX}px` } as CSSProperties}>
-      <h2 className="tps-heading">{t('pageTitle')}</h2>
-      <p className="tps-intro">{t('pageDescription')}</p>
+    <div ref={sectionRef} className="tps-section" data-layout={layout} style={{ '--tps-enter-from': `${enterSide * ENTER_OFFSET_PX}px` } as CSSProperties}>
+      {heading}
       <div ref={tabsRef} className="tps-tabs" role="tablist" aria-label={t('pageTitle')}>
         <span ref={indicatorRef} className="tps-tabIndicator" aria-hidden="true" />
         {TOOL_TABS.map((row, index) => {

@@ -109,7 +109,7 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 
 ### 设置
 
-都在 设置 → Tool Plus 里：
+都在 设置 → Tool Plus 里；在 插件 → Oh My Pi 工具增强 的「设置」标签里也能改，两处是同一份：
 
 - **命令面板**（Bash → 命令）：列出 bash 里能跑的每条命令及其来源，可逐条改用插件内建、系统程序或自选的可执行文件；改完对新开的 shell 生效
 - **Shell 初始化**（Bash → Shell 初始化）：每次创建 shell 时执行的脚本，可编辑、试运行、恢复默认

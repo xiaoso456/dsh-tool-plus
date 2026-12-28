@@ -161,6 +161,13 @@ export async function openSettings(screen: Screen): Promise<void> {
   await expect(screen.getByRole('button', '关闭')).toBeVisible()
 }
 
+/** 打开插件管理里本插件的那一页。它在主区域，不是弹窗。 */
+export async function openPluginPage(screen: Screen): Promise<void> {
+  await screen.getByRole('button', { name: '插件', exact: true }).first().tap()
+  await screen.getByRole('button', /Oh My Pi 工具增强/).first().tap()
+  await expect(screen.getByRole('tab', { name: '设置', exact: true })).toBeVisible()
+}
+
 /**
  * 关掉设置面板，并等它真的消失。
  *

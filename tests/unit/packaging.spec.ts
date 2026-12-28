@@ -9,6 +9,7 @@ import * as fs from 'node:fs'
 import { builtinModules } from 'node:module'
 import * as path from 'node:path'
 import * as vm from 'node:vm'
+import * as cordis from '@deepseek-ai/cordis'
 import ts from 'typescript'
 import { readCargoVersion } from '../../scripts/build-win32-hidden-console-packages.mjs'
 import { tempDir } from '../support/tool-fixtures.ts'
@@ -77,6 +78,7 @@ describe.skipIf(!built)('built package', () => {
       'react': { Component: class {}, Fragment: Symbol('Fragment'), createContext: () => ({}), useState: () => [], useEffect: () => {} },
       'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') },
       'react-dom': { createPortal: () => null },
+      '@deepseek-ai/cordis': cordis,
       '@deepseek-ai/dsh-client-ui-primitives': new Proxy({}, { get: () => () => null }),
       '@deepseek-ai/dsh-client-connection/client': { RpcId: (id: unknown) => id },
     }
@@ -92,7 +94,7 @@ describe.skipIf(!built)('built package', () => {
     })
     const registered: any[] = []
     const form = { getSnapshot: () => ({ status: 'ready', value: {} }), subscribe: () => () => {} }
-    client.apply({
+    const page: Record<PropertyKey, unknown> = {
       effect: (run: () => unknown) => run(),
       locale: { register: () => () => {}, bind: () => (key: string) => key },
       configForms: { get: () => form, whileServed: (names: string[], run: (served: Set<string>) => unknown) => run(new Set(names)) },
@@ -102,10 +104,14 @@ describe.skipIf(!built)('built package', () => {
         entries: () => [],
         entriesOfSlot: () => registered.map(({ component, ...options }) => ({ options, component })),
       },
-    })
+    }
+    page[cordis.Context.root] = page
+    client.apply(page)
     expect([...client.inject].sort()).toEqual(['configForms', 'locale', 'slots'])
     expect(registered.filter(entry => entry.name === 'tool.call.toolview')).toHaveLength(8)
     expect(registered.filter(entry => entry.name === 'settings.section')).toHaveLength(1)
+    // The plugin page finds a bundle's settings by package name.
+    expect(registered.filter(entry => entry.name === 'plugins.bundle.config').map(entry => entry.key)).toEqual([manifest.name])
   })
 })
 

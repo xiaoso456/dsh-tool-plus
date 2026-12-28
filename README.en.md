@@ -109,7 +109,7 @@ New sessions use a changed preset right away; sessions that are already open get
 
 ### Settings
 
-All under Settings → Tool Plus:
+All under Settings → Tool Plus, and also in the Settings tab of this plugin's page under Plugins; both edit the same settings:
 
 - **Command panel** (Bash → Commands): lists every command bash can run and where it comes from; point each one at the plugin's built-in, the system program, or an executable you pick. Changes apply to the next shell
 - **Shell init** (Bash → Shell init): a script run each time a shell is created; edit, test-run or reset it

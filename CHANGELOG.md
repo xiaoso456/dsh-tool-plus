@@ -5,6 +5,12 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Changed
+
+- **插件页里直接就是设置**：打开 插件 → Oh My Pi 工具增强，「设置」标签里就能改全部设置，不用再从「包含的组件」点进去；组件标题上的那个链接随之去掉。设置 → Tool Plus 照旧，两处是同一份设置。
+
 ## [0.4.3] - 2026-12-28
 
 ### 升级须知
