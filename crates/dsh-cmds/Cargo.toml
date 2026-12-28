@@ -14,7 +14,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context"] }
 filetime = "0.2"
 flate2 = { version = "1.1", default-features = false, features = ["zlib"] }
-glob = "0.3"
 ignore = "0.4"
 jiff = "0.2"
 md-5 = "0.10"
@@ -35,6 +34,9 @@ zstd-sys = { version = "=2.2.0", default-features = false, features = ["legacy",
 
 [build-dependencies]
 cc = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

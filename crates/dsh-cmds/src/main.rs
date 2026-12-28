@@ -10,7 +10,6 @@ mod files;
 mod getopt;
 mod host;
 mod native;
-mod human;
 
 use std::{env, path::Path};
 
@@ -33,7 +32,7 @@ fn main() {
 }
 
 fn run() -> i32 {
-	let raw: Vec<String> = env::args().collect();
+	let raw: Vec<String> = env::args_os().map(|arg| arg.to_string_lossy().into_owned()).collect();
 	if let Some(arg0) = raw.first()
 		&& let Some(stem) = argv0_stem(arg0)
 		&& let Some(code) = cmds::run(stem, &raw[1..])

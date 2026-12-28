@@ -125,10 +125,6 @@ impl Host {
 				}
 	}
 
-	pub fn cwd(&self) -> &Path {
-		&self.cwd
-	}
-
 	pub fn resolve(&self, path: impl AsRef<Path>) -> PathBuf {
 		let path = path.as_ref();
 		if path.is_absolute() {
@@ -218,11 +214,6 @@ pub fn dispatch<U: Utility + FromMatches>(name: &str, args: &[String]) -> i32 {
 			code
 		},
 	}
-}
-
-/// Usage string helper matching `uucore::format_usage`.
-pub fn format_usage(usage: &str) -> String {
-	usage.to_string()
 }
 
 /// Generates `clap::CommandFactory` and `FromMatches` from a `clap::Command` builder.

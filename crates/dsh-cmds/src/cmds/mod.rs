@@ -6,7 +6,7 @@ pub mod freecmd;
 pub mod gzip;
 pub mod hexdumpcmd;
 pub mod revcmd;
-pub mod treecmd;
+pub mod tree;
 pub mod uuidgencmd;
 pub mod zip;
 
@@ -39,7 +39,7 @@ pub const COMMAND_NAMES: &[&str] = &[
 pub fn run(name: &str, args: &[String]) -> Option<i32> {
 	let code = match name {
 		"zip" => zip::run(args),
-		"tree" => dispatch::<treecmd::Tree>(name, args),
+		"tree" => tree::run(args),
 		"gzip" | "gunzip" | "zcat" => gzip::run(name, args),
 		"envsubst" => dispatch::<envsubstcmd::Envsubst>(name, args),
 		"zstd" | "unzstd" | "zstdcat" => native::zstd(name, args),

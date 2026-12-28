@@ -320,9 +320,9 @@ dependencies = [
  "clap",
  "filetime",
  "flate2",
- "glob",
  "ignore",
  "jiff",
+ "libc",
  "liblzma-sys",
  "libz-sys",
  "md-5",
@@ -434,12 +434,6 @@ dependencies = [
  "rand_core",
  "wasm-bindgen",
 ]
-
-[[package]]
-name = "glob"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "globset"

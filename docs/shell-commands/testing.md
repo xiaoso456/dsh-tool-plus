@@ -35,6 +35,11 @@ Windows 上要在 `crates/dsh-cmds` 里运行 cargo：那里的 `.cargo/config.t
 - 语言的公共部分由 `cargo test` 验收：`tests/howard-bc/` 是 Gavin Howard 的 bc 7.1.0 里适用的 22 组官方测试。没放进来的几组用到它独有的扩展（`abs`、`divmod`、`maxibase`、`strings` 等），或者期望与 GNU 不同（`sqrt(1)`、长数字不折行）。
 - 改动解析或数值后，再与 GNU bc 逐条对比：同一段程序喂给两边，比较标准输出、标准错误（去掉 `adr=` 的数字）和退出码。Windows 上可以用 MSYS2 的 `bc` 包。`-l` 的函数要用随机参数、几种 `scale` 对比，应当逐位相同。
 
+## tree
+
+- `tests/tree.rs` 的预期结果取自 tree 2.3.2。加用例时像下面的 zip 那样先对着它跑，脚本里的程序换成 `tree`，再加 `--skip unlike`：名字以 `unlike` 开头的是有意不同的地方。发行版带的可能旧一些，要自己编译 2.3.2。
+- 忽略规则与 git 对比：`tree -afi --noreport --gitignore -I .git .` 列出的文件应当与 `git ls-files -co --exclude-standard` 相同。
+
 ## zip
 
 - `tests/zip.rs` 的预期结果取自 Linux 上的 zip 3.0。加用例时先对着它跑一遍：在 Linux 上编译好测试，把 `target/debug/dsh-cmds` 临时换成下面的脚本，再直接运行 `target` 里的测试程序。目录里的顺序和 [zip.md](./zip.md) 列出的差异会报失败，其余都应当通过。
