@@ -1,9 +1,10 @@
 /** Our compaction rows on the real agent loop, against the official ones. */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ToolPlusSettings } from '../../src/config/fields.ts'
 import { countText } from '../../src/compaction/core/tokens.ts'
+import * as shell from '../../src/tools/bash/dsh-cmds-install.ts'
 import { mountCompaction, type CompactionHostOptions } from '../support/compaction-host.ts'
 import { tempDir } from '../support/tool-fixtures.ts'
 
@@ -143,6 +144,54 @@ describe('switched on', () => {
     const size = countText(last.text)
     expect(size).toBeGreaterThan(threshold - 2.5 * FILE_TOKENS)
     expect(size).toBeLessThan(threshold + FILE_TOKENS)
+  })
+})
+
+describe('where the full history is', () => {
+  /** A host that keeps its sessions at `location`, and a shell that has the bundled commands or has none. */
+  async function mountWithLog(settings: Partial<ToolPlusSettings>, stat: () => Promise<unknown>, bundled = true) {
+    vi.spyOn(shell, 'shellFinds').mockResolvedValue(bundled)
+    const host = await mount(settings)
+    host.ctx.provide('sessionPersistence' as never, { stat } as never)
+    return host
+  }
+  const at = (path: string, kind = 'jsonl') => async () => ({ location: { kind, path } })
+  const packed = at('C:\\logs\\s.jsonl.zstd')
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it.each(['handoff', 'soft'] as const)('is said once by a %s, however often it compacts', async (method) => {
+    const { chat, kinds } = await mountWithLog({ ...ON, compactionMethods: [method] }, packed)
+    await chat.say('go', paths(40))
+    expect(writes(kinds()).length).toBeGreaterThan(1)
+    const [summary] = checkpoints(chat.visible())
+    expect(summary!.split('zstdcat < "C:/logs/s.jsonl.zstd"')).toHaveLength(2)
+  })
+
+  it('is said by /compact', async () => {
+    const { chat } = await mountWithLog(ON, packed)
+    await chat.say('go', paths(4))
+    await chat.compact()
+    expect(checkpoints(chat.visible())[0]).toContain('C:/logs/s.jsonl.zstd')
+  })
+
+  it('is searched without unpacking when the host does not compress', async () => {
+    const { chat } = await mountWithLog(ON, at('/logs/s.jsonl'), false)
+    await chat.say('go', paths(16))
+    expect(checkpoints(chat.visible())[0]).toMatch(/^grep .* "\/logs\/s\.jsonl"$/m)
+  })
+
+  it.each([
+    ['is switched off', { ...ON, compactionHistoryPath: false }, packed, true],
+    ['has no file', ON, async () => undefined, true],
+    ['is in a database', ON, at('/logs/sessions.db', 'sqlite'), true],
+    ['cannot be asked for', ON, async () => { throw new Error('no access') }, true],
+    ['cannot be unpacked', ON, packed, false],
+  ] as const)('is left out when it %s', async (_case, settings, stat, bundled) => {
+    const { chat } = await mountWithLog(settings, stat, bundled)
+    await chat.say('go', paths(16))
+    const [summary] = checkpoints(chat.visible())
+    expect(summary).toContain('summary 1')
+    expect(summary).not.toMatch(/earlier-conversation|\/logs/)
   })
 })
 

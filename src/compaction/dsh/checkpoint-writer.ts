@@ -11,6 +11,7 @@ import type { CompactionConfig } from '../../config/settings.ts'
 import type { CompactionMethodId } from '../../config/fields.ts'
 import { withFileList } from '../core/file-list.ts'
 import { introduceHandoff, writeHandoff } from '../core/handoff.ts'
+import { withHistoryNote } from '../core/history-note.ts'
 import { renderOriginals } from '../core/originals.ts'
 import type { Preparation } from '../core/prepare.ts'
 import { summarize, type Summary } from '../core/soft.ts'
@@ -18,6 +19,7 @@ import { countMessage } from '../core/tokens.ts'
 import { toolResultText } from '../core/transcript.ts'
 import { CheckpointCalls } from './checkpoint-calls.ts'
 import { keepText } from './kept-files.ts'
+import { sessionLogNote } from './session-log.ts'
 import { callsBefore } from './session-view.ts'
 import type { Checkpoint, ModelRoute } from './types.ts'
 
@@ -66,7 +68,8 @@ async function writeSoft(job: CheckpointJob, calls: CheckpointCalls, signal: Abo
 export async function writeCheckpoint(method: WritingMethodId, job: CheckpointJob, signal: AbortSignal): Promise<Checkpoint> {
   const { ctx, session, settings, live, conversation, promptTokens, firstKept } = job
   const calls = new CheckpointCalls(ctx, session, settings.retries)
-  const complete = (text: string): string => withFileList(text, callsBefore(session, firstKept))
+  const note = settings.historyPath ? await sessionLogNote(ctx, session) : undefined
+  const complete = (text: string): string => withHistoryNote(withFileList(text, callsBefore(session, firstKept)), note)
   if (method === 'soft') return calls.checkpoint(complete(await writeSoft(job, calls, signal)))
   const document = await writeHandoff(await calls.conversation(live, conversation, promptTokens, signal), settings.handoffTimeoutSeconds, signal)
   return calls.checkpoint(introduceHandoff(complete(document)))

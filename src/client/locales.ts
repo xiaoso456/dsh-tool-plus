@@ -58,6 +58,7 @@ export type BashPlusLocaleKey =
   | 'compactionWriteAhead' | 'compactionWriteAheadHint' | 'compactionWriteAheadTip'
   | 'compactionWriteAheadTokens' | 'compactionWriteAheadTokensHint'
   | 'compactionDropSupersededReads' | 'compactionDropSupersededReadsHint' | 'compactionDropSupersededReadsTip'
+  | 'compactionHistoryPath' | 'compactionHistoryPathHint' | 'compactionHistoryPathTip'
   | 'compactionRetryCount' | 'compactionRetryCountHint' | 'compactionRetryCountTip'
   | 'compactionHandoffTimeoutSeconds' | 'compactionHandoffTimeoutSecondsHint'
   | 'compactionSoftOutputMaxChars' | 'compactionSoftOutputMaxCharsHint'
@@ -373,6 +374,9 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   compactionDropSupersededReads: '清理重复读取',
   compactionDropSupersededReadsHint: '同一个文件读过多次时，只保留最新一次的内容，之前的换成一行说明。',
   compactionDropSupersededReadsTip: '读的是不同行段不算重复；后来又读了整个文件，之前读的行段才算。每轮对话开始时检查，不用等到压缩。为了不浪费提示缓存，只处理靠近末尾的读取（后面不超过 8000 token）；停了 90 分钟以上再继续时，全部处理。',
+  compactionHistoryPath: '在摘要里附上完整历史的位置',
+  compactionHistoryPathHint: '压缩时，在摘要末尾写上会话日志文件的路径和搜索命令。',
+  compactionHistoryPathTip: '会话日志保存着压缩前的完整对话。模型发现摘要里缺细节时，可以用 bash 搜索这个文件，找回原文。关闭后不写路径，模型只能看到摘要和保留的近期内容。对交接文档（handoff）、独立摘要（soft）和 /compact 生效。',
   compactionRetryCount: '重试次数',
   compactionRetryCountHint: '断网、限流或服务器出错时再试几次。0 为不重试，最多 10。',
   compactionRetryCountTip: '每次重试前等一会儿：从约 0.5 秒起翻倍，最长 8 秒；服务商要求等更久时照它的，超过 30 秒就不再等。次数用完后改用下一个方法。请求超时、内容过长、密钥无效时不重试。',
@@ -934,6 +938,9 @@ export const en: Record<BashPlusLocaleKey, string> = {
   compactionDropSupersededReads: 'Clean up repeated reads',
   compactionDropSupersededReadsHint: 'When a file was read several times, only the latest read is kept; earlier ones become a one-line note.',
   compactionDropSupersededReadsTip: 'Different line ranges do not count as repeats, unless the whole file was read later. Checked at the start of every turn, not only when compacting. To keep the prompt cache useful it only touches reads near the end (up to 8000 tokens after them); after a pause of 90 minutes or more it handles all of them.',
+  compactionHistoryPath: 'Say where the full history is',
+  compactionHistoryPathHint: 'When compacting, the path of the session log file and a search command are written at the end of the summary.',
+  compactionHistoryPathTip: 'The session log holds the full conversation from before compacting. When the summary lacks a detail, the model can search this file with bash and find the original text. Switched off, no path is written, and the model only sees the summary and the recent content that was kept. Applies to handoff, soft and /compact.',
   compactionRetryCount: 'Retry count',
   compactionRetryCountHint: 'Tries again after a network, rate-limit or server error. 0 turns it off, at most 10.',
   compactionRetryCountTip: 'Waits before every retry: about 0.5 seconds at first, doubling up to 8. A provider that asks for longer gets it, but nothing waits more than 30 seconds. Once the retries are used up the next method takes over. Timeouts, requests that are too long and invalid keys are not retried.',

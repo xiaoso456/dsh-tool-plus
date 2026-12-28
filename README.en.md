@@ -29,8 +29,6 @@ Once installed, pick one of its [two presets](#presets) to swap the official bas
 
 ## Installation
 
-> ⚠️ **0.4.0 is a large release. It supports dsh 0.4.x only, not dsh 0.3.x.** Before upgrading from an older version, read the [upgrade notes (in Chinese)](CHANGELOG.md#升级须知).
-
 > ⚠️ **Restart dsh after the first install and after every upgrade.**
 
 ### Requirements
@@ -90,6 +88,7 @@ When a long conversation is about to run out of room, the older part is compacte
   | Separate summary (`soft`) | A separate request turns the older conversation into a summary | Yes, your choice |
   | Move old output out (`shake`) | Old, long tool outputs move to a file, leaving a short note | No |
 
+- **Says where the full history is**: when compacting, the path of the session log file and a search command are written at the end of the summary, so the model can search the file with bash and find the original text when a detail is missing; on by default, can be switched off
 - **Repeated reads are cleaned up**: when a file is read several times, only the latest read is kept
 - The trigger point, how much recent content stays and how often a failed request is retried are configurable ([details, in Chinese](docs/reference/compaction.md))
 

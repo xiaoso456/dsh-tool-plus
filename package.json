@@ -138,7 +138,7 @@
     "@oh-my-pi/pi-natives-linux-x64": "19.8.14",
     "@oh-my-pi/pi-natives-win32-arm64": "19.8.14",
     "@oh-my-pi/pi-natives-win32-x64": "19.8.14",
-    "@xiaoso/dsh-tool-plus-cmds": "0.1.1",
+    "@xiaoso/dsh-tool-plus-cmds": "0.1.2",
     "@xiaoso/win32-hidden-console": "0.1.0"
   },
   "devDependencies": {

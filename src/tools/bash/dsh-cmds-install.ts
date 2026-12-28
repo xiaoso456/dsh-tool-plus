@@ -19,6 +19,7 @@ import * as path from 'node:path'
 import { promisify } from 'node:util'
 import type { BundledCommandsStatusValue } from '../../rpc/runtime-status.ts'
 import { runtimeLogger } from '../shared/logger.ts'
+import { findOnPath } from '../shared/which.ts'
 import { DSH_CMDS_COMMANDS, resolveDshCmdsBinary, shippedDshCmds } from './dsh-cmds.ts'
 import { quoteShellArg } from './shell-quote.ts'
 
@@ -90,6 +91,12 @@ export function ensureCommandsInstalled(): Promise<string | undefined> {
   const program = resolveDshCmdsBinary()
   if (program === undefined) return Promise.resolve(undefined)
   return installations.get(program) ?? install(program)
+}
+
+/** Whether a new shell finds a program called `name`: one the user has installed, or ours. */
+export async function shellFinds(name: string): Promise<boolean> {
+  if (findOnPath(name) !== undefined) return true
+  return DSH_CMDS_COMMANDS.includes(name) && await ensureCommandsInstalled() !== undefined
 }
 
 /**

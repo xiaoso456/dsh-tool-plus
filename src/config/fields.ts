@@ -300,6 +300,8 @@ const FIELDS = [
   { name: 'compactionSoftModel', kind: 'model', default: '', labelKey: 'compactionSoftModel', hintKey: 'compactionSoftModelHint', group: 'compactionHow', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresOption: { field: 'compactionMethods', value: 'soft' } } },
   { name: 'compactionKeepTokens', kind: 'number', default: 20_000, labelKey: 'compactionKeepTokens', hintKey: 'compactionKeepTokensHint', tipKey: 'compactionKeepTokensTip', group: 'compactionKeep', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },
   { name: 'compactionDropSupersededReads', kind: 'boolean', default: true, labelKey: 'compactionDropSupersededReads', hintKey: 'compactionDropSupersededReadsHint', tipKey: 'compactionDropSupersededReadsTip', group: 'compactionKeep', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },
+  // 上游没有这一项。
+  { name: 'compactionHistoryPath', kind: 'boolean', default: true, labelKey: 'compactionHistoryPath', hintKey: 'compactionHistoryPathHint', tipKey: 'compactionHistoryPathTip', group: 'compactionKeep', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },
   // 0 = 用 OMP 的公式（触发位置的 1/8，夹在 8192 到 32000 之间）；OMP 自己没有把它做成设置。
   { name: 'compactionWriteAheadTokens', kind: 'number', default: 0, labelKey: 'compactionWriteAheadTokens', hintKey: 'compactionWriteAheadTokensHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionWriteAhead' } },
   // 上游没有单独的数：交接文档和手动压缩固定重试 2 次，自动写摘要跟随全局的 10 次。这里合成一个，默认取 DSH 主对话的 5 次。

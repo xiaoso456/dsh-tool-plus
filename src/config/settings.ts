@@ -77,6 +77,8 @@ export interface CompactionConfig {
   readonly writeAheadTokens: number
   /** Drop a read once a newer read of the same file replaced it. */
   readonly dropSupersededReads: boolean
+  /** End a summary with where the host's log of the whole conversation is. */
+  readonly historyPath: boolean
   /** How often a request to the model is sent again after a failure that may pass. */
   readonly retries: number
   /** How long one handoff may take, retries included; 0 sets no limit. */
@@ -178,6 +180,7 @@ export function resolveConfig(input: Config | LiveConfig): RuntimeConfig {
       writeAhead: settings.compactionWriteAhead,
       writeAheadTokens: settings.compactionWriteAheadTokens,
       dropSupersededReads: settings.compactionDropSupersededReads,
+      historyPath: settings.compactionHistoryPath,
       retries: settings.compactionRetryCount,
       handoffTimeoutSeconds: settings.compactionHandoffTimeoutSeconds,
       summaryMaxTokens: settings.compactionSummaryMaxTokens,

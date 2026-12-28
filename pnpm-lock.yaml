@@ -218,8 +218,8 @@ importers:
         specifier: 19.8.14
         version: 19.8.14
       '@xiaoso/dsh-tool-plus-cmds':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
       '@xiaoso/win32-hidden-console':
         specifier: 0.1.0
         version: 0.1.0
@@ -1924,8 +1924,8 @@ packages:
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
 
-  '@xiaoso/dsh-tool-plus-cmds@0.1.1':
-    resolution: {integrity: sha512-RjN2dspJUs4gxOXwRdPb8TqN5OjDYdklU/8lRW7wVGnTVrBmrhl+tZvu+lSS0l1PYmPN2dWudX9zQcTkpKjjBA==}
+  '@xiaoso/dsh-tool-plus-cmds@0.1.2':
+    resolution: {integrity: sha512-CpAaYhn8IbuCZrNbCeyG9HNS/EIsbtN5e38JFZ062fsUObV57Q1RphkQ7EdaTUth2q/XtxHGAHabvbb5PDsCOw==}
 
   '@xiaoso/win32-hidden-console@0.1.0':
     resolution: {integrity: sha512-BTNJeBNVLNITejg1dYoYz5AJmJnzcAuEIPT1boQUo9tJQ/0keE38wpgTOR0uOhTBTsofL9z3cMppjxPK9II8mQ==}
@@ -4505,7 +4505,7 @@ snapshots:
 
   '@workflow/serde@4.1.0': {}
 
-  '@xiaoso/dsh-tool-plus-cmds@0.1.1':
+  '@xiaoso/dsh-tool-plus-cmds@0.1.2':
     optional: true
 
   '@xiaoso/win32-hidden-console@0.1.0':
