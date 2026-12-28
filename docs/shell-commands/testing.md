@@ -1,6 +1,8 @@
-# 用官方测试验收压缩命令
+# 用官方测试验收自带命令
 
-`gzip`、`zstd`、`xz` 要与 Linux 上的一致，所以除了 `crates/dsh-cmds/tests/`，改动它们或更新 `vendor/` 之后还要在 Linux 上跑各项目自己的测试。这些测试不放进仓库：gzip 的是 GPL。
+## 压缩命令
+
+`gzip`、`zstd`、`xz` 要与 Linux 上的一致，所以除了 `crates/dsh-cmds/tests/`，改动它们或更新 `vendor/` 之后还要在 Linux 上跑各项目自己的测试。这些测试不放进仓库。
 
 准备：编译 `cargo build --release`，建一个目录，里面用 `gzip`、`gunzip`、`zcat`、`zstd`、`unzstd`、`zstdcat`、`xz`、`unxz`、`xzcat` 这些名字链接到 `dsh-cmds`，再下载对应版本的官方发布包。**用普通用户跑**，root 不受目录权限限制，有几项会失败或跳过。
 
@@ -27,3 +29,8 @@
 官方的 `zstd.exe` 有 22 项不通过，多出来的主要是 `\r\n`。
 
 Windows 上要在 `crates/dsh-cmds` 里运行 cargo：那里的 `.cargo/config.toml` 把 C 运行库编进程序，否则没装 VC++ 运行库的电脑上启动不了。
+
+## bc
+
+- 语言的公共部分由 `cargo test` 验收：`tests/howard-bc/` 是 Gavin Howard 的 bc 7.1.0 里适用的 22 组官方测试。没放进来的几组用到它独有的扩展（`abs`、`divmod`、`maxibase`、`strings` 等），或者期望与 GNU 不同（`sqrt(1)`、长数字不折行）。
+- 改动解析或数值后，再与 GNU bc 逐条对比：同一段程序喂给两边，比较标准输出、标准错误（去掉 `adr=` 的数字）和退出码。Windows 上可以用 MSYS2 的 `bc` 包。`-l` 的函数要用随机参数、几种 `scale` 对比，应当逐位相同。

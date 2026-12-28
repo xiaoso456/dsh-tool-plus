@@ -1,6 +1,6 @@
 //! Command registry for the standalone `dsh-cmds` multi-call binary.
 
-pub mod bccmd;
+pub mod bc;
 pub mod envsubstcmd;
 pub mod freecmd;
 pub mod gzip;
@@ -44,7 +44,7 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
 		"envsubst" => dispatch::<envsubstcmd::Envsubst>(name, args),
 		"zstd" | "unzstd" | "zstdcat" => native::zstd(name, args),
 		"xz" | "unxz" | "xzcat" => native::xz(name, args),
-		"bc" => dispatch::<bccmd::Bc>(name, args),
+		"bc" => bc::run(name, args),
 		"uuidgen" => dispatch::<uuidgencmd::Uuidgen>(name, args),
 		"hexdump" => dispatch::<hexdumpcmd::Hexdump>(name, args),
 		"hd" => dispatch::<hexdumpcmd::Hd>(name, args),

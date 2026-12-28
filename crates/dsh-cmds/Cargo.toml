@@ -10,7 +10,6 @@ name = "dsh-cmds"
 path = "src/main.rs"
 
 [dependencies]
-bigdecimal = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context"] }
 filetime = "0.2"
@@ -20,6 +19,8 @@ ignore = "0.4"
 jiff = "0.2"
 md-5 = "0.10"
 num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
 rand = "0.10"
 regex = "1"
 sha1 = "0.10"

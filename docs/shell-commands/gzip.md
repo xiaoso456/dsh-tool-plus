@@ -2,7 +2,7 @@
 
 `.gz` 压缩与解压。`gunzip` 等于 `gzip -d`，`zcat` 等于 `gzip -dc`。行为以 Linux 上的 GNU gzip 1.14 为准，包括退出码（1 出错、2 警告）和报错文字。
 
-代码：[`crates/dsh-cmds/src/cmds/gzip/`](../../crates/dsh-cmds/src/cmds/gzip/)。压缩和解压用 zlib，命令行和老格式的解码是自己写的：GNU gzip 是 GPL，不能放进来，写的时候也不要看它的源码。
+代码：[`crates/dsh-cmds/src/cmds/gzip/`](../../crates/dsh-cmds/src/cmds/gzip/)。压缩和解压用 zlib，命令行和老格式的解码是自己写的。
 
 ## 支持的参数
 

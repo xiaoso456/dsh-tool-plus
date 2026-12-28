@@ -1,6 +1,6 @@
 # 与 Linux 原版的差距
 
-2026-12-28 在 Ubuntu 26.04 上与原版逐条对比的结果（zip 3.0、tree 2.3.1、GNU bc 1.07.1、util-linux、procps、gettext 0.23）。`gzip`、`zstd`、`xz` 已经对齐，不在此列。
+2026-12-28 在 Ubuntu 26.04 上与原版逐条对比的结果（zip 3.0、tree 2.3.1、util-linux、procps、gettext 0.23）。`gzip`、`zstd`、`xz`、`bc` 已经对齐，不在此列。
 
 这些还没修。修好一条就从这里删掉。
 
@@ -23,13 +23,6 @@
 - `-L 0` 应报错。
 - 不支持：`-J`、`-X`、`-H` 等输出格式，`-p` `-u` `-g` `--inodes` `--device` `-x` `-c`，`--fromfile`、`--info`、`--filesfirst`、`--hyperlink`、`--opt-toggle`、`--acl`、`--selinux`。`-A`、`-S` 含义不同。
 
-## bc
-
-- 一元负号应比 `^` 先算：`-2^2` 是 4，这里得 -4。
-- `-l` 的函数只有约 15 位有效数字，后面是错的，`scale` 越大错得越多。`l(0)`、`l(-1)` 应给出一个很大的负数，这里没有结果。
-- `obase` 不是 10 时小数的位数不同：`obase=2;5.5` 应为 `101.1000`。
-- 没有 `random()`；语法错误的一行里，原版不输出已经算出的部分。
-
 ## 其余
 
 | 命令 | 差距 |
@@ -45,6 +38,5 @@
 ## 打算怎么修
 
 - zip：和 zstd、xz 一样编入官方 Info-ZIP 源码，它的许可证允许。
-- bc：GNU bc 是 GPL。先看 Gavin Howard 的 bc（BSD）能否在各平台编译、与 GNU 差多少。
-- tree：GPL，只能对照输出自己写。
+- tree：对照输出改。
 - 其余在现有实现上改。
