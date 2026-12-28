@@ -3,7 +3,8 @@
 //! short. The messages are those of the C library on Linux.
 
 pub struct Spec {
-	/// The letters, each followed by `:` when it takes a value, as for `getopt()`.
+	/// The letters, as for `getopt()`: followed by `:` when it takes a value, and by
+	/// `::` when it may have one, which then has to be attached.
 	pub short: &'static str,
 	/// Long names with the letter they stand for.
 	pub long: &'static [(&'static str, char)],
@@ -15,11 +16,23 @@ pub enum Item {
 	Operand(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Value {
+	Never,
+	Attached,
+	Always,
+}
+
 impl Spec {
-	/// `None` for an unknown letter, or whether it takes a value.
-	fn takes_value(&self, letter: char) -> Option<bool> {
+	/// Whether the letter takes a value, or `None` if it is unknown.
+	fn value(&self, letter: char) -> Option<Value> {
 		let at = self.short.find(letter).filter(|_| letter != ':')?;
-		Some(self.short[at + letter.len_utf8()..].starts_with(':'))
+		let after = &self.short[at + letter.len_utf8()..];
+		Some(match (after.starts_with("::"), after.starts_with(':')) {
+			(true, _) => Value::Attached,
+			(_, true) => Value::Always,
+			_ => Value::Never,
+		})
 	}
 
 	fn find_long(&self, given: &str) -> Result<(&'static str, char), String> {
@@ -57,11 +70,10 @@ impl Spec {
 	fn read_long<'a>(&self, given: &str, rest: &mut impl Iterator<Item = &'a String>) -> Result<Item, String> {
 		let (given, attached) = given.split_once('=').map_or((given, None), |(name, value)| (name, Some(value.to_owned())));
 		let (name, letter) = self.find_long(given)?;
-		if self.takes_value(letter) != Some(true) {
-			return match attached {
-				Some(_) => Err(format!("option '--{name}' doesn't allow an argument")),
-				None => Ok(Item::Option(letter, None)),
-			};
+		match (self.value(letter), &attached) {
+			(Some(Value::Always), _) => {},
+			(Some(Value::Attached), _) | (_, None) => return Ok(Item::Option(letter, attached)),
+			(_, Some(_)) => return Err(format!("option '--{name}' doesn't allow an argument")),
 		}
 		let value = attached.or_else(|| rest.next().cloned()).ok_or_else(|| format!("option '--{name}' requires an argument"))?;
 		Ok(Item::Option(letter, Some(value)))
@@ -74,11 +86,15 @@ impl Spec {
 		items: &mut Vec<Item>,
 	) -> Result<(), String> {
 		for (at, letter) in letters.char_indices() {
-			match self.takes_value(letter) {
+			let attached = &letters[at + letter.len_utf8()..];
+			match self.value(letter) {
 				None => return Err(format!("invalid option -- '{letter}'")),
-				Some(false) => items.push(Item::Option(letter, None)),
-				Some(true) => {
-					let attached = &letters[at + letter.len_utf8()..];
+				Some(Value::Never) => items.push(Item::Option(letter, None)),
+				Some(Value::Attached) => {
+					items.push(Item::Option(letter, (!attached.is_empty()).then(|| attached.to_owned())));
+					break;
+				},
+				Some(Value::Always) => {
 					let value = if attached.is_empty() { rest.next().cloned() } else { Some(attached.to_owned()) };
 					let value = value.ok_or_else(|| format!("option requires an argument -- '{letter}'"))?;
 					items.push(Item::Option(letter, Some(value)));

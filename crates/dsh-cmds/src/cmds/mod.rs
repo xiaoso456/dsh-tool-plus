@@ -4,7 +4,7 @@ pub mod bc;
 pub mod envsubstcmd;
 pub mod freecmd;
 pub mod gzip;
-pub mod hexdumpcmd;
+pub mod hexdump;
 pub mod revcmd;
 pub mod tree;
 pub mod uuidgencmd;
@@ -46,8 +46,7 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
 		"xz" | "unxz" | "xzcat" => native::xz(name, args),
 		"bc" => bc::run(name, args),
 		"uuidgen" => dispatch::<uuidgencmd::Uuidgen>(name, args),
-		"hexdump" => dispatch::<hexdumpcmd::Hexdump>(name, args),
-		"hd" => dispatch::<hexdumpcmd::Hd>(name, args),
+		"hexdump" | "hd" => hexdump::run(name, args),
 		"rev" => dispatch::<revcmd::Rev>(name, args),
 		"free" => dispatch::<freecmd::Free>(name, args),
 		_ => return None,

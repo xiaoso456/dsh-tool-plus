@@ -24,12 +24,40 @@
 | `uuidgen` | 生成 UUID | [uuidgen.md](./uuidgen.md) |
 | `free` | 查看内存 | [free.md](./free.md) |
 
-每篇写明支持哪些参数、与原版的差异、拒绝哪些参数。行为以 Linux 上的命令为准，压缩命令还要用官方测试验收，见 [testing.md](./testing.md)。`gzip`、`xz`、`zstd`、`bc`、`zip`、`tree` 之外的还没对齐，已知差距见 [gaps.md](./gaps.md)。
+每篇写明支持哪些参数、与原版的差异、拒绝哪些参数。行为以 Linux 上的命令为准，压缩命令还要用官方测试验收，见 [testing.md](./testing.md)。`gzip`、`xz`、`zstd`、`bc`、`zip`、`tree`、`hexdump` 之外的还没对齐，已知差距见 [gaps.md](./gaps.md)。
+
+## 移植原则
+
+行为以 Linux 上的命令为准。实现按下面的次序选，前一种行不通再看后一种：
+
+1. **官方源码**：能不改就编进来的，直接用，随上游升级。`xz`、`zstd` 是这样做的。
+2. **知名、有人维护的库**：先看 uutils（`coreutils`、`util-linux`、`procps`、`findutils`），再看 crates.io 上常用的库。用之前拿它与 Linux 原版逐条对比，看这几点：参数全不全、Windows 和 macOS 能不能用、有没有正式发布、速度。
+3. **自己写**：前两种都不合适才写。以官方源码、手册和实际输出为准，不凭印象；为什么没用现成的，写进那条命令的说明。
+
+不论哪一种：
+
+- **不维护上游代码的补丁**。上游的问题写进那条命令的说明，等它修；非改不可，就换下一种做法。
+- **先用现成的测试**：官方测试能用的都跑一遍，许可允许的放进 `crates/dsh-cmds/tests/`。没有官方测试，或覆盖不够，就把原版当标准答案，写几百个场景逐条对比输出、报错和退出码。做法见 [testing.md](./testing.md)。
+- **动手前核对上游版本**，以最新的正式版为准，并记下版本号和日期。
+- **有意与原版不同的都写明**：原版丢数据、崩溃或在 Windows 上行不通时才这样做。
+- 用到或参照的代码，许可声明写进 `crates/dsh-cmds/THIRD_PARTY_NOTICES.md`。
+
+现在各命令用的是什么：
+
+| 命令 | 实现 | 对照 |
+|---|---|---|
+| `xz` 系、`zstd` 系 | 官方 C 源码 | 官方测试 |
+| `gzip` 系 | 自己写，压缩用 zlib 库 | gzip 1.14 及其测试 |
+| `zip` | 自己写，格式用 `zip` 库 | zip 3.0 |
+| `tree` | 自己写，忽略规则用 `ignore` 库 | tree 2.3.2 |
+| `bc` | 自己写，`-l` 的函数取自 Gavin Howard 的 bc | GNU bc、Gavin Howard 的测试 |
+| `hexdump` | 自己写，参照 util-linux 源码 | util-linux 2.42.4 及其测试 |
+| `envsubst` `rev` `uuidgen` `free` | 自己写 | 还没对齐 |
 
 ## 加一条命令
 
 1. 先确认真的缺：引擎没有内建（`shellBuiltins()`），常见系统也不带。
-2. 对着原版手册列参数。能支持的照原样支持；不支持的要报错并说明原因，不能悄悄忽略。
+2. 按上面的原则选实现，对着原版手册列参数。能支持的照原样支持；不支持的要报错并说明原因，不能悄悄忽略。
 3. 实现放 `crates/dsh-cmds/src/cmds/`，在 `mod.rs` 的 `COMMAND_NAMES` 和分发处登记，再加进 `src/tools/bash/dsh-cmds.ts` 的 `DSH_CMDS_COMMANDS`。
-4. 单测写在同一个文件里，用 `cargo test --manifest-path crates/dsh-cmds/Cargo.toml` 跑。
+4. 测试放 `crates/dsh-cmds/tests/`，走编译好的程序，用 `cargo test --manifest-path crates/dsh-cmds/Cargo.toml` 跑。
 5. 在这里加一行和一篇说明。发布流程见 `.github/workflows/dsh-cmds.yml`。

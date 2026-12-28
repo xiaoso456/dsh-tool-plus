@@ -35,6 +35,11 @@ Windows 上要在 `crates/dsh-cmds` 里运行 cargo：那里的 `.cargo/config.t
 - 语言的公共部分由 `cargo test` 验收：`tests/howard-bc/` 是 Gavin Howard 的 bc 7.1.0 里适用的 22 组官方测试。没放进来的几组用到它独有的扩展（`abs`、`divmod`、`maxibase`、`strings` 等），或者期望与 GNU 不同（`sqrt(1)`、长数字不折行）。
 - 改动解析或数值后，再与 GNU bc 逐条对比：同一段程序喂给两边，比较标准输出、标准错误（去掉 `adr=` 的数字）和退出码。Windows 上可以用 MSYS2 的 `bc` 包。`-l` 的函数要用随机参数、几种 `scale` 对比，应当逐位相同。
 
+## hexdump
+
+- `tests/hexdump.rs` 的预期结果取自 util-linux 2.42.4。加用例时像下面的 zip 那样先对着它跑，再加 `--skip unlike`。发行版带的可能旧一些，要自己编译：`./configure --disable-all-programs --enable-hexdump && make hexdump test_sysinfo`。
+- 官方测试：在编译好的 util-linux 目录里，把 `hexdump` 换成改名为 `hexdump` 的 `dsh-cmds`，再运行 `tests/run.sh --force hexdump`，应当全部通过。
+
 ## tree
 
 - `tests/tree.rs` 的预期结果取自 tree 2.3.2。加用例时像下面的 zip 那样先对着它跑，脚本里的程序换成 `tree`，再加 `--skip unlike`：名字以 `unlike` 开头的是有意不同的地方。发行版带的可能旧一些，要自己编译 2.3.2。

@@ -99,42 +99,16 @@ fn subcommand_pipes_and_roundtrips() {
 }
 
 #[test]
-fn hexdump_accepts_a_value_attached_to_its_option() {
-	for (attached, separate) in [
-		(&["-n4"][..], &["-n", "4"][..]),
-		(&["-s2"], &["-s", "2"]),
-		(&["-bn4"], &["-b", "-n", "4"]),
-		(&["-C", "-s0x2", "-n4"], &["-C", "-s", "0x2", "-n", "4"]),
-	] {
-		for command in ["hexdump", "hd"] {
-			let run = |options: &[&str]| run_cli(&[&[command], options].concat(), b"abcdefgh");
-			let (code, out, err) = run(attached);
-			assert_eq!(code, 0, "{command} {attached:?}: {err}");
-			assert!(!out.is_empty(), "{command} {attached:?}");
-			assert_eq!(out, run(separate).1, "{command} {attached:?}");
-		}
-	}
-}
-
-#[test]
 fn a_leading_dash_is_an_option_unless_it_stands_alone_or_follows_a_double_dash() {
 	let dir = tempfile::tempdir().unwrap();
-	let file = dir.path().join("-Z");
-	std::fs::write(&file, b"ab\n").unwrap();
-	for command in ["hexdump", "hd", "rev"] {
-		let (code, _, err) = run_cli(&[command, "-Z"], b"");
-		assert_ne!(code, 0, "{command}");
-		assert!(err.contains("unexpected argument '-Z'"), "{command}: {err}");
+	std::fs::write(dir.path().join("-Z"), b"ab\n").unwrap();
+	let (code, _, err) = run_cli(&["rev", "-Z"], b"");
+	assert_ne!(code, 0);
+	assert!(err.contains("unexpected argument '-Z'"), "{err}");
 
-		let (code, from_stdin, err) = run_cli(&[command, "-"], b"ab\n");
-		assert_eq!(code, 0, "{command} -: {err}");
-		assert!(!from_stdin.is_empty(), "{command} -");
+	let (code, from_stdin, err) = run_cli(&["rev", "-"], b"ab\n");
+	assert_eq!((code, from_stdin.as_slice()), (0, &b"ba\n"[..]), "{err}");
 
-		let out = Command::new(bin())
-			.args([command, "--", "-Z"])
-			.current_dir(dir.path())
-			.output()
-			.unwrap();
-		assert_eq!(out.stdout, from_stdin, "{command} -- -Z");
-	}
+	let out = Command::new(bin()).args(["rev", "--", "-Z"]).current_dir(dir.path()).output().unwrap();
+	assert_eq!(out.stdout, from_stdin);
 }

@@ -10,7 +10,7 @@ use std::{
 	ffi::OsString,
 	fmt::Display,
 	fs,
-	io::{self, IsTerminal, Read, Write},
+	io::{self, IsTerminal, Read, Seek, Write},
 	path::{Path, PathBuf},
 	sync::{Arc, Mutex},
 };
@@ -154,6 +154,18 @@ impl Host {
 			return None;
 		}
 		file.metadata().ok().filter(fs::Metadata::is_file)
+	}
+
+	/// Goes to an offset of the file that standard input was redirected from. `false`
+	/// if it is none. Nothing may have been read before.
+	pub fn seek_stdin(&self, offset: u64) -> bool {
+		#[cfg(unix)]
+		let owned = std::os::fd::AsFd::as_fd(&io::stdin()).try_clone_to_owned();
+		#[cfg(windows)]
+		let owned = std::os::windows::io::AsHandle::as_handle(&io::stdin()).try_clone_to_owned();
+		// Both handles share the position.
+		self.stdin_file().is_some()
+			&& owned.is_ok_and(|owned| fs::File::from(owned).seek(io::SeekFrom::Start(offset)).is_ok())
 	}
 
 	pub fn stdout_clone(&self) -> OutputStream {
