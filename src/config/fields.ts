@@ -13,7 +13,7 @@
 
 import type { BashPlusLocaleKey } from '../client/locales.ts'
 
-/** A value a settings field can hold (mirrors the schema types). An `order` field holds a list. */
+/** A value a settings field can hold (mirrors the schema types). `order` and `tools` fields hold a list. */
 export type ToolPlusFieldValue = number | boolean | string | readonly string[]
 
 /**
@@ -22,9 +22,10 @@ export type ToolPlusFieldValue = number | boolean | string | readonly string[]
  * `order` holds the chosen options in the user's order; an option that is
  * switched off is absent. `text` holds free text, edited in a dialog; empty
  * stands for the default text. `model` holds `provider/model`, or an empty string for
- * the session's own model; its choices come from the host.
+ * the session's own model; its choices come from the host. `tools` holds what is
+ * switched off out of a list that comes from the host as well.
  */
-export type ToolPlusFieldKind = 'number' | 'boolean' | 'select' | 'order' | 'model' | 'text' | 'action'
+export type ToolPlusFieldKind = 'number' | 'boolean' | 'select' | 'order' | 'model' | 'text' | 'tools' | 'action'
 
 /** One selectable option of a `select` field. */
 export interface ToolPlusSelectOption {
@@ -117,6 +118,7 @@ export type ToolPlusToolId =
 export const TOOL_PLUS_GROUP_LABELS: Record<string, BashPlusLocaleKey> = {
   cards: 'groupCards',
   performance: 'groupPerformance',
+  officialTools: 'groupOfficialTools',
   // 「预设」组没有对应字段（内容来自 presets/status RPC，不是设置键），但它同样
   // 是「全局」tab 里的一个分组，标题走同一张表，避免第二处文案来源。
   timing: 'groupTiming',
@@ -161,6 +163,9 @@ const FIELDS = [
     { titleKey: 'fileOpenAboutTools', rows: [['fileOpenToolsMost', 'fileOpenToolsMostNames'], ['fileOpenToolsSome', 'fileOpenToolsSomeNames'], ['fileOpenToolsLeast', 'fileOpenToolsLeastNames']] },
     { titleKey: 'fileOpenAboutLimits', textKey: 'fileOpenAboutLimitsText' },
   ] },
+  // 全局 tab · 官方工具：两个 Tool Plus 预设里关掉的 DSH 自带工具。有哪些可关由宿主现报，认得的才有说明，见 official-tools.ts。
+  // 默认只关说明太长（定时任务）和多数人用不到的（插件管理），其余与官方预设一致。
+  { name: 'officialToolsOff', kind: 'tools', default: ['plugin_manager', 'schedules'], labelKey: 'groupOfficialTools', hintKey: 'groupOfficialToolsHint', group: 'officialTools', tool: 'web' },
 
   // Bash: the description of a command
   { name: 'bashDescriptionRequired', kind: 'boolean', default: false, labelKey: 'bashDescriptionRequired', hintKey: 'bashDescriptionRequiredHint', group: 'bashDescription', tool: 'bash' },
@@ -324,6 +329,7 @@ type SettingValue<F> =
   F extends { kind: 'boolean' } ? boolean
     : F extends { kind: 'number' } ? number
       : F extends { kind: 'model' | 'text' } ? string
+        : F extends { kind: 'tools' } ? readonly string[]
         : F extends { kind: 'order'; options: readonly { value: infer V }[] } ? readonly V[]
           : F extends { options: readonly { value: infer V }[] } ? V : never
 

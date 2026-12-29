@@ -21,9 +21,12 @@ import { bashCallEndpoints } from './host/rpc/bash-calls.ts'
 import { bashInitEndpoints } from './host/rpc/bash-init.ts'
 import { commandEndpoints } from './host/rpc/commands.ts'
 import { compactionEndpoints } from './host/rpc/compaction.ts'
+import { officialToolEndpoints } from './host/rpc/official-tools.ts'
 import { presetEndpoints } from './host/rpc/presets.ts'
 import { installRpcRoute } from './host/rpc/route.ts'
 import { runtimeStatusEndpoints } from './host/rpc/runtime-status.ts'
+import { listOfficialTools } from './host/official-tool-list.ts'
+import { installOfficialToolSwitches } from './host/official-tools.ts'
 import { applyPresetAction, listPresetStatuses } from './host/preset-host.ts'
 import { ensureInheritableHiddenConsole } from './host/win32-console.ts'
 import { TOOL_SECTION_ORDERS } from './tool-section-orders.ts'
@@ -92,9 +95,12 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
   registerConfigSensitive()
 
+  const officialToolsChanged = installOfficialToolSwitches(ctx, () => cfg)
+
   installBashPlusSettings(ctx, config, (current) => {
     cfg = current()
     registerConfigSensitive()
+    officialToolsChanged()
   })
 
   // The two compaction rows of our presets read these on every use.
@@ -116,6 +122,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     ...bashCallEndpoints(() => ctx.get('jobs')),
     ...commandEndpoints(() => cfg),
     ...compactionEndpoints(ctx),
+    ...officialToolEndpoints(() => listOfficialTools(ctx)),
     ...presetEndpoints({
       list: () => listPresetStatuses(ctx),
       apply: (id, action) => applyPresetAction(ctx, id, action),

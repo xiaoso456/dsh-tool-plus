@@ -130,6 +130,40 @@ test('设置页关掉 ast_grep 会当轮改变会话工具面', async ({ app, sc
   await app.screenshot('restored')
 })
 
+test('「官方工具」列出这个 DSH 带的工具，关掉的不再给新会话', async ({ app, screen, browser }) => {
+  const { mockUrl } = await openReady(app, screen, browser)
+  const ask = async (stage: string): Promise<string[]> => {
+    await newSession(screen)
+    const marker = `E2E-OFFICIAL-${stage}-${String(Date.now())}`
+    await sendPrompt(screen, marker)
+    return toolNamesOf(await waitForMainTurnRequest(mockUrl, marker))
+  }
+  const turn = async (label: string, on: boolean): Promise<void> => {
+    await openSettings(screen)
+    await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
+    await screen.getByRole('tab', { name: zh.tabWeb, exact: true }).tap()
+    const toggle = screen.getByRole('checkbox', label)
+    if (on) await toggle.check()
+    else await toggle.uncheck()
+    await app.screenshot(`official-tools-${on ? 'on' : 'off'}`)
+    await saveAndClose(screen)
+  }
+
+  // 定时任务默认就是关的。
+  const before = await ask('before')
+  expect(before).toContain('todo_write')
+  expect(before).not.toContain('schedule_create')
+
+  await turn(zh.officialTodo, false)
+  try {
+    expect(await ask('off')).not.toContain('todo_write')
+  } finally {
+    await turn(zh.officialTodo, true)
+  }
+  expect(await ask('back')).toContain('todo_write')
+  await expectNoPageErrors(browser)
+})
+
 test('「最大超时」存下后，模型看到的说明和命令的时限都跟着变', async ({ app, screen, browser }) => {
   const { mockUrl } = await openReady(app, screen, browser)
   const field = screen.getByRole('textbox', zh.maxTimeoutMs)

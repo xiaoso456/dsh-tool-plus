@@ -105,6 +105,8 @@ Once the plugin is installed, pick one from the preset list. When the official p
 
 **Other presets can use this plugin's tools too**, whether they come with another plugin or are your own (the ones built into DSH are left alone; use the two above instead): on the same page, unfold "Use this plugin's tools in other presets", switch one on and save. The shell, file and search tools and the compaction are replaced with this plugin's; everything else stays. Switching off restores the preset, and your own changes to it are kept.
 
+**Official tools in these two presets can be switched off**: "Official tools", below "Presets", has a switch for each kind of tool; the list follows the DSH version you run. Scheduled tasks and plugin management are off by default, because their descriptions are long: the PTC preset saves about 6,000 tokens per request. Switch them on to let the model create scheduled tasks or install plugins. Changes go to new sessions.
+
 New sessions use a changed preset right away; sessions that are already open get it after a DSH restart.
 
 ### Settings

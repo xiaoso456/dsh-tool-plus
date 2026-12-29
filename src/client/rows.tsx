@@ -65,8 +65,16 @@ export interface OrderControl extends ControlBase {
   comparison?: ToolPlusComparison
 }
 
+/** What is switched off out of a list the host gives. */
+export interface ToolsControl extends ControlBase {
+  kind: 'tools'
+  value: readonly string[]
+  /** What is switched off by default. */
+  standard: readonly string[]
+}
+
 /** The control of one settings field. */
-export type FieldControl = NumberControl | ToggleControl | SelectControl | TextControl | OrderControl
+export type FieldControl = NumberControl | ToggleControl | SelectControl | TextControl | OrderControl | ToolsControl
 
 /** One rendered action control (button that calls a host RPC endpoint). */
 export interface ActionControl {
