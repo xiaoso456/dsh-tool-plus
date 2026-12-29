@@ -7,7 +7,7 @@ use std::{
 	time::SystemTime,
 };
 
-use super::moment::Moment;
+use crate::moment::Moment;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

@@ -2,8 +2,8 @@
  * The standalone multi-call program `dsh-cmds`: which commands it has, and where
  * it is. How shells come by the commands is `dsh-cmds-install.ts`.
  *
- * `dsh-cmds` bundles the 18 POSIX/GNU utilities that are commonly missing on
- * Windows / minimal containers (`zip`, `tree`, `gzip`/`gunzip`/`zcat`,
+ * `dsh-cmds` bundles the 20 POSIX/GNU utilities that are commonly missing on
+ * Windows / minimal containers (`zip`, `unzip`/`zipinfo`, `tree`, `gzip`/`gunzip`/`zcat`,
  * `zstd`/`unzstd`/`zstdcat`, `xz`/`unxz`/`xzcat`, `bc`, `envsubst`, `free`,
  * `hexdump`/`hd`, `rev`, `uuidgen`).
  *
@@ -23,7 +23,7 @@ import { createRequire } from 'node:module'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-/** All 18 commands provided by the `dsh-cmds` multi-call binary (sorted). */
+/** All 20 commands provided by the `dsh-cmds` multi-call binary (sorted). */
 export const DSH_CMDS_COMMANDS: readonly string[] = [
   'bc',
   'envsubst',
@@ -35,12 +35,14 @@ export const DSH_CMDS_COMMANDS: readonly string[] = [
   'rev',
   'tree',
   'unxz',
+  'unzip',
   'unzstd',
   'uuidgen',
   'xz',
   'xzcat',
   'zcat',
   'zip',
+  'zipinfo',
   'zstd',
   'zstdcat',
 ]

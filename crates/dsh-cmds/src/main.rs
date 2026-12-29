@@ -9,7 +9,9 @@ mod cmds;
 mod files;
 mod getopt;
 mod host;
+mod moment;
 mod native;
+mod pattern;
 
 use std::{env, path::Path};
 

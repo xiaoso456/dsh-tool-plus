@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+crc32fast = "1.5"
 filetime = "0.2"
 flate2 = { version = "1.1", default-features = false, features = ["zlib"] }
 ignore = "0.4"
@@ -23,7 +24,7 @@ rand = "0.10"
 rpassword = "7"
 sha1 = "0.10"
 tempfile = "3"
-zip = { version = "9.1", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "aes-crypto", "unreserved"] }
+zip = { version = "9.1", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "legacy-zip", "aes-crypto", "unreserved"] }
 
 # The libraries behind the vendored command lines. Their versions have to match
 # the sources in vendor/, which build.rs checks.
@@ -40,6 +41,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Storage_FileSystem",
   "Win32_System_ProcessStatus",
   "Win32_System_SystemInformation",

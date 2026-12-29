@@ -9,11 +9,11 @@ use std::{
 use ::zip::{ZipArchive, result::ZipError};
 use tempfile::NamedTempFile;
 
-use super::{
-	console::{Code, Console, Fault},
+use super::console::{Code, Console, Fault};
+use crate::{
+	files::other_links,
 	moment::{DosTime, Moment, round_up},
 };
-use crate::files::other_links;
 
 pub type Reader = ZipArchive<BufReader<File>>;
 

@@ -7,13 +7,12 @@
 
 mod archive;
 mod console;
+mod filter;
 mod help;
 mod line_ends;
-mod moment;
 mod names;
 mod options;
 mod pack;
-mod pattern;
 mod plan;
 mod scan;
 mod source;
@@ -37,7 +36,10 @@ use self::{
 	plan::{Fate, Plan},
 	source::{Kind, Source},
 };
-use crate::host::{OutputStream, strerror};
+use crate::{
+	host::{OutputStream, strerror},
+	moment,
+};
 
 pub fn run(args: &[String]) -> i32 {
 	let variable = |name| std::env::var(name).ok().filter(|value| !value.trim().is_empty());

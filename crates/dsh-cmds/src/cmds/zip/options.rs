@@ -4,12 +4,12 @@ use std::{fs, io::IsTerminal};
 
 use super::{
 	console::{Code, Console, Fault, read_number},
+	filter::{Filter, Role},
 	help,
-	moment::DosTime,
 	names::{self, Naming},
-	pattern::{Filter, Role, Style},
 	syntax::{self, Arguments, Given, Id},
 };
+use crate::{moment::DosTime, pattern::Style};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {

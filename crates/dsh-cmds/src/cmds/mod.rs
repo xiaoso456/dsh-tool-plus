@@ -7,15 +7,18 @@ pub mod gzip;
 pub mod hexdump;
 pub mod rev;
 pub mod tree;
+pub mod unzip;
 pub mod uuidgen;
 pub mod zip;
 
 use crate::native;
 
-/// All 18 subcommand names exposed by `dsh-cmds` (excludes `strings`, which is
+/// All 20 subcommand names exposed by `dsh-cmds` (excludes `strings`, which is
 /// built into `@oh-my-pi/pi-natives` >= 19.6.0).
 pub const COMMAND_NAMES: &[&str] = &[
 	"zip",
+	"unzip",
+	"zipinfo",
 	"tree",
 	"gzip",
 	"gunzip",
@@ -39,6 +42,7 @@ pub const COMMAND_NAMES: &[&str] = &[
 pub fn run(name: &str, args: &[String]) -> Option<i32> {
 	let code = match name {
 		"zip" => zip::run(args),
+		"unzip" | "zipinfo" => unzip::run(name, args),
 		"tree" => tree::run(args),
 		"gzip" | "gunzip" | "zcat" => gzip::run(name, args),
 		"envsubst" => envsubst::run(name, args),

@@ -52,6 +52,13 @@ Windows 上要在 `crates/dsh-cmds` 里运行 cargo：那里的 `.cargo/config.t
 - `tests/tree.rs` 的预期结果取自 tree 2.3.2。加用例时像下面的 zip 那样先对着它跑，脚本里的程序换成 `tree`，再加 `--skip unlike`：名字以 `unlike` 开头的是有意不同的地方。发行版带的可能旧一些，要自己编译 2.3.2。
 - 忽略规则与 git 对比：`tree -afi --noreport --gitignore -I .git .` 列出的文件应当与 `git ls-files -co --exclude-standard` 相同。
 
+## unzip
+
+- `tests/unzip.rs` 的预期结果取自 Ubuntu 26.04 的 unzip。加用例时像下面的 zip 那样先对着它跑，脚本的最后一行换成 `n=$1; shift; exec /usr/bin/$n "$@"`，并设 `LC_ALL=C.UTF-8`。应当只有三处不同：缺了开头的归档、从管道读、`?` 匹配中文。
+- Debian 软件包里的 `debian/tests/SmokeTests.py`：把 `unzip`、`zipinfo` 链接到 `dsh-cmds`，放在 `PATH` 最前再跑。umask 是 022 时有两项失败，原版也一样。
+- libarchive 的 `bsdunzip_test -p <unzip> -r <unzip/test>`：35 项里 9 项失败，原版是同样的 9 项加 `test_P_encryption`。它们测的是 `bsdunzip` 自己的约定。
+- 改动落盘的部分（`place`、`disk`、`extract`）后，再查绝对路径、`../` 和穿过链接的归档，目标目录外面不能有新文件。
+
 ## zip
 
 - `tests/zip.rs` 的预期结果取自 Linux 上的 zip 3.0。加用例时先对着它跑一遍：在 Linux 上编译好测试，把 `target/debug/dsh-cmds` 临时换成下面的脚本，再直接运行 `target` 里的测试程序。目录里的顺序和 [zip.md](./zip.md) 列出的差异会报失败，其余都应当通过。

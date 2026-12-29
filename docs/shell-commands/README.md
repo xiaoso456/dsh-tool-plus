@@ -1,6 +1,6 @@
 # 补充的 shell 命令
 
-系统里常缺、由 `@xiaoso/dsh-tool-plus-cmds` 补上的 18 条命令。它是一个普通的可执行程序（源码在 [`crates/dsh-cmds/`](../../crates/dsh-cmds/)），支持 Windows、macOS、Linux 的 x64 与 arm64，随插件作为可选依赖安装。
+系统里常缺、由 `@xiaoso/dsh-tool-plus-cmds` 补上的 20 条命令。它是一个普通的可执行程序（源码在 [`crates/dsh-cmds/`](../../crates/dsh-cmds/)），支持 Windows、macOS、Linux 的 x64 与 arm64，随插件作为可选依赖安装。
 
 插件启动时，在命令包自己的目录里（`bin/<系统>/commands/`）给每个命令建一个指向程序的硬链接，几乎不占空间，再把这个目录加在 shell 的 `PATH` 最后。脚本、`xargs`、`find -exec` 里也能用。每处安装的插件用自己的那份，升级或卸载时跟着包一起换掉。
 
@@ -13,6 +13,7 @@
 | 命令 | 用途 | 说明 |
 |---|---|---|
 | `zip` | 创建、更新、检查 ZIP | [zip.md](./zip.md) |
+| `unzip` `zipinfo` | 解压、查看、检查 ZIP | [unzip.md](./unzip.md) |
 | `gzip` `gunzip` `zcat` | `.gz` 压缩与解压 | [gzip.md](./gzip.md) |
 | `xz` `unxz` `xzcat` | `.xz` 压缩与解压 | [xz.md](./xz.md) |
 | `zstd` `unzstd` `zstdcat` | `.zst` 压缩与解压 | [zstd.md](./zstd.md) |
@@ -49,6 +50,7 @@
 | `xz` 系、`zstd` 系 | 官方 C 源码 | 官方测试 |
 | `gzip` 系 | 自己写，压缩用 zlib 库 | gzip 1.14 及其测试 |
 | `zip` | 自己写，格式用 `zip` 库 | zip 3.0 |
+| `unzip` 系 | 自己写，解压用 `zip` 库，参照 Info-ZIP 源码 | Ubuntu 的 unzip 6.0-29ubuntu1、Debian 和 libarchive 的测试 |
 | `tree` | 自己写，忽略规则用 `ignore` 库 | tree 2.3.2 |
 | `bc` | 自己写，`-l` 的函数取自 Gavin Howard 的 bc | GNU bc、Gavin Howard 的测试 |
 | `hexdump` | 自己写，参照 util-linux 源码 | util-linux 2.42.4 及其测试 |

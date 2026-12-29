@@ -32,14 +32,14 @@ fn run_cli(args: &[&str], stdin_data: &[u8]) -> (i32, Vec<u8>, String) {
 }
 
 #[test]
-fn list_outputs_all_18_commands() {
+fn lists_all_commands() {
 	let (code, stdout, stderr) = run_cli(&["--list"], b"");
 	assert_eq!(code, 0, "stderr: {stderr}");
 	let list: Vec<&str> = std::str::from_utf8(&stdout).unwrap().lines().collect();
-	assert_eq!(list.len(), 18, "got: {list:?}");
+	assert_eq!(list.len(), 20, "got: {list:?}");
 	for expected in [
 		"bc", "envsubst", "free", "gunzip", "gzip", "hd", "hexdump", "rev", "tree", "unxz",
-		"unzstd", "uuidgen", "xz", "xzcat", "zcat", "zip", "zstd", "zstdcat",
+		"unzip", "unzstd", "uuidgen", "xz", "xzcat", "zcat", "zip", "zipinfo", "zstd", "zstdcat",
 	] {
 		assert!(list.contains(&expected), "missing {expected} in {list:?}");
 	}

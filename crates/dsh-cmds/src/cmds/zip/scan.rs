@@ -11,9 +11,9 @@ use super::{
 	console::{Code, Console, Fault},
 	names::{self, Naming},
 	options::{Action, Options},
-	pattern::Pattern,
 	source::{Kind, Source},
 };
+use crate::pattern::Pattern;
 
 /// A file that is not in the archive yet.
 pub struct New {
