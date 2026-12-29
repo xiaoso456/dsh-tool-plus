@@ -63,7 +63,7 @@ export function presetView(t: Translate, preset: PresetStatusValue): PresetView 
     case 'ok':
   }
   if (action === 'sync') {
-    const parts = preset.official.map(part => t(PART_KEYS[part])).join(t('presetListSeparator'))
+    const parts = preset.official.map(part => t(PART_KEYS[part])).join(t('listSeparator'))
     return { tone: 'warn', status: fill(t('presetPartlyOfficial'), { parts }), action }
   }
   if (action === 'update') {
@@ -142,5 +142,5 @@ export function presetsWithoutOurCompaction(presets: readonly PresetStatusValue[
 
 /** Put the names of some presets into a sentence. */
 export function presetNames(t: Translate, sentence: BashPlusLocaleKey, presets: readonly PresetStatusValue[]): string {
-  return fill(t(sentence), { presets: presets.map(preset => presetName(t, preset)).join(t('presetListSeparator')) })
+  return fill(t(sentence), { presets: presets.map(preset => presetName(t, preset)).join(t('listSeparator')) })
 }
