@@ -97,19 +97,21 @@
 | `/dev/zero`、`/dev/urandom` | 不支持 | 只有 `/dev/null` 可用 |
 | `/tmp` 之外的 `/foo` | 当前盘根 | 只有字面 `/tmp` 映射到系统临时目录；访问盘根 `\tmp` 请写 `C:\tmp` 或 `C:/tmp` |
 
-## 6. 临时方案：`cd /tmp` 和 `cmd //c`
+## 6. 临时方案：`cd /tmp`、`cmd //c` 和 `curl -o /dev/null`
 
-**两处都是临时方案，等上游处理后就删。** 都写在内置的默认初始化脚本里（`src/tools/bash/init-script.ts` 的 `DEFAULT_INIT_SCRIPT`），只在 Windows 上生效，用户在设置页能看到、能改。
+**三处都是临时方案，等上游处理后就删。** 都写在内置的默认初始化脚本里（`src/tools/bash/init-script.ts` 的 `DEFAULT_INIT_SCRIPT`），只在 Windows 上生效，用户在设置页能看到、能改。
 
 上游的缺口（截至 19.8.14 都还在）：
 
 - **`cd`、`pushd` 不认 `/tmp`**：只转换盘符别名，其他内建命令都认。`cd /tmp/x` 因此报目录不存在；写成 `cd /tmp/x; rm -rf *` 时，后面的命令会在原目录里执行。
 - **双斜杠原样传给 Windows 程序**：在 Git Bash 里，`cmd //c dir`、`taskkill //F` 会先变成单斜杠，模型习惯这么写。内置 shell 不转换，`cmd` 只打开一个提示符，`taskkill` 报参数错误。
+- **`/dev/null` 原样传给 Windows 程序**：`curl -o /dev/null` 去找当前盘的 `\dev\null`，请求成功也返回 23，`&&` 后面的命令不再执行；盘上有 `dev` 目录时会写出真文件。
 
-现在的做法：给 `cd`、`pushd`、`cmd`、`taskkill`、`tasklist` 各定义一个函数，改好参数再交给原命令。
+现在的做法：给 `cd`、`pushd`、`cmd`、`taskkill`、`tasklist`、`curl` 各定义一个函数，改好参数再交给原命令。
 
 - **`/tmp`**：临时目录由宿主通过 `TOOL_PLUS_TMP` 传入。含 `..` 的路径不处理。
 - **双斜杠**：只在第一个参数就是双斜杠时转换，所以 `cmd /c echo //x` 不受影响；`//server/share` 这类网络路径也不动。不要往名单里加没见过模型写错的程序。
+- **`/dev/null`**：只给 `curl` 转换，把单独的 `/dev/null` 和 `-o/dev/null`、`-so/dev/null` 换成 `NUL`。2026-12-29 统计 45 天的会话，把 `/dev/null` 当参数传的几乎都是 `curl`。
 - **管不到的地方**：`bash -c`、用文件运行的脚本、`xargs`、`cmd.exe //c` 这种带扩展名的写法。
 - **副作用**：这几个名字在 shell 里成了函数，`command -v cmd` 输出 `cmd` 而不是路径；要路径用 `which cmd`。
 - **用户优先**：用户在 rc、初始化脚本或命令面板里定义的同名命令会盖过它。
