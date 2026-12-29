@@ -11,7 +11,7 @@
  */
 
 import { renderOmpPrompt } from '../../tools/shared/omp-prompt.ts'
-import { HISTORY_SUMMARY_TOKENS, TURN_PREFIX_SUMMARY_TOKENS } from './limits.ts'
+import { answerSize, HISTORY_SUMMARY_TOKENS, TURN_PREFIX_SUMMARY_TOKENS } from './limits.ts'
 import type { Preparation } from './prepare.ts'
 import compactionSummary from './prompts/compaction-summary.md' with { type: 'text' }
 import compactionTurnPrefix from './prompts/compaction-turn-prefix.md' with { type: 'text' }
@@ -32,7 +32,7 @@ const UNKNOWN_WINDOW_TOKENS = 200_000
 const UPSTREAM_OUTPUT_MAX_CHARS = 2_000
 
 export interface SoftOptions extends TranscriptOptions {
-  /** Length of the summary; 0 takes upstream's. */
+  /** The most the model may write for one summary; 0 for no limit of ours. */
   readonly summaryMaxTokens: number
 }
 
@@ -47,8 +47,8 @@ function longerThan(messages: readonly AgentMessage[], maxChars: number): ToolRe
 }
 
 /** Tokens one request may hold. A fifth stays free: our count and the provider's differ by a few percent. */
-function inputBudget({ contextWindow = UNKNOWN_WINDOW_TOKENS }: SummaryModel, maxTokens: number): number {
-  return Math.max(1, Math.floor(contextWindow * 0.8) - maxTokens)
+function inputBudget({ contextWindow = UNKNOWN_WINDOW_TOKENS }: SummaryModel, answerTokens: number): number {
+  return Math.max(1, Math.floor(contextWindow * 0.8) - answerTokens)
 }
 
 /** The smallest part worth sending after a refusal for length. */
@@ -77,8 +77,8 @@ async function summarizeHistory(
   signal: AbortSignal,
 ): Promise<Summary> {
   const smallest = smallestPart(model.contextWindow ?? UNKNOWN_WINDOW_TOKENS)
-  const maxTokens = Math.min(options.summaryMaxTokens > 0 ? options.summaryMaxTokens : HISTORY_SUMMARY_TOKENS, model.maxOutputTokens ?? Infinity)
-  let total = inputBudget(model, maxTokens)
+  const { maxTokens, roomTokens } = answerSize(options.summaryMaxTokens, model.maxOutputTokens, HISTORY_SUMMARY_TOKENS)
+  let total = inputBudget(model, roomTokens)
 
   const sizes: number[] = []
   const sizeOf = (index: number): number => sizes[index] ??= countText(renderTranscript([messages[index]!], options))
@@ -121,14 +121,14 @@ async function summarizeTurnPrefix(
   options: SoftOptions,
   signal: AbortSignal,
 ): Promise<Summary> {
-  const maxTokens = Math.min(TURN_PREFIX_SUMMARY_TOKENS, model.maxOutputTokens ?? Infinity)
+  const { maxTokens, roomTokens } = answerSize(options.summaryMaxTokens, model.maxOutputTokens, TURN_PREFIX_SUMMARY_TOKENS)
   const ask = async (transcript: string, outputMaxChars: number): Promise<Summary> => ({
     text: await model.ask(SYSTEM, `<conversation>\n${transcript}\n</conversation>\n\n${TURN_PREFIX}`, maxTokens, signal),
     shortened: longerThan(messages, outputMaxChars),
   })
   const transcript = renderTranscript(messages, options)
   const canShorten = options.outputMaxChars > UPSTREAM_OUTPUT_MAX_CHARS
-  if (!canShorten || countText(transcript) <= inputBudget(model, maxTokens)) {
+  if (!canShorten || countText(transcript) <= inputBudget(model, roomTokens)) {
     try {
       return await ask(transcript, options.outputMaxChars)
     } catch (error) {

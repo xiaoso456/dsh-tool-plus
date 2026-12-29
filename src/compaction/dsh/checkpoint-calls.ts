@@ -13,12 +13,12 @@ import { PromptTooLong, type LiveConversation, type SummaryModel } from '../core
 import type { Checkpoint, ModelRoute } from './types.ts'
 
 interface ModelCall extends ModelRoute {
-  readonly maxTokens: number
+  readonly maxTokens?: number
   readonly output: ContentBlock[]
   readonly usage?: TokenUsage
 }
 
-type ModelRequest = Omit<GenerateOptions, 'sessionId' | 'purpose' | 'signal'> & { maxTokens: number }
+type ModelRequest = Omit<GenerateOptions, 'sessionId' | 'purpose' | 'signal'>
 
 /**
  * What the host counts as worth sending again. A request that ran out of time
@@ -37,6 +37,11 @@ function sumUsage(calls: readonly ModelCall[]): TokenUsage | undefined {
     cacheReadTokens: sum('cacheReadTokens'),
     cacheWriteTokens: sum('cacheWriteTokens'),
   }
+}
+
+/** Without a limit the field stays out of the request, and the provider's own applies. */
+function limit(maxTokens: number | undefined): Pick<GenerateOptions, 'maxTokens'> {
+  return maxTokens === undefined ? {} : { maxTokens }
 }
 
 function failureOf(error: unknown): unknown {
@@ -58,7 +63,7 @@ export class CheckpointCalls {
       contextWindow: info.context?.contextWindow,
       maxOutputTokens: info.defaultMaxTokens,
       ask: (system, question, maxTokens, abort) => this.call({
-        ...route, ...this.effort(info), system, maxTokens,
+        ...route, ...this.effort(info), ...limit(maxTokens), system,
         messages: [createUserMessage({ content: [{ type: 'text', text: question }], source: { kind: 'user' } })],
       }, abort),
     }
@@ -77,7 +82,7 @@ export class CheckpointCalls {
       maxOutputTokens: info.defaultMaxTokens,
       promptTokens,
       continueWith: (instruction, maxTokens, abort) => this.call({
-        ...route, ...this.effort(info), toolHistory, maxTokens,
+        ...route, ...this.effort(info), ...limit(maxTokens), toolHistory,
         messages: [...messages, { role: 'user', content: [{ type: 'text', text: instruction }] }],
         ...tools === undefined ? {} : { tools: [...tools] },
       }, abort),
@@ -112,8 +117,11 @@ export class CheckpointCalls {
     const { finish, usage } = assembler
     if (finish.kind === 'error' || finish.kind === 'aborted') throw failureOf(LlmError.fromFailure(finish.failure))
     const output = assembler.blocks()
-    this.calls.push({ provider: options.provider, model: options.model, maxTokens: options.maxTokens, output, ...usage === undefined ? {} : { usage } })
-    if (finish.kind === 'max-tokens') throw new Error('the model stopped at its output limit before the summary was complete')
+    this.calls.push({ provider: options.provider, model: options.model, ...limit(options.maxTokens), output, ...usage === undefined ? {} : { usage } })
+    if (finish.kind === 'max-tokens') {
+      const most = finish.maxTokens ?? options.maxTokens
+      throw new Error(`the model stopped at its output limit${most === undefined ? '' : ` of ${most} tokens`}, reasoning included, before the summary was complete`)
+    }
     const text = output.map(block => block.type === 'text' ? block.text : '').join('')
     if (text.trim() === '') throw new Error('the model answered without any text')
     return text
@@ -124,7 +132,7 @@ export class CheckpointCalls {
     const summary: ContentBlock[] = [{ type: 'text', text }]
     const { provider, model, maxTokens, output } = this.calls.at(-1)!
     const usage = sumUsage(this.calls)
-    const cost = { provider, model, maxTokens, summary, ...usage === undefined ? {} : { usage } }
+    const cost = { provider, model, ...limit(maxTokens), summary, ...usage === undefined ? {} : { usage } }
     return this.calls.length === 1 ? { ...cost, rawOutput: output, llmStreamCall: true } : cost
   }
 }

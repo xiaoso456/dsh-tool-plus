@@ -66,6 +66,8 @@ export interface CompactionHostOptions {
   /** Mount the official rows instead of ours. */
   official?: boolean
   window?: number
+  /** The most the models can write in one answer. */
+  maxOutput?: number
   /** Output of the `read` tool for a path, or `disk` for this plugin's own tool. */
   files?: ((path: string) => string) | 'disk'
 }
@@ -84,7 +86,7 @@ function kindOf({ purpose, messages, system }: GenerateOptions): RequestKind {
   return textOf(messages.at(-1)!.content).includes('CONTEXT CHECKPOINT COMPACTION') ? 'official' : 'handoff'
 }
 
-export async function mountCompaction({ settings = {}, official = false, window = 40_000, files = path => `content of ${path}` }: CompactionHostOptions = {}) {
+export async function mountCompaction({ settings = {}, official = false, window = 40_000, maxOutput = 2_000, files = path => `content of ${path}` }: CompactionHostOptions = {}) {
   const ctx = new Context()
   const fibers: Fiber[] = []
   const mount = async (plugin: unknown, config: unknown = {}): Promise<void> => { fibers.push(await ctx.plugin(plugin as never, config as never)) }
@@ -99,7 +101,7 @@ export async function mountCompaction({ settings = {}, official = false, window 
   class ScriptedModel extends LlmAdapter {
     override async listModels() { return [{ provider: PROVIDER, id: 'main', name: 'Main' }, { provider: PROVIDER, id: 'writer', name: 'Writer' }, { provider: PROVIDER, id: 'small', name: 'Small' }] }
     override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-      return { provider, id: model, name: model, context: { contextWindow: model === 'small' ? window / 2 : window }, defaultMaxTokens: 2_000 }
+      return { provider, id: model, name: model, context: { contextWindow: model === 'small' ? window / 2 : window }, defaultMaxTokens: maxOutput }
     }
     override async* stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
       const kind = kindOf(options)

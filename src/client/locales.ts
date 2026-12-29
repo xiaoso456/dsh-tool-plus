@@ -71,7 +71,7 @@ export type BashPlusLocaleKey =
   | 'compactionSoftOutputMaxChars' | 'compactionSoftOutputMaxCharsHint'
   | 'compactionSoftThinking' | 'compactionSoftThinkingHint'
   | 'compactionSoftModel' | 'compactionSoftModelHint' | 'optSessionModel'
-  | 'compactionSummaryMaxTokens' | 'compactionSummaryMaxTokensHint'
+  | 'compactionSummaryMaxTokens' | 'compactionSummaryMaxTokensHint' | 'compactionSummaryMaxTokensTip'
   | 'selectSearch' | 'selectNoMatch'
   | 'compactionPresetsMissed' | 'compactionPresetsUnmatched'
   | 'writeRetryEnabled' | 'writeRetryEnabledHint' | 'writeRetryTip'
@@ -395,8 +395,9 @@ export const zh: Record<BashPlusLocaleKey, string> = {
   compactionSoftThinkingHint: '生成独立摘要时，一并提供模型的思考过程。',
   compactionSoftModel: '独立摘要模型',
   compactionSoftModelHint: '默认使用当前会话的模型。指定其他模型时，失败后会换回。',
-  compactionSummaryMaxTokens: '摘要长度上限（token）',
-  compactionSummaryMaxTokensHint: '独立摘要的最大长度。',
+  compactionSummaryMaxTokens: '输出上限（token）',
+  compactionSummaryMaxTokensHint: '写一次摘要最多输出多少，思考过程也算。0 为不限制，跟随模型。',
+  compactionSummaryMaxTokensTip: '对交接文档（handoff）、独立摘要（soft）和 /compact 生效。模型不会因为上限小就写得短，只会写到一半被切断，这次压缩就失败了。只有模型停不下来时，才需要设一个上限。',
   optSessionModel: '当前会话的模型',
   selectSearch: '搜索',
   selectNoMatch: '没有匹配的选项',
@@ -989,8 +990,9 @@ export const en: Record<BashPlusLocaleKey, string> = {
   compactionSoftThinkingHint: 'Also give the separate summary the model\'s reasoning.',
   compactionSoftModel: 'Separate summary model',
   compactionSoftModelHint: 'Defaults to the model of the current session, which also takes over when another one fails.',
-  compactionSummaryMaxTokens: 'Summary length limit (tokens)',
-  compactionSummaryMaxTokensHint: 'The maximum length of a separate summary.',
+  compactionSummaryMaxTokens: 'Output limit (tokens)',
+  compactionSummaryMaxTokensHint: 'The most one summary may output, reasoning included. 0 sets no limit and follows the model.',
+  compactionSummaryMaxTokensTip: 'Applies to handoff, soft and /compact. A model does not write less because of a small limit: it is cut off half way, and the compaction fails. Set one only for a model that does not stop.',
   optSessionModel: 'Model of the current session',
   selectSearch: 'Search',
   selectNoMatch: 'No matching option',
