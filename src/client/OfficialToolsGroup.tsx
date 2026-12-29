@@ -1,7 +1,8 @@
 /**
  * 「官方工具」: one switch for each of DSH's own tools in our presets. The list
  * comes from the host; the ones we know get a name and advice of ours, the
- * others show what they say about themselves.
+ * others show what they say about themselves. The list is long and rarely
+ * touched, so it starts folded and the heading says what is off.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
@@ -16,6 +17,24 @@ import { InfoTip } from './tooltip.tsx'
 
 type Translate = (key: BashPlusLocaleKey) => string
 
+const knownFor = (id: string) => KNOWN_OFFICIAL_TOOLS.find(known => known.id === id)
+
+/** How many the heading names before it only counts. */
+const NAMED_IN_HEADING = 2
+
+/** What is off, for the heading of the folded card. */
+function offText(t: Translate, names: readonly string[]): string {
+  if (names.length === 0) return t('officialToolsAllOn')
+  return t(names.length > NAMED_IN_HEADING ? 'officialToolsOffMore' : 'officialToolsOff')
+    .replace('{names}', () => names.slice(0, NAMED_IN_HEADING).join(t('listSeparator')))
+    .replace('{count}', String(names.length))
+}
+
+function titleOf(t: Translate, id: string): string {
+  const known = knownFor(id)
+  return known === undefined ? id : t(known.labelKey)
+}
+
 function ToolSwitch(props: {
   t: Translate
   item: OfficialToolsValue
@@ -27,8 +46,8 @@ function ToolSwitch(props: {
   const { t, item, on, onByDefault, disabled, onChange } = props
   const titleId = useId()
   const hintId = useId()
-  const known = KNOWN_OFFICIAL_TOOLS.find(({ id }) => id === item.id)
-  const title = known === undefined ? item.id : t(known.labelKey)
+  const known = knownFor(item.id)
+  const title = titleOf(t, item.id)
   return (
     <div className="tp-row" data-testid={`official-tool-${item.id}`}>
       <RowText hint={known === undefined ? item.description : t(known.hintKey)} hintId={hintId}>
@@ -53,7 +72,6 @@ export function OfficialToolsGroup(props: {
   if (list === undefined || list.length === 0) return null
   const off = new Set(control.value)
   const offByDefault = new Set(control.standard)
-  const changed = list.filter(({ id }) => off.has(id) !== offByDefault.has(id)).length
   // What is off but not on this host stays off. Sorted like the default, so going back to it is no change.
   const turn = (id: string, on: boolean): void => {
     onEdit(control.field, [...on ? [...off].filter(other => other !== id) : new Set([...off, id])].sort())
@@ -63,7 +81,8 @@ export function OfficialToolsGroup(props: {
       id={control.field}
       title={t(control.labelKey)}
       hint={control.hintKey === undefined ? undefined : t(control.hintKey)}
-      note={changed === 0 ? undefined : t('groupChanged').replace('{count}', String(changed))}
+      startsFolded
+      note={offText(t, list.filter(({ id }) => off.has(id)).map(({ id }) => titleOf(t, id)))}
     >
       {list.map(item => (
         <ToolSwitch

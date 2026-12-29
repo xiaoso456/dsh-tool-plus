@@ -143,6 +143,15 @@ test('「官方工具」列出这个 DSH 带的工具，关掉的不再给新会
     await screen.getByRole('button', { name: 'Tool Plus', exact: true }).tap()
     await screen.getByRole('tab', { name: zh.tabWeb, exact: true }).tap()
     const toggle = screen.getByRole('checkbox', label)
+    const heading = screen.getByRole('button', { name: zh.groupOfficialTools, exact: true })
+    // 默认收着；点开过以后，重开设置仍然展开。
+    if (on) await expect(toggle).toBeVisible()
+    else {
+      await expect(toggle).toBeHidden()
+      await expect(screen.getByText(zh.officialToolsOff.replace('{names}', [zh.officialSchedules, zh.officialPluginManager].join(zh.listSeparator)), { exact: true })).toBeVisible()
+      await app.screenshot('official-tools-folded')
+      await heading.tap()
+    }
     if (on) await toggle.check()
     else await toggle.uncheck()
     await app.screenshot(`official-tools-${on ? 'on' : 'off'}`)
