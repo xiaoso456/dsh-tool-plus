@@ -6,7 +6,7 @@
 
 ## 出错
 
-- **读 `/dev/null` 这个文件会失败**（Windows）：`cat /dev/null`、`grep x 文件 /dev/null` 报"函数不正确"，`grep` 返回 2。`cat < /dev/null`、`wc -c /dev/null` 正常。后一种 `grep` 是让它总是带上文件名的常见写法。
+- **读 `/dev/null` 这个文件会失败**（Windows，19.8.15 仍在）：`cat /dev/null`、`grep x 文件 /dev/null` 报"函数不正确"，`grep` 返回 2。`cat < /dev/null`、`wc -c /dev/null` 正常。后一种 `grep` 是让它总是带上文件名的常见写法。
 
 ## 偏慢，待优化
 
