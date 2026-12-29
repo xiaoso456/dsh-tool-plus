@@ -12,7 +12,7 @@ export interface SummaryModel {
   readonly contextWindow: number | undefined
   readonly maxOutputTokens: number | undefined
   /** Rejects with {@link PromptTooLong} when the question does not fit, and when the answer is cut off. */
-  ask(system: string, question: string, maxTokens: number, signal: AbortSignal): Promise<string>
+  ask(system: string, question: string, maxTokens: number | undefined, signal: AbortSignal): Promise<string>
 }
 
 /** The conversation as it is now, with the model that holds it. */
@@ -22,5 +22,5 @@ export interface LiveConversation {
   /** Size of the next request, system prompt and tools included. */
   readonly promptTokens: number
   /** Let the model go on from here. The request starts with bytes the provider has already cached. */
-  continueWith(instruction: string, maxTokens: number, signal: AbortSignal): Promise<string>
+  continueWith(instruction: string, maxTokens: number | undefined, signal: AbortSignal): Promise<string>
 }

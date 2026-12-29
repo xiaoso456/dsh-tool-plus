@@ -71,6 +71,6 @@ export async function writeCheckpoint(method: WritingMethodId, job: CheckpointJo
   const note = settings.historyPath ? await sessionLogNote(ctx, session) : undefined
   const complete = (text: string): string => withHistoryNote(withFileList(text, callsBefore(session, firstKept)), note)
   if (method === 'soft') return calls.checkpoint(complete(await writeSoft(job, calls, signal)))
-  const document = await writeHandoff(await calls.conversation(live, conversation, promptTokens, signal), settings.handoffTimeoutSeconds, signal)
+  const document = await writeHandoff(await calls.conversation(live, conversation, promptTokens, signal), { timeoutSeconds: settings.handoffTimeoutSeconds, maxTokens: settings.summaryMaxTokens }, signal)
   return calls.checkpoint(introduceHandoff(complete(document)))
 }

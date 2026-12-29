@@ -12,7 +12,6 @@
  */
 
 import { renderOmpPrompt } from '../../tools/shared/omp-prompt.ts'
-import { MAX_SUMMARY_TOKENS } from './limits.ts'
 import thresholdFocus from './prompts/auto-handoff-threshold-focus.md' with { type: 'text' }
 import handoffDocument from './prompts/handoff-document.md' with { type: 'text' }
 import handoffContext from './prompts/handoff-summary-context.md' with { type: 'text' }
@@ -43,17 +42,24 @@ export function withoutIntroduction(summary: string): string {
 const HEADWAY_TOKENS = 64
 const SMALLEST_ANSWER_TOKENS = 1_024
 
-/** @param timeoutSeconds - give up after this long; 0 waits as long as the model takes. */
-export async function writeHandoff(conversation: LiveConversation, timeoutSeconds: number, signal: AbortSignal): Promise<string> {
+export interface HandoffOptions {
+  /** Give up after this long; 0 waits as long as the model takes. */
+  readonly timeoutSeconds: number
+  /** The most the model may write; 0 for no limit of ours. */
+  readonly maxTokens: number
+}
+
+export async function writeHandoff(conversation: LiveConversation, { timeoutSeconds, maxTokens }: HandoffOptions, signal: AbortSignal): Promise<string> {
   const { contextWindow = Infinity, maxOutputTokens = Infinity, promptTokens } = conversation
   const room = contextWindow - promptTokens - countText(INSTRUCTION) - HEADWAY_TOKENS
   if (room < SMALLEST_ANSWER_TOKENS) {
     throw new PromptTooLong(`the conversation (~${promptTokens} tokens) leaves no room for an answer in the ${contextWindow}-token window`)
   }
+  const most = Math.min(maxTokens > 0 ? maxTokens : Infinity, maxOutputTokens, room)
   const deadline = timeoutSeconds > 0 ? AbortSignal.timeout(timeoutSeconds * 1_000) : undefined
   const document = await conversation.continueWith(
     INSTRUCTION,
-    Math.min(MAX_SUMMARY_TOKENS, maxOutputTokens, room),
+    Number.isFinite(most) ? most : undefined,
     deadline === undefined ? signal : AbortSignal.any([signal, deadline]),
   ).catch((error: unknown) => {
     // Running out of time is a failure of this method, not a cancellation.

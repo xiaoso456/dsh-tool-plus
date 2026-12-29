@@ -311,11 +311,12 @@ const FIELDS = [
   { name: 'compactionWriteAheadTokens', kind: 'number', default: 0, labelKey: 'compactionWriteAheadTokens', hintKey: 'compactionWriteAheadTokensHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionWriteAhead' } },
   // 上游没有单独的数：交接文档和手动压缩固定重试 2 次，自动写摘要跟随全局的 10 次。这里合成一个，默认取 DSH 主对话的 5 次。
   { name: 'compactionRetryCount', kind: 'number', default: 5, wholeBetween: [0, 10], labelKey: 'compactionRetryCount', hintKey: 'compactionRetryCountHint', tipKey: 'compactionRetryCountTip', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },
+  // 0 = 用模型自己的最大输出。上游固定 13,107（摘要）和 16,384（交接文档），思考也算在内，写不完就整次作废。
+  { name: 'compactionSummaryMaxTokens', kind: 'number', default: 0, labelKey: 'compactionSummaryMaxTokens', hintKey: 'compactionSummaryMaxTokensHint', tipKey: 'compactionSummaryMaxTokensTip', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled' } },
   // 0 = 不限时（上游默认）。
   { name: 'compactionHandoffTimeoutSeconds', kind: 'number', default: 0, labelKey: 'compactionHandoffTimeoutSeconds', hintKey: 'compactionHandoffTimeoutSecondsHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresOption: { field: 'compactionMethods', value: 'handoff' } } },
-  // 下面三项只有 soft 读。输出上限 0 = 不截断（用户拍板；上游写死 2000 字符）；摘要长度的默认值就是上游的。
+  // 下面两项只有 soft 读。输出上限 0 = 不截断（用户拍板；上游写死 2000 字符）。
   { name: 'compactionSoftOutputMaxChars', kind: 'number', default: 0, labelKey: 'compactionSoftOutputMaxChars', hintKey: 'compactionSoftOutputMaxCharsHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresOption: { field: 'compactionMethods', value: 'soft' } } },
-  { name: 'compactionSummaryMaxTokens', kind: 'number', default: 13_107, labelKey: 'compactionSummaryMaxTokens', hintKey: 'compactionSummaryMaxTokensHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresOption: { field: 'compactionMethods', value: 'soft' } } },
   { name: 'compactionSoftThinking', kind: 'boolean', default: true, labelKey: 'compactionSoftThinking', hintKey: 'compactionSoftThinkingHint', group: 'compactionAdvanced', tool: 'compaction', visibility: { requiresEnabled: 'compactionEnabled', requiresOption: { field: 'compactionMethods', value: 'soft' } } },
 ] as const satisfies readonly ToolPlusField[]
 

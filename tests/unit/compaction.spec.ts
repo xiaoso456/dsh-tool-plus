@@ -64,6 +64,18 @@ describe('switched on', () => {
     expect(after!.text).not.toContain(files('f0.txt'))
   })
 
+  it.each([
+    ['as much as it can', 0, 50_000],
+    ['no more than the user allows', 20_000, 20_000],
+  ])('lets the model write %s, for a handoff and for /compact', async (_case, compactionSummaryMaxTokens, expected) => {
+    const { requests, chat } = await mount({ ...ON, compactionTrigger: 'tokens', compactionTriggerTokens: THRESHOLD, compactionSummaryMaxTokens }, { window: 200_000, maxOutput: 50_000 })
+    await chat.say('go', paths(20))
+    await chat.compact()
+    const written = requests.filter(({ kind }) => kind !== 'step')
+    expect(new Set(written.map(({ kind }) => kind))).toEqual(new Set(['handoff', 'soft']))
+    for (const { options } of written) expect(options.maxTokens).toBe(expected)
+  })
+
   it('updates a handoff document as it was written, without its introduction', async () => {
     const { requests, chat } = await mount()
     await chat.say('go', paths(20))

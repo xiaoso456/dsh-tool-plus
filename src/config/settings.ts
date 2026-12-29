@@ -83,7 +83,7 @@ export interface CompactionConfig {
   readonly retries: number
   /** How long one handoff may take, retries included; 0 sets no limit. */
   readonly handoffTimeoutSeconds: number
-  /** Length of a separate summary; 0 takes upstream's. */
+  /** The most the model may write for a handoff or a summary; 0 leaves it to the model. */
   readonly summaryMaxTokens: number
   readonly soft: {
     readonly outputMaxChars: number

@@ -110,17 +110,19 @@ describe('the cut', () => {
 })
 
 /** A model that answers every question and remembers it. `limit` is the longest question it accepts, in characters. */
-function scriptedModel({ limit = Infinity, contextWindow, answer }: { limit?: number; contextWindow?: number; answer?: (question: string) => string } = {}) {
+function scriptedModel({ limit = Infinity, contextWindow, maxOutputTokens, answer }: { limit?: number; contextWindow?: number; maxOutputTokens?: number; answer?: (question: string) => string } = {}) {
   const questions: string[] = []
+  const caps: (number | undefined)[] = []
   const model: SummaryModel = {
-    contextWindow, maxOutputTokens: undefined,
-    ask: async (_system, question) => {
+    contextWindow, maxOutputTokens,
+    ask: async (_system, question, maxTokens) => {
       if (question.length > limit) throw new PromptTooLong('too long')
+      caps.push(maxTokens)
       questions.push(question)
       return answer?.(question) ?? `summary ${questions.length}`
     },
   }
-  return { model, questions }
+  return { model, questions, caps }
 }
 
 describe('soft', () => {
@@ -181,6 +183,25 @@ describe('soft', () => {
     questions.slice(1).forEach((question, index) => expect(question).toContain(`<previous-summary>\nsummary ${index + 1}\n`))
   })
 
+  it.each([
+    ['nothing, for a model that declares nothing', 0, undefined, undefined],
+    ['the limit of the model', 0, 384_000, 384_000],
+    ['the limit of the user', 20_000, 384_000, 20_000],
+    ['no more than the model can write', 20_000, 8_000, 8_000],
+  ])('limits the history and the start of a turn to %s', async (_case, summaryMaxTokens, maxOutputTokens, expected) => {
+    const { model, caps } = scriptedModel({ maxOutputTokens })
+    await summarize(part(history.slice(0, 3), { turnPrefix: [history[3]!] }), model, { ...OPTIONS, summaryMaxTokens }, never)
+    expect(caps).toEqual([expected, expected])
+  })
+
+  it('does not split a conversation because the model could write a lot', async () => {
+    const { model, questions } = scriptedModel({ contextWindow: 200_000, maxOutputTokens: 128_000 })
+    const long = Array.from({ length: 12 }, (_, file) => read(`file${file}`, 400)).flat()
+    expect(long.reduce((sum, message) => sum + countMessage(message), 0)).toBeGreaterThan(200_000 * 0.8 - 128_000)
+    await summarize(part(long), model, OPTIONS, never)
+    expect(questions).toHaveLength(1)
+  })
+
   it('gives up when even a small part is refused, and on any other failure', async () => {
     await expect(summarize(part(history), scriptedModel({ limit: 10 }).model, OPTIONS, never)).rejects.toThrow(PromptTooLong)
     await expect(summarize(part(history), scriptedModel({ answer: () => { throw new Error('offline') } }).model, OPTIONS, never)).rejects.toThrow('offline')
@@ -195,29 +216,32 @@ describe('soft', () => {
 })
 
 describe('handoff', () => {
+  const NO_LIMITS = { timeoutSeconds: 0, maxTokens: 0 }
   const conversation = (change: Partial<LiveConversation> = {}): LiveConversation =>
     ({ contextWindow: 100_000, maxOutputTokens: undefined, promptTokens: 50_000, continueWith: async () => '## Goal\nship it', ...change })
 
   it.each([
-    ['as much as a summary may take', {}, 16_384],
-    ['what the model can write', { maxOutputTokens: 4_000 }, 4_000],
-  ])('asks for %s', async (_case, change, expected) => {
-    let asked = 0
-    await writeHandoff(conversation({ ...change, continueWith: async (_instruction, maxTokens) => { asked = maxTokens; return '## Goal\nx' } }), 0, never)
-    expect(asked).toBe(expected)
+    ['what the window has left', {}, 0, expect.closeTo(50_000, -3)],
+    ['what the model can write', { maxOutputTokens: 4_000 }, 0, 4_000],
+    ['what the user allows', { maxOutputTokens: 40_000 }, 20_000, 20_000],
+    ['no number, when nobody knows one', { contextWindow: undefined }, 0, undefined],
+  ])('asks for %s', async (_case, change, maxTokens, expected) => {
+    let asked: number | undefined = 0
+    await writeHandoff(conversation({ ...change, continueWith: async (_instruction, limit) => { asked = limit; return '## Goal\nx' } }), { timeoutSeconds: 0, maxTokens }, never)
+    expect(asked).toEqual(expected)
   })
 
   it('does not start without room for an answer', async () => {
-    await expect(writeHandoff(conversation({ promptTokens: 99_000 }), 0, never)).rejects.toThrow(PromptTooLong)
+    await expect(writeHandoff(conversation({ promptTokens: 99_000 }), NO_LIMITS, never)).rejects.toThrow(PromptTooLong)
   })
 
   it('refuses an answer that is no handoff document', async () => {
-    await expect(writeHandoff(conversation({ continueWith: async () => 'Sure, I will go on.' }), 0, never)).rejects.toThrow(/did not write/)
+    await expect(writeHandoff(conversation({ continueWith: async () => 'Sure, I will go on.' }), NO_LIMITS, never)).rejects.toThrow(/did not write/)
   })
 
   it('gives up after its time limit, as a failure and not a cancellation', async () => {
     const slow = conversation({ continueWith: (_instruction, _maxTokens, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason as Error) }) }) })
-    await expect(writeHandoff(slow, 0.02, never)).rejects.toThrow(/longer than/)
+    await expect(writeHandoff(slow, { ...NO_LIMITS, timeoutSeconds: 0.02 }, never)).rejects.toThrow(/longer than/)
   })
 })
 

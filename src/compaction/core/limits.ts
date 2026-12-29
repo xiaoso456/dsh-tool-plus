@@ -17,10 +17,32 @@ const LEAD_FRACTION = 0.125
 const LEAD_MIN_TOKENS = 8_192
 const LEAD_MAX_TOKENS = 32_000
 
-/** The most a handoff document or a summary may get. */
-export const MAX_SUMMARY_TOKENS = DEFAULT_RESERVE_TOKENS
-export const HISTORY_SUMMARY_TOKENS = Math.min(Math.floor(0.8 * DEFAULT_RESERVE_TOKENS), MAX_SUMMARY_TOKENS)
-export const TURN_PREFIX_SUMMARY_TOKENS = Math.min(Math.floor(0.5 * DEFAULT_RESERVE_TOKENS), MAX_SUMMARY_TOKENS)
+/** What upstream lets a summary take. Here it is only the room a request leaves for one, see {@link answerSize}. */
+export const HISTORY_SUMMARY_TOKENS = Math.floor(0.8 * DEFAULT_RESERVE_TOKENS)
+export const TURN_PREFIX_SUMMARY_TOKENS = Math.floor(0.5 * DEFAULT_RESERVE_TOKENS)
+
+export interface AnswerSize {
+  /** The most the model may write, its reasoning included; undefined leaves it to the provider. */
+  readonly maxTokens: number | undefined
+  /** What to keep free for it when the input is planned. */
+  readonly roomTokens: number
+}
+
+/**
+ * How long an answer may get, and how much of the window to plan for it.
+ *
+ * Upstream uses one number for both. A model does not know its limit and does
+ * not write less because of it: a small one only cuts off what would have been
+ * a good summary, and that fails the compaction. So without a configured limit
+ * the model's own counts, while the plan stays at what a summary usually takes:
+ * planning for the model's own limit would split conversations that fit.
+ * @param configured - the user's limit; 0 for none.
+ */
+export function answerSize(configured: number, maxOutputTokens: number | undefined, usualTokens: number): AnswerSize {
+  if (configured <= 0) return { maxTokens: maxOutputTokens, roomTokens: Math.min(usualTokens, maxOutputTokens ?? Infinity) }
+  const maxTokens = Math.min(configured, maxOutputTokens ?? Infinity)
+  return { maxTokens, roomTokens: maxTokens }
+}
 
 export interface LimitOptions {
   readonly contextWindow: number
