@@ -35,7 +35,7 @@ export const INIT_TEMP_DIR_ENV = 'TOOL_PLUS_TMP'
  *
  * Deliberately platform-neutral: the Windows-only parts are driven by
  * {@link INIT_PATH_PREFIX_ENV} and {@link INIT_TEMP_DIR_ENV}, which only a
- * Windows host sets. Why `cd` and `cmd` need help: `docs/reference/windows-paths.md` §4, §6.
+ * Windows host sets. Why `cd`, `cmd` and `curl` need help: `docs/reference/windows-paths.md` §4, §6.
  *
  * `function name {`, not `name() {`: with an alias of that name the latter does
  * not parse. The locals are prefixed because one that shadows an exported
@@ -44,7 +44,7 @@ export const INIT_TEMP_DIR_ENV = 'TOOL_PLUS_TMP'
 export const DEFAULT_INIT_SCRIPT = [
   '# Tool Plus · bash 初始化：每次建 shell 时执行（rc 之后、命令之前），出错不中断。',
   '# 日志与编辑入口：设置 → Tool Plus → Bash；保存后生成本文件的个人副本，删掉即回到内置默认。',
-  '# 不需要哪一段，直接删掉即可；【1】到【3】只在 Windows 上生效，其它平台自动跳过。',
+  '# 不需要哪一段，直接删掉即可；【1】到【4】只在 Windows 上生效，其它平台自动跳过。',
   '',
   '# 【1】优先用真正的 Git Bash',
   '# 不处理的话，命令里写 bash 会先找到 System32 里的 WSL 启动器。',
@@ -85,9 +85,24 @@ export const DEFAULT_INIT_SCRIPT = [
   '  declare -F cmd >/dev/null || function cmd { __tool_plus_switch_args "$@"; command cmd "${__tool_plus_args[@]}"; }',
   '  declare -F taskkill >/dev/null || function taskkill { __tool_plus_switch_args "$@"; command taskkill "${__tool_plus_args[@]}"; }',
   '  declare -F tasklist >/dev/null || function tasklist { __tool_plus_switch_args "$@"; command tasklist "${__tool_plus_args[@]}"; }',
+  '',
+  '  # 【4】让 curl -o /dev/null 能用',
+  '  # curl 是 Windows 程序，不认识 /dev/null：请求成功也返回 23，&& 后面的命令不再执行；',
+  '  # 当前盘上有 dev 目录时还会写出一个真文件。这里换成 Windows 的 NUL。',
+  '  function __tool_plus_null_args {',
+  '    local __tool_plus_arg',
+  '    __tool_plus_args=()',
+  '    for __tool_plus_arg in "$@"; do',
+  '      case $__tool_plus_arg in',
+  '        /dev/null | -*o/dev/null) __tool_plus_arg="${__tool_plus_arg%/dev/null}NUL" ;;',
+  '      esac',
+  '      __tool_plus_args+=("$__tool_plus_arg")',
+  '    done',
+  '  }',
+  '  declare -F curl >/dev/null || function curl { __tool_plus_null_args "$@"; command curl "${__tool_plus_args[@]}"; }',
   'fi',
   '',
-  '# 【4】让别名可以使用',
+  '# 【5】让别名可以使用',
   '# 不处理的话，alias ll="ls -l" 只会存下来，执行 ll 仍然报找不到命令。',
   'shopt -s expand_aliases',
   '',

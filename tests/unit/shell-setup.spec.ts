@@ -200,6 +200,17 @@ describe('the built-in init script', () => {
     expect((await run(command)).output.trim()).toBe(output)
   })
 
+  it.skipIf(!windows).each([
+    ['curl -s -o /dev/null -w "%{filename_effective}" "$url" && echo " ok"', 'NUL ok'],
+    ['curl -so/dev/null -w "%{filename_effective}" "$url" && echo " ok"', 'NUL ok'],
+    ['set -eu; curl -s --output /dev/null "$url"; echo $?', '0'],
+    ['curl -s -o /dev/null "$url-missing" 2>/dev/null; echo $?', '37'],
+    ['curl -s "$url" | cat', '/dev/null'],
+  ])('lets curl throw its output away: %s', async (command, output) => {
+    const file = path.join(tempDir({ page: '/dev/null' }), 'page').replace(/\\/g, '/')
+    expect((await run(`url="file:///${file}"; ${command}`)).output.trim()).toBe(output)
+  })
+
   it("the user's own function wins, defined before or after it", async () => {
     const mine = 'cmd() { echo mine; }; cd() { echo "mine $1"; }'
     for (const script of [`${mine}\n${DEFAULT_INIT_SCRIPT}`, `${DEFAULT_INIT_SCRIPT}\n${mine}`]) {
@@ -235,7 +246,7 @@ describe('the built-in init script', () => {
 
   it('leaves the shell alone where the host passes nothing, as off Windows', async () => {
     const script = path.join(tempDir({ 'init.sh': DEFAULT_INIT_SCRIPT }), 'init.sh')
-    const result = await runWith(`source ${quoteShellArg(script.replace(/\\/g, '/'))} && declare -F cd pushd cmd taskkill tasklist; echo ok`, { snapshotEnabled: false })
+    const result = await runWith(`source ${quoteShellArg(script.replace(/\\/g, '/'))} && declare -F cd pushd cmd taskkill tasklist curl; echo ok`, { snapshotEnabled: false })
     expect(result).toMatchObject({ exitCode: 0, output: 'ok\n' })
   })
 })
