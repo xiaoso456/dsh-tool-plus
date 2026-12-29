@@ -15,7 +15,7 @@ import * as path from 'node:path'
 
 import { resolveWindowsTempDir } from '../shared/windows-tmp-path.ts'
 import { quoteShellArg } from './shell-quote.ts'
-import { resolveGitBashDirs } from './windows-shell.ts'
+import { type GitBashDirs, resolveGitBashDirs } from './windows-shell.ts'
 
 /** Env var that carries the platform-specific PATH prefix into the shell. */
 export const INIT_PATH_PREFIX_ENV = 'TOOL_PLUS_PATH_PREFIX'
@@ -27,6 +27,9 @@ const INIT_FILE = 'bash-init.sh'
 /** Env var that carries the Windows temp directory into the shell; absent elsewhere. */
 export const INIT_TEMP_DIR_ENV = 'TOOL_PLUS_TMP'
 
+/** Env var that carries the path of Git's own program into the shell; absent where there is none to name. */
+export const INIT_GIT_ENV = 'TOOL_PLUS_GIT'
+
 /**
  * Built-in default script, shown by the settings dialog and sourced whenever no
  * user copy exists. It holds what this plugin does to a shell and has no switch
@@ -34,8 +37,11 @@ export const INIT_TEMP_DIR_ENV = 'TOOL_PLUS_TMP'
  * written for them.
  *
  * Deliberately platform-neutral: the Windows-only parts are driven by
- * {@link INIT_PATH_PREFIX_ENV} and {@link INIT_TEMP_DIR_ENV}, which only a
+ * {@link INIT_PATH_PREFIX_ENV}, {@link INIT_TEMP_DIR_ENV} and {@link INIT_GIT_ENV}, which only a
  * Windows host sets. Why `cd`, `cmd` and `curl` need help: `docs/reference/windows-paths.md` §4, §6.
+ *
+ * Git's own program completes `PATH` for ssh and its hooks only while `MSYSTEM` is unset, so with
+ * one inherited (DSH started from Git Bash) `git` stays with the launcher.
  *
  * `function name {`, not `name() {`: with an alias of that name the latter does
  * not parse. The locals are prefixed because one that shadows an exported
@@ -44,7 +50,7 @@ export const INIT_TEMP_DIR_ENV = 'TOOL_PLUS_TMP'
 export const DEFAULT_INIT_SCRIPT = [
   '# Tool Plus · bash 初始化：每次建 shell 时执行（rc 之后、命令之前），出错不中断。',
   '# 日志与编辑入口：设置 → Tool Plus → Bash；保存后生成本文件的个人副本，删掉即回到内置默认。',
-  '# 不需要哪一段，直接删掉即可；【1】到【4】只在 Windows 上生效，其它平台自动跳过。',
+  '# 不需要哪一段，直接删掉即可；【1】到【5】只在 Windows 上生效，其它平台自动跳过。',
   '',
   '# 【1】优先用真正的 Git Bash',
   '# 不处理的话，命令里写 bash 会先找到 System32 里的 WSL 启动器。',
@@ -102,7 +108,15 @@ export const DEFAULT_INIT_SCRIPT = [
   '  declare -F curl >/dev/null || function curl { __tool_plus_null_args "$@"; command curl "${__tool_plus_args[@]}"; }',
   'fi',
   '',
-  '# 【5】让别名可以使用',
+  'if [ -n "${TOOL_PLUS_GIT:-}" ]; then',
+  '  # 【5】让 git 启动快一点',
+  '  # PATH 里的 git.exe 只负责转发，每次要多开一个进程。这里直接启动真正的 git；找不到时照旧。',
+  '  declare -F git >/dev/null || function git {',
+  '    if [[ -z ${MSYSTEM:-} && -x ${TOOL_PLUS_GIT:-} ]]; then "$TOOL_PLUS_GIT" "$@"; else command git "$@"; fi',
+  '  }',
+  'fi',
+  '',
+  '# 【6】让别名可以使用',
   '# 不处理的话，alias ll="ls -l" 只会存下来，执行 ll 仍然报找不到命令。',
   'shopt -s expand_aliases',
   '',
@@ -162,23 +176,34 @@ export function readInitScript(
   }
 }
 
-/** Last resolved prefix; see {@link computePathPrefix}. */
-let cachedPathPrefix: {
+/** Last resolved install; see {@link gitInstall}. */
+let cachedGitInstall: {
   env: NodeJS.ProcessEnv
-  platform: NodeJS.Platform
   whereGit: (() => string | undefined) | undefined
-  value: string
+  value: GitBashDirs | undefined
 } | undefined
+
+/**
+ * The machine's Git Bash install.
+ *
+ * `where git` costs ~100ms on Windows and `executeBash` asks for this on every
+ * command, so remember the last lookup. The key is argument identity: a caller
+ * passing a fresh `env` (tests) still gets a fresh probe.
+ */
+function gitInstall(env: NodeJS.ProcessEnv, whereGit?: () => string | undefined): GitBashDirs | undefined {
+  if (cachedGitInstall?.env !== env || cachedGitInstall.whereGit !== whereGit) {
+    cachedGitInstall = { env, whereGit, value: resolveGitBashDirs(env, whereGit) }
+  }
+  return cachedGitInstall.value
+}
+
+const forwardSlashes = (file: string): string => file.replace(/\\/g, '/')
 
 /**
  * Platform-specific PATH prefix, ending with the platform separator.
  *
  * Windows only: the real Git Bash directories (issue #5). POSIX returns an
  * empty string, which makes the default script's guard a no-op.
- *
- * `where git` costs ~100ms on Windows and `executeBash` asks for this prefix
- * on every command, so remember the last lookup. The key is argument
- * identity: a caller passing a fresh `env` (tests) still gets a fresh probe.
  */
 export function computePathPrefix(
   env: NodeJS.ProcessEnv = process.env,
@@ -186,23 +211,9 @@ export function computePathPrefix(
   whereGit?: () => string | undefined,
 ): string {
   if (platform !== 'win32') return ''
-  if (
-    cachedPathPrefix !== undefined
-    && cachedPathPrefix.env === env
-    && cachedPathPrefix.platform === platform
-    && cachedPathPrefix.whereGit === whereGit
-  ) {
-    return cachedPathPrefix.value
-  }
-  const dirs = resolveGitBashDirs(env, whereGit)
-  const value = dirs
-    ? [dirs.bin, dirs.usrBin]
-        .filter((dir): dir is string => Boolean(dir))
-        .map((dir) => dir.replace(/\\/g, '/'))
-        .join(';') + ';'
-    : ''
-  cachedPathPrefix = { env, platform, whereGit, value }
-  return value
+  const dirs = gitInstall(env, whereGit)
+  if (!dirs) return ''
+  return [dirs.bin, dirs.usrBin].filter(dir => dir !== undefined).map(dir => `${forwardSlashes(dir)};`).join('')
 }
 
 /** What the script printed to stderr the last time a shell ran it; the settings row shows it. One file per script. */
@@ -271,9 +282,11 @@ export interface InitScriptSetup {
 export function initScriptEnv(): Record<string, string> {
   if (process.platform !== 'win32') return {}
   const prefix = computePathPrefix()
+  const git = gitInstall(process.env)?.git
   return {
     ...(prefix.length > 0 ? { [INIT_PATH_PREFIX_ENV]: prefix } : {}),
-    [INIT_TEMP_DIR_ENV]: resolveWindowsTempDir().replace(/\\/g, '/').replace(/\/+$/, ''),
+    ...(git !== undefined ? { [INIT_GIT_ENV]: forwardSlashes(git) } : {}),
+    [INIT_TEMP_DIR_ENV]: forwardSlashes(resolveWindowsTempDir()).replace(/\/+$/, ''),
   }
 }
 

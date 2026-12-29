@@ -55,6 +55,11 @@ describe('the host bash on Windows', () => {
     }
   })
 
+  it.each(['mingw64', 'ucrt64', 'clangarm64', 'mingw32'])("finds git's own program under %s", (dir) => {
+    const root = tempDir({ ...git, 'bin/git.exe': '', [`${dir}/bin/git.exe`]: '' })
+    expect(resolveGitBashDirs({ GIT_INSTALL_ROOT: root })?.git).toBe(path.join(root, dir, 'bin', 'git.exe'))
+  })
+
   it('its directories become the PATH prefix; `where git` is asked once', () => {
     const root = tempDir(git)
     const env = {}
@@ -211,10 +216,40 @@ describe('the built-in init script', () => {
     expect((await run(`url="file:///${file}"; ${command}`)).output.trim()).toBe(output)
   })
 
+  describe.skipIf(!windows)('git', () => {
+    // A Git Bash that started the tests leaves MSYSTEM behind, which keeps the launcher.
+    const git = async (command: string) => (await run(`unset MSYSTEM; ${command}`)).output.trim()
+
+    it('starts one process, not two', async () => {
+      const parents = "GIT_TRACE2_EVENT=1 git version 2>&1 >/dev/null | grep -o '\"ancestry\":.*'"
+      expect(await git(parents)).toMatch(/^"ancestry":\["(?!git\.exe)/)
+      expect(await git(`unset -f git; ${parents}`)).toMatch(/^"ancestry":\["git\.exe"/)
+    })
+
+    it.each([
+      ['git config --get spec.no; echo $?', '1'],
+      ['git -c spec.a="x  y" config spec.a', 'x  y'],
+      ['printf hi | git hash-object --stdin | cut -c1-8', '32f95c0d'],
+      [`git -c alias.e='!test -n "$MSYSTEM" && command -v ssh >/dev/null && echo ssh' e`, 'ssh'],
+      ['set -eu; GIT_AUTHOR_NAME=me GIT_AUTHOR_EMAIL=a@b git var GIT_AUTHOR_IDENT | cut -d" " -f1,2', 'me <a@b>'],
+    ])('works as the launcher does: %s', async (command, output) => {
+      expect(await git(command)).toBe(output)
+      expect(await git(`unset -f git; ${command}`)).toBe(output)
+    })
+
+    it.each([
+      ['is gone after an update', 'TOOL_PLUS_GIT=C:/none/git.exe'],
+      ['was never found', 'unset TOOL_PLUS_GIT'],
+      ['would not complete PATH', 'export MSYSTEM=MINGW64'],
+    ])('still runs where its own program %s', async (_label, setup) => {
+      expect(await git(`set -eu; ${setup}; git --version`)).toMatch(/^git version /)
+    })
+  })
+
   it("the user's own function wins, defined before or after it", async () => {
-    const mine = 'cmd() { echo mine; }; cd() { echo "mine $1"; }'
+    const mine = 'cmd() { echo mine; }; cd() { echo "mine $1"; }; git() { echo my git; }'
     for (const script of [`${mine}\n${DEFAULT_INIT_SCRIPT}`, `${DEFAULT_INIT_SCRIPT}\n${mine}`]) {
-      expect((await run('cmd //c echo hi; cd /tmp/x', script)).output).toBe('mine\nmine /tmp/x\n')
+      expect((await run('cmd //c echo hi; cd /tmp/x; git', script)).output).toBe('mine\nmine /tmp/x\nmy git\n')
     }
   })
 
@@ -246,7 +281,7 @@ describe('the built-in init script', () => {
 
   it('leaves the shell alone where the host passes nothing, as off Windows', async () => {
     const script = path.join(tempDir({ 'init.sh': DEFAULT_INIT_SCRIPT }), 'init.sh')
-    const result = await runWith(`source ${quoteShellArg(script.replace(/\\/g, '/'))} && declare -F cd pushd cmd taskkill tasklist curl; echo ok`, { snapshotEnabled: false })
+    const result = await runWith(`source ${quoteShellArg(script.replace(/\\/g, '/'))} && declare -F cd pushd cmd taskkill tasklist curl git; echo ok`, { snapshotEnabled: false })
     expect(result).toMatchObject({ exitCode: 0, output: 'ok\n' })
   })
 })
