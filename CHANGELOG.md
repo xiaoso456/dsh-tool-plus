@@ -5,7 +5,14 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.4.4] - 2026-12-29
+
+### 升级须知
+
+- **升级后重启一次 DSH**。
+- **要让模型建定时任务或装插件的**，到 设置 → Tool Plus → 全局 →「官方工具」里打开，两个 Tool Plus 预设现在默认不带。
+- **改过「会话初始化脚本」的**，把默认脚本里的【4】【5】抄过去，才有 `curl` 的修复和 `git` 的加速。
+- **脚本里用到自带命令的**，核对这几处用法：`tree -v`、`tree -A`、`tree -S`、`hexdump -X`、`rev -`、`uuidgen -n`、`envsubst -v`，以及 `zip -P`、`-e` 的加密方式。系统里已有这些命令的不受影响。
 
 ### Added
 
@@ -34,6 +41,8 @@
 - **自带的命令遇到不是 UTF-8 的参数时不再崩溃**（Linux、macOS）。
 - **目录里有失效的链接时，`zip -r` 跳过它继续打包**，以前整个失败。
 - **`bc -l` 的函数以前只有约 15 位是对的**，现在任意 `scale` 下都准确；`-2^2`、非十进制小数的位数、语法错误后的处理也改为与 Linux 相同。
+
+[对比 0.4.3](https://github.com/xiaoso456/dsh-tool-plus/compare/tool-plus-v0.4.3...tool-plus-v0.4.4)
 
 ## [0.4.3] - 2026-12-28
 

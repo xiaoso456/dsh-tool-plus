@@ -341,11 +341,11 @@ describe('the bundled commands', () => {
     })
 
     it.runIf(windows)('replace the `tree` of Windows, but not another one or a function', async () => {
-      expect(await run('tree --version')).toMatch(/^tree 1\./)
+      expect(await run('tree --version')).toMatch(/^tree \(dsh-cmds /)
       expect(await run('tree', 'tree() { echo function; }')).toBe('function')
       const mine = tempDir({ 'tree.cmd': '@echo mine\r\n' })
       expect(await run('tree', `export PATH="${slashed(mine)};$PATH"`)).toBe('mine')
-      expect(await run("tree --version", "alias tree='tree -a'; shopt -s expand_aliases")).toMatch(/^tree 1\./)
+      expect(await run("tree --version", "alias tree='tree -a'; shopt -s expand_aliases")).toMatch(/^tree \(dsh-cmds /)
     })
 
     it('are listed as ours, unless the system has the command', async () => {
@@ -369,7 +369,7 @@ describe('the bundled commands', () => {
   it.skipIf(resolveDshCmdsBinary() === undefined)('work, each of them', async () => {
     const cwd = tempDir({ 'hello.txt': 'hello\n' })
     const checks = {
-      'tree --version | head -n 1': /^tree 1\./,
+      'tree --version | head -n 1': /^tree \(dsh-cmds /,
       'echo "6 * 7" | bc': /^42$/,
       'printf "abc\\n" | rev': /^cba$/,
       'printf "AB" | hd | head -n 1': /41 42/,
@@ -378,7 +378,8 @@ describe('the bundled commands', () => {
       'printf "gz\\n" | gzip -c | zcat': /^gz$/,
       'printf "zst\\n" | zstd -q | zstdcat': /^zst$/,
       'printf "xz\\n" | xz -q | xzcat': /^xz$/,
-      'zip -q out.zip hello.txt && echo zipped': /^zipped$/,
+      'zip -q out.zip hello.txt && unzip -p out.zip': /^hello$/,
+      'printf "AB" | xxd -p': /^4142$/,
       'free -h | grep -m1 Mem:': /^Mem:/,
     }
     // Ours first for once: the machine may have some of its own.
