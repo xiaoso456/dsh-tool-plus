@@ -65,9 +65,12 @@ import { TextRow } from './TextRow.tsx'
 import { rmSafeStatusText } from './rm-safe-status-text.ts'
 import { NativeStatusPanel } from './NativeStatusPanel.tsx'
 import { useNativeStatus, type NativeStatus } from './use-native-status.ts'
+import { OfficialToolsGroup } from './OfficialToolsGroup.tsx'
 import { PresetPanel } from './PresetPanel.tsx'
 import { presetFailureText } from './preset-panel.ts'
+import { useOfficialTools } from './use-official-tools.ts'
 import { usePresets, type PresetsForm } from './use-presets.ts'
+import type { OfficialToolsValue } from '../rpc/official-tools.ts'
 import { BashInitRow } from './BashInitRow.tsx'
 import { CommandPanel } from './CommandPanel.tsx'
 import type { BashPlusLocaleKey } from './locales.ts'
@@ -291,6 +294,8 @@ function FieldRow(props: {
     case 'number': return <NumberRow {...shared} control={control} />
     case 'boolean': return <ToggleRow {...shared} control={control} onToggle={form.edit} />
     case 'order': return <OrderRow {...shared} control={control} />
+    // A whole card, see `OfficialToolsGroup`.
+    case 'tools': return null
     case 'model': return <ModelRow {...shared} control={control} open={openSelect === control.field} onOpenChange={onOpenChange} />
     // The one text there is: the prompt for command descriptions.
     case 'text': {
@@ -325,7 +330,8 @@ function FieldRow(props: {
  * A field whose visibility condition is unmet stays mounted but collapsed, so
  * showing or hiding it eases the card to its new height. `action` fields
  * render their own button row (host RPC via the caller's `run`). The 全局 tab
- * appends the presets after the field groups.
+ * appends the presets after the field groups, with the switches for the
+ * official tools in them right below our own.
  */
 function ToolTabPanel(props: {
   tab: ToolPlusTab
@@ -335,6 +341,7 @@ function ToolTabPanel(props: {
   form: ToolForm
   language: InterfaceLanguage
   presets: PresetsForm
+  officialTools: readonly OfficialToolsValue[] | undefined
   nativeStatus: NativeStatus
   writable: boolean
   openSelect: string | null
@@ -346,7 +353,7 @@ function ToolTabPanel(props: {
   onOpenCommands: () => void
   onNotice: (text: string, ok: boolean) => void
 }): ReactNode {
-  const { tab, tabsId, t, form, language, presets, nativeStatus, writable, openSelect, onOpenChange, actionState, actionResults, runAction, bashSubtab, onOpenCommands, onNotice } = props
+  const { tab, tabsId, t, form, language, presets, officialTools, nativeStatus, writable, openSelect, onOpenChange, actionState, actionResults, runAction, bashSubtab, onOpenCommands, onNotice } = props
   // Controls stay put but stop accepting input while a save is in flight: an
   // edit made mid-save would otherwise race the write it is not part of.
   const disabled = !writable || form.shell.saving || presets.busy
@@ -365,7 +372,8 @@ function ToolTabPanel(props: {
   // Every field this sub-page owns — hidden conditional ones included, because
   // they render collapsed rather than disappear.
   const candidates = TOOL_PLUS_FIELDS.filter(
-    field => owned.has(field.name)
+    // The switches for the official tools have a card of their own, with rows the host names.
+    field => owned.has(field.name) && field.kind !== 'tools'
       && (tab.id !== 'bash' || bashSubtabOf(field) === bashSubtab),
   )
 
@@ -389,6 +397,7 @@ function ToolTabPanel(props: {
     return last
   }
 
+  const officialToolsControl = form.controls.get('officialToolsOff')
   const content = (
     <>
       {tab.id === 'compaction' && controlValue(form, 'compactionEnabled') === true ? <CompactionPresetNote t={t} presets={presets.list?.presets ?? []} /> : null}
@@ -457,7 +466,9 @@ function ToolTabPanel(props: {
       })}
       {tab.id === 'web' ? <NativeStatusPanel t={t} status={nativeStatus} onNotice={onNotice} /> : null}
       {/* 预设没有设置键，不在字段表里；它的开关由页面级的 usePresets 暂存，和表单一起保存。 */}
-      {tab.id === 'web' ? <PresetPanel t={t} form={presets} disabled={disabled} onNotice={onNotice} /> : null}
+      {tab.id === 'web' ? <PresetPanel t={t} form={presets} disabled={disabled} onNotice={onNotice}>
+        {officialToolsControl?.kind === 'tools' ? <OfficialToolsGroup t={t} list={officialTools} control={officialToolsControl} disabled={disabled} onEdit={form.edit} /> : null}
+      </PresetPanel> : null}
     </>
   )
 
@@ -555,6 +566,7 @@ function ToolPanel(props: {
   form: ToolForm
   language: InterfaceLanguage
   presets: PresetsForm
+  officialTools: readonly OfficialToolsValue[] | undefined
   nativeStatus: NativeStatus
   writable: boolean
   openSelect: string | null
@@ -606,6 +618,7 @@ function ToolPlusSettings(props: Pick<SharedProps, 't' | 'form' | 'language'> & 
   const { t, form: configForm, language, layout } = props
   const form = useToolForm(configForm, ALL_FIELDS, DRAFT_KEY)
   const presets = usePresets(PRESET_DRAFT_KEY)
+  const officialTools = useOfficialTools()
   const nativeStatus = useNativeStatus()
   const sectionRef = useRef<HTMLDivElement | null>(null)
   const tabsId = useRef(`tps-${Math.random().toString(36).slice(2, 8)}`)
@@ -857,6 +870,7 @@ function ToolPlusSettings(props: Pick<SharedProps, 't' | 'form' | 'language'> & 
             form={form}
             language={language()}
             presets={presets}
+            officialTools={officialTools}
             nativeStatus={nativeStatus}
             writable={writable}
             openSelect={openSelect}

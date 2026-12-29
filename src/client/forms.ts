@@ -120,6 +120,7 @@ function controlOf(field: ToolPlusField, snap: Snapshot, staged: Staged): FieldC
     case 'model': return { ...common, kind: field.kind, value: String(value), options: field.options ?? [] }
     case 'text': return { ...common, kind: 'text', value: String(value) }
     case 'order': return { ...common, kind: 'order', value: value as readonly string[], options: field.options ?? [], comparison: field.comparison }
+    case 'tools': return { ...common, kind: 'tools', value: value as readonly string[], standard: base as readonly string[] }
     // Not part of the staged form: the section renders its own button row.
     case 'action': return undefined
   }

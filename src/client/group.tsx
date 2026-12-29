@@ -6,6 +6,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { HINT_TEXT } from './controls.tsx'
 import { prefersReducedMotion, useStylesheet } from './dom.ts'
 import { readSession, writeSession } from './session-store.ts'
 
@@ -21,6 +22,7 @@ const GROUP_CSS = `
 .tps-groupChevron{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .2s cubic-bezier(.22,1,.36,1)}
 .tps-groupToggle[aria-expanded="false"] .tps-groupChevron{transform:rotate(-90deg)}
 .tps-groupNote{margin-left:8px;font-size:12px;font-weight:400;color:var(--dsw-alias-label-secondary)}
+.tps-groupHint{margin:0;padding:8px 0;font-size:12px;line-height:18px;color:${HINT_TEXT};border-bottom:1px solid var(--dsw-alias-border-l1)}
 .tps-card{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-settings-card-fill);padding:0 14px}
 @media (prefers-reduced-motion: reduce){.tps-groupChevron{transition:none}}
 `
@@ -78,11 +80,13 @@ export function SettingsGroup(props: {
   attention?: boolean
   /** Stands beside the heading while the group is shut. */
   note?: string
+  /** What goes for every row, at the top of the card. */
+  hint?: string
   /** Something to do for the whole group, at the far end of the heading. */
   action?: { label: string; onClick: () => void }
   children: ReactNode
 }): ReactNode {
-  const { id, title, startsFolded = false, attention = false, note, action, children } = props
+  const { id, title, startsFolded = false, attention = false, note, hint, action, children } = props
   useStylesheet('tool-plus-group', GROUP_CSS)
   const [open, setOpen] = useState(() => {
     const chosen = chosenFolds()[id]
@@ -106,7 +110,10 @@ export function SettingsGroup(props: {
         {action === undefined ? null : <button type="button" className="tp-reset" onClick={action.onClick}>{action.label}</button>}
       </div>
       <Reveal open={open}>
-        <div className="tps-card">{children}</div>
+        <div className="tps-card">
+          {hint === undefined ? null : <p className="tps-groupHint">{hint}</p>}
+          {children}
+        </div>
       </Reveal>
     </section>
   )

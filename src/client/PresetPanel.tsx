@@ -2,10 +2,11 @@
  * The preset groups of the 「全局」 tab.
  *
  * 「预设」 lists the two this plugin ships: one status each, and at most one
- * button when there is something to do. The second group lists every other
- * preset that uses official tools, with a switch that puts ours in their place;
- * the switches are saved with the rest of the page. It is folded, because most
- * people never need it, and opens by itself when one of them needs attention.
+ * button when there is something to do. The settings that go with them follow.
+ * The last group lists every other preset that uses official tools, with a
+ * switch that puts ours in their place; the switches are saved with the rest of
+ * the page. It is folded, because most people never need it, and opens by
+ * itself when one of them needs attention.
  * @module @xiaoso/dsh-tool-plus/client
  */
 
@@ -36,7 +37,6 @@ const CSS = `
 .tpp-side{flex:0 1 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 12px;margin-left:auto}
 .tpp-side .tp-reset{font-size:12px}
 .tpp-note{margin:0;padding:8px 0;font-size:12px;line-height:18px;color:${HINT_TEXT}}
-.tpp-note+.tp-row{border-top:1px solid var(--dsw-alias-border-l1)}
 .tpp-dialog.tpp-dialog{width:min(820px,92vw);max-width:min(820px,92vw)}
 .tpp-dialogBody{max-height:min(62vh,560px);overflow:auto}
 .tpp-diff{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;line-height:18px}
@@ -145,8 +145,10 @@ export function PresetPanel(props: {
   /** The page is being saved. */
   disabled: boolean
   onNotice: (text: string, ok: boolean) => void
+  /** The settings that only our own presets follow. */
+  children?: ReactNode
 }): ReactNode {
-  const { t, form, onNotice } = props
+  const { t, form, onNotice, children } = props
   const [shown, setShown] = useState<PresetStatusValue | null>(null)
   useStylesheet('tool-plus-preset-panel', CSS)
 
@@ -154,7 +156,12 @@ export function PresetPanel(props: {
 
   if (list === undefined || !list.writable) {
     const reason = list !== undefined ? 'presetNoProfile' : form.loading ? 'presetLoading' : 'presetUnavailable'
-    return <SettingsGroup id="presets" title={t('groupPresets')}><p className="tpp-note" role="status">{t(reason)}</p></SettingsGroup>
+    return (
+      <>
+        <SettingsGroup id="presets" title={t('groupPresets')}><p className="tpp-note" role="status">{t(reason)}</p></SettingsGroup>
+        {children}
+      </>
+    )
   }
 
   const row = (preset: PresetStatusValue): ReactNode => (
@@ -167,15 +174,16 @@ export function PresetPanel(props: {
   return (
     <>
       <SettingsGroup id="presets" title={t('groupPresets')} attention={needAttention(own)}>{own.map(row)}</SettingsGroup>
+      {children}
       {others.length === 0 ? null : (
         <SettingsGroup
           id="otherPresets"
           title={t('groupOtherPresets')}
           startsFolded
           attention={needAttention(others)}
+          hint={t('groupOtherPresetsHint')}
           note={on === 0 ? undefined : t('presetsOn').replace('{count}', String(on))}
         >
-          <p className="tpp-note">{t('groupOtherPresetsHint')}</p>
           {others.map(row)}
         </SettingsGroup>
       )}
