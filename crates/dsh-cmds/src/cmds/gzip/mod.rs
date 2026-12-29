@@ -42,7 +42,7 @@ pub fn run(name: &str, args: &[String]) -> i32 {
 	let request = match options::parse(name, host.var("GZIP"), args) {
 		Ok(request) => request,
 		Err(message) => {
-			host.error(&message, FAILED);
+			host.error(&message);
 			if !message.contains("suffix '") && !message.starts_with("suffix ") {
 				let _ = writeln!(host.stderr, "Try `gzip --help' for more information.");
 			}
@@ -58,7 +58,7 @@ pub fn run(name: &str, args: &[String]) -> i32 {
 	match host.stdout.write_all(text.as_bytes()).and_then(|()| host.stdout.flush()) {
 		Ok(()) => 0,
 		Err(error) => {
-			host.error(format!("stdout: {}", strerror(&error)), FAILED);
+			host.error(format!("stdout: {}", strerror(&error)));
 			FAILED
 		},
 	}

@@ -7,7 +7,6 @@ use std::{
 	io::{self, Read, Seek, SeekFrom},
 };
 
-use super::FAILED;
 use crate::host::{Host, strerror};
 
 pub struct Input<'a> {
@@ -80,7 +79,7 @@ impl<'a> Input<'a> {
 				Err(error) => {
 					let message = format!("{}: {}", open.name, strerror(&error));
 					self.current = None;
-					self.host.error(message, FAILED);
+					self.host.error(message);
 				},
 			}
 		}
@@ -95,7 +94,7 @@ impl<'a> Input<'a> {
 				match self.open(&name) {
 					Ok(file) => Open { name, file: Some(file) },
 					Err(error) => {
-						self.host.error(format!("{name}: {}", strerror(&error)), FAILED);
+						self.host.error(format!("{name}: {}", strerror(&error)));
 						// To Linux a directory can be opened, it only cannot be read.
 						let directory = error.kind() == io::ErrorKind::IsADirectory;
 						self.opened |= directory;

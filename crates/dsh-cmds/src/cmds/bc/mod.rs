@@ -46,7 +46,7 @@ pub fn run(name: &str, args: &[String]) -> i32 {
 		Ok(Request::Help) => HELP,
 		Ok(Request::Version) => VERSION,
 		Err(message) => {
-			host.error(message, FAILED);
+			host.error(message);
 			let _ = host.stderr.write_all(HELP.as_bytes());
 			return FAILED;
 		},
@@ -58,7 +58,7 @@ pub fn run(name: &str, args: &[String]) -> i32 {
 }
 
 fn fail(host: &mut Host, error: &io::Error) -> i32 {
-	host.error(format!("stdout: {}", strerror(error)), FAILED);
+	host.error(format!("stdout: {}", strerror(error)));
 	FAILED
 }
 

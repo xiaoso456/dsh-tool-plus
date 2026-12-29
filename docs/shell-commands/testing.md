@@ -40,6 +40,13 @@ Windows 上要在 `crates/dsh-cmds` 里运行 cargo：那里的 `.cargo/config.t
 - `tests/hexdump.rs` 的预期结果取自 util-linux 2.42.4。加用例时像下面的 zip 那样先对着它跑，再加 `--skip unlike`。发行版带的可能旧一些，要自己编译：`./configure --disable-all-programs --enable-hexdump && make hexdump test_sysinfo`。
 - 官方测试：在编译好的 util-linux 目录里，把 `hexdump` 换成改名为 `hexdump` 的 `dsh-cmds`，再运行 `tests/run.sh --force hexdump`，应当全部通过。
 
+## rev、uuidgen、free、envsubst
+
+- `tests/` 里同名文件的预期结果取自 util-linux 2.42.4、procps-ng 4.0.8、gettext 0.23.2。加用例时像下面的 zip 那样先对着原版跑，再加 `--skip unlike`；`rev` 要设 `LC_ALL=C.UTF-8`。
+- `free` 的排版用固定的数字测，在 `src/cmds/free/tests.rs`。要在 Linux 上与原版对比，用 `unshare -m` 把准备好的文件挂到 `/proc/meminfo`，两边看到的数就一样。
+- util-linux 的测试：`make rev uuidgen test_uuid_parser`，把 `rev`、`uuidgen` 换成改名的 `dsh-cmds`，运行 `tests/run.sh --force rev uuidgen`。
+- procps 的测试：把编译好的 `src/free` 换成改名的 `dsh-cmds`，在 `testsuite/` 里运行 `runtest --tool free free.exp`，要装 `dejagnu`。
+
 ## tree
 
 - `tests/tree.rs` 的预期结果取自 tree 2.3.2。加用例时像下面的 zip 那样先对着它跑，脚本里的程序换成 `tree`，再加 `--skip unlike`：名字以 `unlike` 开头的是有意不同的地方。发行版带的可能旧一些，要自己编译 2.3.2。

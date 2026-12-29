@@ -14,6 +14,7 @@
 - **自带的 `zip` 重写**，参数、打包哪些文件、输出和退出码与 Linux 上的 zip 3.0 一致，大量小文件时也更快。分卷（`-s`）和修复（`-F`）仍不支持，会明确报错。
 - **自带的 `tree` 重写**，参数和输出与 Linux 上的 tree 2.3.2 一致，新增 JSON、XML、网页输出，以及 `-p`、`--fromfile`、`--info`、`--condense` 等以前没有的参数；`--gitignore` 的结果与 git 相同。速度也更快，带 `-s`、`--du` 时明显。**`-v` 现在是按版本号排序**，看版本用 `--version`；`-A`、`-S` 也改为与 Linux 相同，要 ASCII 线条用 `--charset=ascii`；Linux 上没有设 UTF-8 的 `LANG` 时，线条是 ASCII，中文文件名写成编码。
 - **自带的 `hexdump`、`hd` 重写**，与 Linux 上的 util-linux 2.42.4 一致，新增自定义格式 `-e`、`-f` 和颜色 `-L`；同时给几种版式时逐种显示，有文件打不开时继续显示其余的。比 Linux 上的原版快，大文件不再占很多内存，`hexdump -n 64 /dev/zero` 也能用。**`-X` 每个字节改为占 4 格**。
+- **自带的 `rev`、`uuidgen`、`free`、`envsubst` 与 Linux 上的一致**（util-linux 2.42.4、procps-ng 4.0.8、gettext 0.23.2），速度也更快。**有几处用法变了**：`rev -` 找名叫 `-` 的文件，不再读标准输入，内容不是 UTF-8 时报错；`uuidgen` 同时给几种类型时报错，`-n` 的 UUID 要带连字符；`envsubst -v` 会列出重复的变量；参数有误时都退出 1，以前是 2。Windows 上 `free -l` 可以用了。
 - **`zip -P`、`-e` 改用 zip 的老式加密**，Linux 的 `unzip` 也能解开；以前是 AES-256，只有 7-Zip 之类的工具能解。老式加密不安全，需要保密时请改用别的工具。
 
 ### Fixed

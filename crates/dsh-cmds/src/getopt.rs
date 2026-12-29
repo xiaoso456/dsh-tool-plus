@@ -23,6 +23,15 @@ enum Value {
 	Always,
 }
 
+/// A decimal number the way C programs read one: blanks and a sign may come first.
+/// Too large ones count as the largest.
+pub fn whole_number(text: &str) -> Option<i64> {
+	let text = text.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
+	let (sign, digits) = text.strip_prefix('-').map_or((1, text.strip_prefix('+').unwrap_or(text)), |digits| (-1, digits));
+	let all = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+	all.then(|| sign * digits.parse().unwrap_or(i64::MAX))
+}
+
 impl Spec {
 	/// Whether the letter takes a value, or `None` if it is unknown.
 	fn value(&self, letter: char) -> Option<Value> {
@@ -51,7 +60,18 @@ impl Spec {
 	}
 
 	pub fn parse(&self, args: &[String]) -> Result<Vec<Item>, String> {
+		self.each(args).collect()
+	}
+
+	/// For a command that acts on the options one by one: what comes before a mistake
+	/// counts, as in `--help --mistake`.
+	pub fn each(&self, args: &[String]) -> impl Iterator<Item = Result<Item, String>> {
 		let mut items = Vec::new();
+		let mistake = self.read(args, &mut items).err();
+		items.into_iter().map(Ok).chain(mistake.map(Err))
+	}
+
+	fn read(&self, args: &[String], items: &mut Vec<Item>) -> Result<(), String> {
 		let mut args = args.iter();
 		while let Some(arg) = args.next() {
 			if arg == "--" {
@@ -59,12 +79,12 @@ impl Spec {
 			} else if let Some(long) = arg.strip_prefix("--") {
 				items.push(self.read_long(long, &mut args)?);
 			} else if let Some(letters) = arg.strip_prefix('-').filter(|letters| !letters.is_empty()) {
-				self.read_short(letters, &mut args, &mut items)?;
+				self.read_short(letters, &mut args, items)?;
 			} else {
 				items.push(Item::Operand(arg.clone()));
 			}
 		}
-		Ok(items)
+		Ok(())
 	}
 
 	fn read_long<'a>(&self, given: &str, rest: &mut impl Iterator<Item = &'a String>) -> Result<Item, String> {

@@ -24,7 +24,7 @@
 | `uuidgen` | 生成 UUID | [uuidgen.md](./uuidgen.md) |
 | `free` | 查看内存 | [free.md](./free.md) |
 
-每篇写明支持哪些参数、与原版的差异、拒绝哪些参数。行为以 Linux 上的命令为准，压缩命令还要用官方测试验收，见 [testing.md](./testing.md)。`gzip`、`xz`、`zstd`、`bc`、`zip`、`tree`、`hexdump` 之外的还没对齐，已知差距见 [gaps.md](./gaps.md)。
+每篇写明支持哪些参数、与原版的差异、拒绝哪些参数。行为以 Linux 上的命令为准，压缩命令还要用官方测试验收，见 [testing.md](./testing.md)。还缺的功能见 [gaps.md](./gaps.md)。
 
 ## 移植原则
 
@@ -52,7 +52,12 @@
 | `tree` | 自己写，忽略规则用 `ignore` 库 | tree 2.3.2 |
 | `bc` | 自己写，`-l` 的函数取自 Gavin Howard 的 bc | GNU bc、Gavin Howard 的测试 |
 | `hexdump` | 自己写，参照 util-linux 源码 | util-linux 2.42.4 及其测试 |
-| `envsubst` `rev` `uuidgen` `free` | 自己写 | 还没对齐 |
+| `rev` | 自己写，参照 util-linux 源码 | util-linux 2.42.4 及其测试 |
+| `uuidgen` | 自己写，摘要算法用 `md-5`、`sha1` 库 | util-linux 2.42.4 及其测试 |
+| `free` | 自己写 | procps-ng 4.0.8 及其测试 |
+| `envsubst` | 自己写 | GNU gettext 0.23.2 |
+
+`hexdump`、`rev`、`uuidgen`、`free` 都拿 uutils 的实现比过，没有用上的原因写在各自的说明里。
 
 ## 加一条命令
 

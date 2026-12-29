@@ -99,16 +99,13 @@ fn subcommand_pipes_and_roundtrips() {
 }
 
 #[test]
-fn a_leading_dash_is_an_option_unless_it_stands_alone_or_follows_a_double_dash() {
+fn a_leading_dash_is_an_option_unless_it_follows_a_double_dash() {
 	let dir = tempfile::tempdir().unwrap();
 	std::fs::write(dir.path().join("-Z"), b"ab\n").unwrap();
 	let (code, _, err) = run_cli(&["rev", "-Z"], b"");
-	assert_ne!(code, 0);
-	assert!(err.contains("unexpected argument '-Z'"), "{err}");
-
-	let (code, from_stdin, err) = run_cli(&["rev", "-"], b"ab\n");
-	assert_eq!((code, from_stdin.as_slice()), (0, &b"ba\n"[..]), "{err}");
+	assert_eq!(code, 1);
+	assert!(err.contains("invalid option -- 'Z'"), "{err}");
 
 	let out = Command::new(bin()).args(["rev", "--", "-Z"]).current_dir(dir.path()).output().unwrap();
-	assert_eq!(out.stdout, from_stdin);
+	assert_eq!(out.stdout, b"ba\n");
 }

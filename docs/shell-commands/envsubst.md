@@ -1,32 +1,43 @@
 # envsubst
 
-把 stdin 里的 `$VAR` / `${VAR}` 换成环境变量的值，也可以只替换指定的几个。行为对照 GNU gettext。
+把标准输入里的 `$名字`、`${名字}` 换成环境变量的值。参数、输出、报错和退出码与 Linux 上的 `envsubst`（GNU gettext 0.23.2）一致。
 
-实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+代码在 [`crates/dsh-cmds/src/cmds/envsubst.rs`](../../crates/dsh-cmds/src/cmds/envsubst.rs)，对照原版的实际输出自己写的，没有合适的现成库。
 
-代码：[`crates/dsh-cmds/src/cmds/envsubstcmd.rs`](../../crates/dsh-cmds/src/cmds/envsubstcmd.rs)
+## 参数
 
-## 能力面
-
-| 参数 | 行为 |
+| 参数 | 作用 |
 |---|---|
-| （无） | stdin → stdout，替换所有 `$VAR` 与 `${VAR}`；未设置的变量替换为空串 |
-| `SHELL-FORMAT` 操作数 | 只替换在该字符串里出现过的变量，其余引用原样保留（GNU 语义） |
-| `-v` / `--variables` | 不读 stdin，按出现顺序逐行输出 SHELL-FORMAT 里引用的变量名（去重） |
-| `-h` / `--help` | 帮助 |
-| `-V` / `--version` | 版本 |
+| （无） | 替换所有变量，没有的换成空 |
+| `'$A ${B}'` | 只替换这段文字里提到的变量，其余原样保留 |
+| `-v '$A ${B}'` | 列出这段文字里提到的变量，一行一个，重复的也列 |
+| `-h` `--help`，`-V` `--version` | 帮助、版本 |
 
-识别的变量名规则：`[A-Za-z_][A-Za-z0-9_]*`；`$` 后面不构成变量名时原样保留（`$`、`$1`、`$-`、`${}`、`${1}`、未闭合的 `${VAR` 都不改动）。
+```sh
+export HOST=example.com
+envsubst '$HOST' < nginx.conf.template > nginx.conf     # $uri 之类的不动
+```
 
-## 与 GNU envsubst 的差异
+- 名字由字母、数字、下划线组成，不以数字开头。`${A:-默认}`、`$(命令)`、`$1`、`$$` 都不认识，原样保留；反斜杠也不能阻止替换。
+- 只看得到 `export` 过的变量。
+- Windows 的变量名不分大小写，`$path` 与 `$PATH` 相同。
 
-| 项 | 本实现 | GNU gettext |
+## 与 0.1.2 版自带的 `envsubst` 相比，用法变了
+
+| 项 | 现在 | 0.1.2 |
 |---|---|---|
-| `-v` 无 SHELL-FORMAT | 报错退出 1（`missing SHELL-FORMAT`） | 同样要求操作数 |
-| 其它 | 见 [gaps.md](./gaps.md) | — |
+| `-v` 遇到重复的变量 | 重复列出 | 只列一次 |
+| 参数有误 | 退出 1 | 退出 2 |
 
-## 设计要点
+## 与 GNU gettext 0.23.2 的差异
 
-- 扫描器只认 `$NAME` 与 `${NAME}` 两种形式，不做 shell 展开（无引号、无 `$( )`、无默认值语法），与 GNU 一致。
-- 过滤集合按 **SHELL-FORMAT 里出现的引用** 计算，因此 `$FOO` 与 `${FOO}` 被视为同一个变量。
-- 只看得到已导出的变量：`FOO=1` 之后要 `export FOO`，否则替换为空串。
+2026-12-29 在 Ubuntu 26.04 上用 310 个场景逐条对比，297 个一致；其余 13 个是帮助和版本里自己的文字（10 个）、`$_`（2 个，它的值是程序自己的路径，本来就不同），以及标准输出已关闭时原版报错、这里不报（1 个）。gettext 自己没有 `envsubst` 的测试。
+
+## 性能
+
+毫秒，6 MB，约三分之一是引用，输出到 `/dev/null`，取几次里最快的。边读边输出，内存占用固定。
+
+| | 现在 | 对照 |
+|---|---|---|
+| Ubuntu 26.04 | 49 | 73（gettext 0.23.2） |
+| Windows 11 | 48 | 126（0.1.2） |

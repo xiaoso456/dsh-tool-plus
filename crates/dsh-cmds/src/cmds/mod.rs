@@ -1,16 +1,16 @@
 //! Command registry for the standalone `dsh-cmds` multi-call binary.
 
 pub mod bc;
-pub mod envsubstcmd;
-pub mod freecmd;
+pub mod envsubst;
+pub mod free;
 pub mod gzip;
 pub mod hexdump;
-pub mod revcmd;
+pub mod rev;
 pub mod tree;
-pub mod uuidgencmd;
+pub mod uuidgen;
 pub mod zip;
 
-use crate::{host::dispatch, native};
+use crate::native;
 
 /// All 18 subcommand names exposed by `dsh-cmds` (excludes `strings`, which is
 /// built into `@oh-my-pi/pi-natives` >= 19.6.0).
@@ -41,14 +41,14 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
 		"zip" => zip::run(args),
 		"tree" => tree::run(args),
 		"gzip" | "gunzip" | "zcat" => gzip::run(name, args),
-		"envsubst" => dispatch::<envsubstcmd::Envsubst>(name, args),
+		"envsubst" => envsubst::run(name, args),
 		"zstd" | "unzstd" | "zstdcat" => native::zstd(name, args),
 		"xz" | "unxz" | "xzcat" => native::xz(name, args),
 		"bc" => bc::run(name, args),
-		"uuidgen" => dispatch::<uuidgencmd::Uuidgen>(name, args),
+		"uuidgen" => uuidgen::run(name, args),
 		"hexdump" | "hd" => hexdump::run(name, args),
-		"rev" => dispatch::<revcmd::Rev>(name, args),
-		"free" => dispatch::<freecmd::Free>(name, args),
+		"rev" => rev::run(name, args),
+		"free" => free::run(name, args),
 		_ => return None,
 	};
 	Some(code)

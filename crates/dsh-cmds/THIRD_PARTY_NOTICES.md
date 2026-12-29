@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 The `dsh-cmds` binary contains the following code, unmodified except for
-`hexdump`. The command lines in C are in `vendor/`, their libraries come from the
+`hexdump` and `rev`. The command lines in C are in `vendor/`, their libraries come from the
 crates `zstd-sys`, `liblzma-sys` and `libz-sys`.
 
 ---
@@ -110,11 +110,12 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
 
-## hexdump of util-linux (`src/cmds/hexdump/`, rewritten in Rust after it), BSD-3-Clause
+## hexdump and rev of util-linux (`src/cmds/hexdump/`, `src/cmds/rev.rs`, rewritten in Rust after them), BSD
 
 https://github.com/util-linux/util-linux
 
-Copyright (c) 1989 The Regents of the University of California.
+hexdump: Copyright (c) 1989 The Regents of the University of California.
+rev: Copyright (c) 1987, 1992 The Regents of the University of California.
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without

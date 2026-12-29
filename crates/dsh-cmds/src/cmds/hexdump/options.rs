@@ -5,7 +5,7 @@ use std::fs;
 use super::size::{self, Unusable};
 use crate::{
 	getopt::{Item, Spec},
-	host::strerror,
+	host::{Refusal, strerror},
 };
 
 const SPEC: Spec = Spec {
@@ -114,22 +114,10 @@ pub enum Request {
 	Version,
 }
 
-pub struct Refusal {
-	pub message: String,
-	/// Whether to point to `--help`.
-	pub hint: bool,
-}
-
-impl From<String> for Refusal {
-	fn from(message: String) -> Self {
-		Self { message, hint: false }
-	}
-}
-
 pub fn parse(name: &str, args: &[String]) -> Result<Request, Refusal> {
 	let mut options = Options::default();
-	for item in SPEC.parse(args).map_err(|message| Refusal { message, hint: true })? {
-		let (letter, value) = match item {
+	for item in SPEC.each(args) {
+		let (letter, value) = match item.map_err(Refusal::usage)? {
 			Item::Option(letter, value) => (letter, value),
 			Item::Operand(file) => {
 				options.files.push(file);

@@ -1,57 +1,60 @@
 # free
 
-显示内存与交换区的总量、已用、可用、缓存和提交量。排版对照 procps-ng 4.0.4。
+显示内存和交换区的用量。参数、排版、报错和退出码与 Linux 上的 `free`（procps-ng 4.0.8）一致，在 Windows 和 macOS 上也能用。
 
-实测与 Linux 原版的差距见 [gaps.md](./gaps.md)。
+代码在 [`crates/dsh-cmds/src/cmds/free/`](../../crates/dsh-cmds/src/cmds/free/)：`options.rs` 读参数，`table.rs` 排版，`memory/` 按系统取数。没有直接用现成的库，原因见[下面](#为什么自己写)。
 
-代码：[`crates/dsh-cmds/src/cmds/freecmd.rs`](../../crates/dsh-cmds/src/cmds/freecmd.rs)
+## 参数
 
-## 能力面
-
-| 参数 | 行为 |
+| 参数 | 作用 |
 |---|---|
-| （无） | 默认按 KiB 输出；procps 4.x 的 11 字符列宽与表头 |
-| `-b` / `--bytes` | 字节 |
-| `-k` / `--kibi`，`-m` / `--mebi`，`-g` / `--gibi` | KiB / MiB / GiB（1024 进制） |
-| `--tebi`，`--pebi` | TiB / PiB |
-| `--kilo`，`--mega`，`--giga`，`--tera`，`--peta` | KB / MB / GB / TB / PB（1000 进制） |
-| `-h` / `--human` | 人类可读，算法照抄 procps `scale_size`：`999B`、`1.0Ki`、`16Gi`，binary 带 `i` |
-| `--si` | 1000 进制；未指定单位时默认输出也从 KiB 变为 KB |
-| `-w` / `--wide` | 把 `buff/cache` 拆成 `buffers` 与 `cache` 两列 |
-| `-l` / `--lohi` | 额外打印 Low/High 两行；**仅 Unix**，Windows 明确拒绝（无 low/high 内存划分） |
-| `-L` / `--line` | 单行短标签：`SwapUse … CachUse … MemUse … MemFree …` |
-| `-t` / `--total` | 追加 `Total:` 行（内存 + swap 的 total/used/free） |
-| `-v` / `--committed` | 追加 `Comm:` 行（commit limit / committed / 剩余） |
-| `-s` / `--seconds N` | 每 N 秒重复；支持小数 |
-| `-c` / `--count N` | 重复 N 次；单独给 `-c` 时按 1 秒间隔重复（与 procps 一致） |
-| `--help`，`-V` / `--version` | 帮助与版本 |
+| （无） | 以 KiB 显示 |
+| `-b` `-k` `-m` `-g` `--tebi` `--pebi` | 字节、KiB、MiB、GiB、TiB、PiB |
+| `--kilo` `--mega` `--giga` `--tera` `--peta` | kB、MB、GB、TB、PB |
+| `-h` `--human` | 每个数各用合适的单位 |
+| `--si` | 按 1000 进位，不是 1024 |
+| `-w` | 把 `buff/cache` 分成两列 |
+| `-l` `-t` `-v` | 加上低端和高端内存、合计、已承诺的内存 |
+| `-L` | 只在一行里显示四个数 |
+| `-s 秒` `-c 次数` | 隔多久重复一次、重复几次；秒数可以是小数。只有 `-c` 时每秒一次，只有 `-s` 时一直重复 |
+| `--help`，`-V` `--version` | 帮助、版本 |
 
-多个单位开关同时出现时报错 `Multiple unit options don't make sense.`（与 procps 相同）。`-s` 非正数、`-c 0` 均报错退出 1。
+单位只能给一个，否则报错；`-h` 可以和单位一起给，以 `-h` 为准。
 
-## 与 procps-ng free 的差异
+## 各系统的数从哪来
 
-| 项 | 本实现 | procps-ng | 说明 |
+| 列 | Linux | Windows | macOS |
 |---|---|---|---|
-| Windows 的 `free` 列 | `available - SystemCache` | 无 Windows 实现 | Windows 不暴露 Linux 的 `MemFree`；拆出 cache 后保证 `free + buff/cache = available`，列可相加 |
-| Windows 的 `buff/cache` | `GetPerformanceInfo::SystemCache × page size` | — | 是系统缓存页的近似，不是 Linux 的 `Cached + SReclaimable` |
-| `buffers` / `shared` | Windows 恒为 0 | 真实值 | Windows 无对应计数器；文档明示，不伪造 |
-| swap | `TotalPageFile - TotalPhys`、`AvailPageFile - AvailPhys` 差值近似 | swap 分区精确值 | Windows 的分页文件与 Linux swap 语义不同 |
-| `-l` | Windows 拒绝并说明原因；Unix 正常 | 始终支持 | Windows 无 Low/High 划分 |
-| 文案 / 表头 | 固定英文 ASCII | 受 gettext/locale 影响 | 跨平台可复现；locale 翻译不实现 |
-| `--help` | clap 生成的帮助 | procps 自带帮助 | 选项集合一致，排版不同 |
-| 数值精度 | `u64`，整数截断；`-h` 按 procps 的位数规则 | `unsigned long` | 几十 GB 内存无溢出风险 |
+| `available` | `MemAvailable`，没有时用 `free` | 可用物理内存 | `free` 加缓存 |
+| `used` | `total` 减 `available` | 同左 | 同左 |
+| `buff/cache` | `Buffers`、`Cached`、`SReclaimable` | 系统缓存，不超过可用内存 | 文件缓存和可清除的页 |
+| `free` | `MemFree` | 可用内存减去系统缓存 | 空闲页 |
+| `shared`、`buffers` | `Shmem`、`Buffers` | 系统不提供，显示 0 | 同左 |
+| `Swap` | `SwapTotal`、`SwapFree` | 系统把页面文件和内存合在一起算，减去内存得到，是近似值 | 交换文件 |
+| `Comm`（`-v`） | `CommitLimit`、`Committed_AS` | 提交限制和已提交 | 系统不提供，显示 0 |
+| `Low`、`High`（`-l`） | 内核不区分时全部算低端 | 全部算低端 | 同左 |
 
-## 设计要点
+Windows 上缓存多时，`free` 可能是 0，看还剩多少内存请用 `available`。
 
-- 平台采样与格式化分离：`sample()` 返回 `Snapshot`，`render()` 是纯函数，单测用合成快照钉死列宽与数值。
-- procps 的 `scale_size` 逐条照抄：默认 `bytes / base`（KiB/KB）、显式单位按指数、human 先试 4/5 字符的 `%.1f` 再退整数，binary 后缀加 `i`。
-- 表头与行都用 9 字符标签位 + 11 字符数值位 + 一个分隔空格，和 procps 的 `print_head_col`/`%11s` 一致。
-- Windows 采样同时读 `GlobalMemoryStatusEx`（物理内存、pagefile）与 `GetPerformanceInfo`（SystemCache、Commit 计数）；`free + buff/cache = available` 是刻意维持的不变量。
-- macOS 用 `sysctlbyname` 与 `host_statistics64`；Linux 解析 `/proc/meminfo`，`Cached + SReclaimable` 作为 cache，`Shmem` 作为 shared，`MemTotal - MemAvailable` 作为 used（procps 4 语义）。
+## 与 0.1.2 版自带的 `free` 相比，用法变了
 
-## 局限
+| 项 | 现在 | 0.1.2 |
+|---|---|---|
+| Windows 上的 `-l` | 全部算低端内存 | 报错 |
+| `-v` 的剩余量小于 0 | 显示负数 | 不显示负号 |
+| 参数有误 | 退出 1 | 退出 2 |
 
-- Windows 的 `free`、`buff/cache`、swap 都是近似值（理由见上）；需要精确值时用任务管理器或 `Get-CimInstance Win32_OperatingSystem`。
-- `shared` 与 `buffers` 在 Windows 恒为 0，不是真实数据。
-- 没有 gettext 本地化，表头固定英文。
-- `-s` 不带 `-c` 时无限循环，靠 Ctrl-C 结束（与 procps 相同）。
+## 与 procps-ng 4.0.8 的差异
+
+2026-12-29 在 Ubuntu 26.04 上用 344 个场景逐条对比，`/proc/meminfo` 换过 14 种内容，300 个一致；其余 44 个是帮助和版本里自己的文字（29 个，含参数有误时附上的帮助）、下表第一项（12 个），以及写不出去时报错文字之类的细节（3 个）。procps 自己的 `free` 测试（15 项）全部通过。
+
+| 项 | 这里 | 原版 |
+|---|---|---|
+| `-v` 的剩余量小于 0 | 负数，如 `-2863924`（4.0.4 也是这样） | `18014398506618060` 这样的大数 |
+| `-c` 的次数大于 2147483647 | 接受 | 有的报错，有的接受 |
+| 语言 | 总是英文 | 看 `LANG` |
+
+## 为什么自己写
+
+- uutils 的 `free`（`procps`，2026-12-29 的主分支）没有 `-V`；以字节显示 TB 级内存时相邻的列连在一起；可用内存比总量大时数字出错。344 个场景里 188 个与原版一致。crates.io 上只有 2024 年的 0.0.0 版。
+- procps 的源码只面向 Linux。
