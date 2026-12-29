@@ -99,6 +99,11 @@ export async function mountPlugin(config: Config = {}): Promise<PluginHost> {
           if (place !== undefined) place.message = message
           return place !== undefined
         },
+        remove: (messageId: string) => {
+          const at = mail.waiting.findIndex(({ message }) => message.id === messageId)
+          if (at !== -1) mail.waiting.splice(at, 1)
+          return at !== -1
+        },
       },
     } as unknown as Agent
     scope.ctx.effect(() => ctx.agents.enter(agent))
