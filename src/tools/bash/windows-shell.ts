@@ -71,7 +71,12 @@ export interface GitBashDirs {
   bin: string
   /** `usr/bin` (the MSYS toolset); absent when the install has none. */
   usrBin?: string
+  /** The program itself; `bin/git.exe` and `cmd/git.exe` only start it. Absent when it is somewhere unknown. */
+  git?: string
 }
+
+/** Where a Git for Windows keeps its own programs, by build: ARM64, x64 since 2.56, x64 before, 32-bit. */
+const GIT_PROGRAM_DIRS = ['clangarm64', 'ucrt64', 'mingw64', 'mingw32']
 
 /**
  * Env-derived Git install candidates, most specific first. Scoop shims sh.exe
@@ -138,7 +143,12 @@ export function resolveGitBashDirs(
     const bin = path.join(root, 'bin')
     if (!fs.existsSync(path.join(bin, 'bash.exe'))) continue
     const usrBin = path.join(root, 'usr', 'bin')
-    return { root, bin, usrBin: fs.existsSync(path.join(usrBin, 'bash.exe')) ? usrBin : undefined }
+    return {
+      root,
+      bin,
+      usrBin: fs.existsSync(path.join(usrBin, 'bash.exe')) ? usrBin : undefined,
+      git: GIT_PROGRAM_DIRS.map(dir => path.join(root, dir, 'bin', 'git.exe')).find(file => fs.existsSync(file)),
+    }
   }
   return undefined
 }
