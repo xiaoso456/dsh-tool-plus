@@ -70,6 +70,7 @@ import { PresetPanel } from './PresetPanel.tsx'
 import { presetFailureText } from './preset-panel.ts'
 import { useOfficialTools } from './use-official-tools.ts'
 import { usePresets, type PresetsForm } from './use-presets.ts'
+import { useSingleFlight } from './use-single-flight.ts'
 import type { OfficialToolsValue } from '../rpc/official-tools.ts'
 import { BashInitRow } from './BashInitRow.tsx'
 import { CommandPanel } from './CommandPanel.tsx'
@@ -648,14 +649,17 @@ function ToolPlusSettings(props: Pick<SharedProps, 't' | 'form' | 'language'> & 
   const [enterSide, setEnterSide] = useState(0)
 
   // Presets first: saving the settings reloads the plugin, and its endpoints with it.
-  // Then announce the outcome. When the rmSafe switch actually changed and is now
+  const write = useSingleFlight(async () => ({ failed: await presets.save(), saved: await form.save() }))
+
+  // Announce the outcome. When the rmSafe switch actually changed and is now
   // on, the banner reports the injection check instead (query = ensure +
   // verify); turning it off, a failed save, or an unchanged save stays quiet.
   const handleSave = useCallback(async () => {
     const presetsMoved = presets.dirty
-    const failed = await presets.save()
     const before = Boolean(configForm.getSnapshot().value?.rmSafe ?? true)
-    const saved = await form.save()
+    const outcome = await write.run()
+    if (outcome === undefined) return
+    const { failed, saved } = outcome
     if (failed.length > 0) {
       showToast(failed.map(({ preset, reason }) => presetFailureText(t, preset, reason)).join('\n'), false)
       return
@@ -678,7 +682,7 @@ function ToolPlusSettings(props: Pick<SharedProps, 't' | 'form' | 'language'> & 
       }
     }
     showToast(t(presetsMoved ? 'presetSaved' : 'saved'), true)
-  }, [configForm, form, presets, t, showToast])
+  }, [configForm, write.run, presets.dirty, t, showToast])
 
   // A draft parked against an older document cannot be replayed safely; say so
   // once instead of restoring text that would overwrite newer values.
@@ -769,7 +773,7 @@ function ToolPlusSettings(props: Pick<SharedProps, 't' | 'form' | 'language'> & 
 
   const writable = form.shell.writable
   const dirty = form.shell.dirty || presets.dirty
-  const saving = form.shell.saving || presets.busy
+  const saving = write.running || presets.busy
 
   const heading = layout === 'pinned'
     ? (

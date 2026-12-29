@@ -19,6 +19,9 @@ export type ToolSettingsValue = Record<string, ToolPlusFieldValue | undefined>
 
 type Snapshot = ConfigFormSnapshot<ToolSettingsValue>
 
+/** One change to the document, as the Host takes it. */
+type Operation = Parameters<ConfigForm<ToolSettingsValue>['mutate']>[0][number]
+
 /** The form state a settings surface renders. */
 export interface ToolForm {
   shell: SettingsFormShell
@@ -32,7 +35,10 @@ export interface ToolForm {
   edit: (field: string, value: ToolPlusFieldValue) => void
   /** Stage "back to the default". */
   resetField: (field: string) => void
-  /** @returns true when the Host accepted every submitted field. */
+  /**
+   * Write everything that is staged at once: the Host takes all of it or nothing.
+   * @returns true when the Host accepted it.
+   */
   save: () => Promise<boolean>
   /**
    * Write one field right away, for a dialog with a save button of its own.
@@ -91,6 +97,13 @@ function changesDocument(outcome: Outcome, stored: ToolPlusFieldValue | undefine
     case 'revert': return stored !== undefined
     case 'set': return !sameValue(outcome.value, stored)
   }
+}
+
+/** `outcome` as an operation on the user document. */
+function operationOf(field: string, outcome: Exclude<Outcome, { kind: 'invalid' }>): Operation {
+  if (outcome.kind === 'revert') return { op: 'unset', path: [field] }
+  const { value } = outcome
+  return { op: 'set', path: [field], value: typeof value === 'object' ? [...value] : value }
 }
 
 function controlOf(field: ToolPlusField, snap: Snapshot, staged: Staged): FieldControl | undefined {
@@ -259,35 +272,32 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
   }, [])
   const resetField = useCallback((field: string) => { stage(field, null) }, [stage])
 
-  const write = useCallback((field: string, outcome: Exclude<Outcome, { kind: 'invalid' }>): Promise<boolean> =>
-    outcome.kind === 'set' ? scope.set(field, outcome.value) : scope.unset(field), [scope])
-
   const commit = useCallback(async (name: string, value: ToolPlusFieldValue): Promise<boolean> => {
     const field = fields.find(candidate => candidate.name === name)
     if (!writable || field === undefined) return false
     const outcome = outcomeOf(field, value, baseOf(snap, field))
     if (outcome.kind === 'invalid') return false
     try {
-      if (changesDocument(outcome, storedOf(snap, field)) && !await write(name, outcome)) return false
+      if (changesDocument(outcome, storedOf(snap, field)) && !await scope.mutate([operationOf(name, outcome)])) return false
     } catch {
       return false
     }
     setStaged(({ [name]: _written, ...others }) => others)
     return true
-  }, [fields, snap, writable, write])
+  }, [fields, snap, writable, scope])
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!writable || invalid) return false
-    // Snapshot what this save submits: anything typed while the writes are in
+    // Snapshot what this save submits: anything typed while the write is in
     // flight must stay staged (and dirty), not be wiped by the cleanup below.
     const submitted = staged
     setSaving(true)
     setFailed(false)
-    let accepted = true
+    // All in one write: each takes the Host over a second, however little changes.
+    const operations = pending.flatMap(({ field, outcome }) => outcome.kind === 'invalid' ? [] : [operationOf(field, outcome)])
+    let accepted: boolean
     try {
-      for (const { field, outcome } of pending) {
-        if (outcome.kind !== 'invalid') accepted = await write(field, outcome) && accepted
-      }
+      accepted = operations.length === 0 || await scope.mutate(operations)
     } catch {
       accepted = false
     } finally {
@@ -298,7 +308,7 @@ export function useToolForm(scope: ConfigForm<ToolSettingsValue>, fields: readon
     if (accepted) setStaged(prev => unsaved(prev, submitted))
     else setFailed(true)
     return accepted
-  }, [write, writable, invalid, staged, pending])
+  }, [scope, writable, invalid, staged, pending])
 
   const discard = useCallback(() => {
     setFailed(false)
