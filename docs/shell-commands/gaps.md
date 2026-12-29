@@ -6,3 +6,15 @@
 
 - 不支持 `-s` 分卷和 `-F`/`-FF` 修复，会明确报错。用的库做不到，见 [zip.md](./zip.md)。
 - 不标记文本文件，所以 `unzip -a` 不转换它们的换行。库没有提供设置的办法。
+
+## 还没有的命令
+
+都试过现成的库，实际很少用到，先不加。等库更成熟、又有人需要时再接，接之前重新对比一遍。
+
+| 命令 | 用什么接 | 2026-12-29 试的结果 |
+|---|---|---|
+| `split`、`shuf`、`join`、`expr` | uutils 0.13.0 | 与 GNU 9.7 基本一致。`split` 没有 `-u`，`-n l/N` 很慢，Windows 上不支持 `--filter`；`expr`、`join` 带着多语言排序数据，单是 `expr` 就要约 3 MB |
+| `fmt` | uutils 0.13.0 | 换行位置与 GNU 不同，还会丢掉 CRLF 里的 `\r`，等上游改好 |
+| `iconv` | `gix-encoding` 0.1.0 | 28 种编码的对照表与 glibc 2.43 一致，约加 1 MB。库刚发布；`-c`、`//TRANSLIT` 要自己写 |
+
+接 uutils 时参数从 `std::env::args_os` 取，不要用 `uucore::args_os`：它在 Windows 上会展开 `*`，`expr 3 \* 4` 会报错。
