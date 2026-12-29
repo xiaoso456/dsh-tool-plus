@@ -718,7 +718,9 @@ mod unix {
 		bench.good("-y y link broken b.txt");
 		assert_eq!(bench.unpacked("y.zip", "broken"), "nowhere");
 		let modes = ["link", "broken", "b.txt"].map(|name| bench.archive("y.zip").by_name(name).unwrap().unix_mode());
-		assert_eq!(modes, [Some(0o120_777), Some(0o120_777), Some(0o100_751)]);
+		// A link has every permission on Linux, and what the umask leaves on macOS.
+		let link = |name: &str| Some(fs::symlink_metadata(bench.path(name)).unwrap().permissions().mode());
+		assert_eq!(modes, [link("link"), link("broken"), Some(0o100_751)]);
 	}
 
 	#[test]
