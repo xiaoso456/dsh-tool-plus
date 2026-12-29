@@ -10,12 +10,17 @@ use std::{
 	process::{Command, Stdio},
 };
 
+use chrono::TimeZone;
 use filetime::FileTime;
 use tempfile::TempDir;
 use zip::{CompressionMethod, ZipArchive};
 
-/// 2024-01-02 03:04:06, the time of all files.
-const THEN: i64 = 1_704_164_646;
+/// 2024-01-02 03:04:06 where the test runs, the time of all files: an archive
+/// keeps local time, and `-t` takes local dates.
+fn then() -> i64 {
+	chrono::Local.with_ymd_and_hms(2024, 1, 2, 3, 4, 6).unwrap().timestamp()
+}
+
 const DAY: i64 = 86400;
 
 struct Run {
@@ -59,7 +64,7 @@ impl Bench {
 	}
 
 	fn touch(&self, name: &str, days: i64) {
-		filetime::set_file_mtime(self.path(name), FileTime::from_unix_time(THEN + days * DAY, 0)).unwrap();
+		filetime::set_file_mtime(self.path(name), FileTime::from_unix_time(then() + days * DAY, 0)).unwrap();
 	}
 
 	fn read(&self, name: &str) -> Vec<u8> {
@@ -491,7 +496,7 @@ fn keeps_times_and_drops_what_is_extra() {
 		let time = entry.last_modified().unwrap();
 		(exact.map(i64::from), (time.year(), time.month(), time.day()))
 	};
-	assert_eq!(time("x.zip"), (Some(THEN), (2024, 1, 2)));
+	assert_eq!(time("x.zip"), (Some(then()), (2024, 1, 2)));
 	assert_eq!(time("y.zip"), (None, (2024, 1, 2)));
 
 	for (line, expected) in [
@@ -513,7 +518,7 @@ fn keeps_times_and_drops_what_is_extra() {
 	bench.touch("b.txt", 3);
 	bench.good("-o x a.txt b.txt");
 	let metadata = fs::metadata(bench.path("x.zip")).unwrap();
-	assert_eq!(FileTime::from_last_modification_time(&metadata).unix_seconds(), THEN + 3 * DAY);
+	assert_eq!(FileTime::from_last_modification_time(&metadata).unix_seconds(), then() + 3 * DAY);
 }
 
 #[test]

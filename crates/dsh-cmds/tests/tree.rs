@@ -408,6 +408,14 @@ links
 	}
 }
 
+/// What the system gave a link: everything on Linux, what the umask leaves on macOS.
+#[cfg(unix)]
+fn link_permissions(path: &std::path::Path) -> String {
+	use std::os::unix::fs::PermissionsExt;
+	let mode = fs::symlink_metadata(path).unwrap().permissions().mode();
+	"rwxrwxrwx".char_indices().map(|(at, letter)| if mode & (0o400 >> at) == 0 { '-' } else { letter }).collect()
+}
+
 #[cfg(unix)]
 #[test]
 fn tells_kinds_and_permissions() {
@@ -419,8 +427,9 @@ fn tells_kinds_and_permissions() {
 	let _socket = UnixListener::bind(bench.path("k/socket")).unwrap();
 	fs::set_permissions(bench.path("k/socket"), fs::Permissions::from_mode(0o755)).unwrap();
 	bench.link("run", "k/link");
+	let link = format!("[l{}]  link -> run*", link_permissions(&bench.path("k/link")));
 	let expected = [
-		"[drwxr-xr-x]  d/", "[lrwxrwxrwx]  link -> run*", "[-rw-r-----]  plain", "[-rwxr-xr-x]  run*", "[-rw-r-Sr--]  setgid",
+		"[drwxr-xr-x]  d/", link.as_str(), "[-rw-r-----]  plain", "[-rwxr-xr-x]  run*", "[-rw-r-Sr--]  setgid",
 		"[-rwsr-xr-x]  setuid*", "[srwxr-xr-x]  socket=", "[drwxrwxrwt]  sticky/",
 	];
 	assert_eq!(bench.names(&["-pF", "-L", "1", "k"]), expected);

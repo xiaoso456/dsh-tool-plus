@@ -78,7 +78,7 @@ jobs:
       - name: Run Rust unit & CLI tests
         if: matrix.run_tests
         working-directory: crates/dsh-cmds
-        run: cargo test
+        run: cargo test --no-fail-fast
 
       - name: Build release binary
         working-directory: crates/dsh-cmds
