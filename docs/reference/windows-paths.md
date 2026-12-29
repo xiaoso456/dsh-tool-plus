@@ -1,6 +1,6 @@
 # Windows 路径方言与 shell 边界
 
-对象：本插件的 `bash` 工具（基于 OMP 19.8.15 / `omp-shell` Bash 5.3 引擎与上游 `omp-vfs`）。
+对象：本插件的 `bash` 工具（基于 OMP 19.8.14 / `omp-shell` Bash 5.3 引擎与上游 `omp-vfs`）。
 内置工具层同时提供 `/tmp` 到系统临时目录的映射（见 §4）。
 
 这份文档回答一个问题：**同一条路径，为什么 `pwd`、`cygpath`、Git Bash、`cmd.exe` 给出的写法不一样，模型应该信哪一个、shell 应该接受哪一个。**
@@ -101,7 +101,7 @@
 
 **三处都是临时方案，等上游处理后就删。** 都写在内置的默认初始化脚本里（`src/tools/bash/init-script.ts` 的 `DEFAULT_INIT_SCRIPT`），只在 Windows 上生效，用户在设置页能看到、能改。
 
-上游的缺口（截至 19.8.15 都还在）：
+上游的缺口（截至 19.8.14 都还在）：
 
 - **`cd`、`pushd` 不认 `/tmp`**：只转换盘符别名，其他内建命令都认。`cd /tmp/x` 因此报目录不存在；写成 `cd /tmp/x; rm -rf *` 时，后面的命令会在原目录里执行。
 - **双斜杠原样传给 Windows 程序**：在 Git Bash 里，`cmd //c dir`、`taskkill //F` 会先变成单斜杠，模型习惯这么写。内置 shell 不转换，`cmd` 只打开一个提示符，`taskkill` 报参数错误。
