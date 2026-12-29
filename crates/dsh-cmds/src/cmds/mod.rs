@@ -13,7 +13,7 @@ pub mod zip;
 
 use crate::native;
 
-/// All 20 subcommand names exposed by `dsh-cmds` (excludes `strings`, which is
+/// All 21 subcommand names exposed by `dsh-cmds` (excludes `strings`, which is
 /// built into `@oh-my-pi/pi-natives` >= 19.6.0).
 pub const COMMAND_NAMES: &[&str] = &[
 	"zip",
@@ -34,6 +34,7 @@ pub const COMMAND_NAMES: &[&str] = &[
 	"uuidgen",
 	"hexdump",
 	"hd",
+	"xxd",
 	"rev",
 	"free",
 ];
@@ -51,6 +52,7 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
 		"bc" => bc::run(name, args),
 		"uuidgen" => uuidgen::run(name, args),
 		"hexdump" | "hd" => hexdump::run(name, args),
+		"xxd" => native::xxd(name, args),
 		"rev" => rev::run(name, args),
 		"free" => free::run(name, args),
 		_ => return None,

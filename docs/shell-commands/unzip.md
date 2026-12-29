@@ -2,7 +2,7 @@
 
 解压、查看、检查 ZIP 归档。参数、输出和退出码以 Ubuntu 的 unzip（UnZip 6.00，软件包 6.0-29ubuntu1）为准，`zipinfo` 等于 `unzip -Z`。上游 2009 年之后没有新版本，各发行版自己打补丁，这里跟的是 Ubuntu 26.04 里的那份。
 
-代码：[`crates/dsh-cmds/src/cmds/unzip/`](../../crates/dsh-cmds/src/cmds/unzip/)。解压算法和解密用 Rust 的 [`zip`](https://crates.io/crates/zip) 库，读目录、文件落盘和命令行自己写。怎么验收见 [testing.md](./testing.md)。
+代码：[`crates/dsh-cmds/src/cmds/unzip/`](../../crates/dsh-cmds/src/cmds/unzip/)。解压算法和解密用 Rust 的 [`zip`](https://crates.io/crates/zip) 库，其中 bzip2 是第三方的 Rust 重写版（见 [README](./README.md#移植原则)）；读目录、文件落盘和命令行自己写。怎么验收见 [testing.md](./testing.md)。
 
 没有用现成的：uutils 和 util-linux 都没有 unzip；libarchive 的 `bsdunzip` 参数和输出都与 Linux 上常见的不同；官方的 C 源码离不开各发行版的补丁，而我们不维护补丁。
 

@@ -40,6 +40,13 @@ Windows 上要在 `crates/dsh-cmds` 里运行 cargo：那里的 `.cargo/config.t
 - `tests/hexdump.rs` 的预期结果取自 util-linux 2.42.4。加用例时像下面的 zip 那样先对着它跑，再加 `--skip unlike`。发行版带的可能旧一些，要自己编译：`./configure --disable-all-programs --enable-hexdump && make hexdump test_sysinfo`。
 - 官方测试：在编译好的 util-linux 目录里，把 `hexdump` 换成改名为 `hexdump` 的 `dsh-cmds`，再运行 `tests/run.sh --force hexdump`，应当全部通过。
 
+## xxd
+
+更新 `vendor/xxd/` 或 `native/xxd/` 之后：
+
+- 用几百种参数组合与同一版本的官方程序对比，比较输出、报错、退出码和写出的文件。Linux 上用 `cc -DUNIX xxd.c` 编一个，应当完全相同；Windows 上用 Git 带的 `xxd.exe`，只有打开目录时的那句报错不同。不要拿随机数据喂 `-r`，它会输出几十亿个零。
+- Vim 的 `src/testdir/test_xxd.vim`：把 `$XXD` 设成链接到 `dsh-cmds` 的 `xxd`，用 `vim -es` 逐个调用里面的 `Test_` 函数。25 项里除了要截图的 `Test_xxd_color2`，都应当通过。
+
 ## rev、uuidgen、free、envsubst
 
 - `tests/` 里同名文件的预期结果取自 util-linux 2.42.4、procps-ng 4.0.8、gettext 0.23.2。加用例时像下面的 zip 那样先对着原版跑，再加 `--skip unlike`；`rev` 要设 `LC_ALL=C.UTF-8`。

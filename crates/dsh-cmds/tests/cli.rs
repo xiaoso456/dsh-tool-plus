@@ -36,10 +36,10 @@ fn lists_all_commands() {
 	let (code, stdout, stderr) = run_cli(&["--list"], b"");
 	assert_eq!(code, 0, "stderr: {stderr}");
 	let list: Vec<&str> = std::str::from_utf8(&stdout).unwrap().lines().collect();
-	assert_eq!(list.len(), 20, "got: {list:?}");
+	assert_eq!(list.len(), 21, "got: {list:?}");
 	for expected in [
 		"bc", "envsubst", "free", "gunzip", "gzip", "hd", "hexdump", "rev", "tree", "unxz",
-		"unzip", "unzstd", "uuidgen", "xz", "xzcat", "zcat", "zip", "zipinfo", "zstd", "zstdcat",
+		"unzip", "unzstd", "uuidgen", "xxd", "xz", "xzcat", "zcat", "zip", "zipinfo", "zstd", "zstdcat",
 	] {
 		assert!(list.contains(&expected), "missing {expected} in {list:?}");
 	}

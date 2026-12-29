@@ -2,7 +2,7 @@
 
 创建、更新、检查 ZIP 归档。参数的含义、打包哪些文件、输出和退出码以 Linux 上的 Info-ZIP zip 3.0 为准。
 
-代码：[`crates/dsh-cmds/src/cmds/zip/`](../../crates/dsh-cmds/src/cmds/zip/)。文件格式、压缩和加密用 Rust 的 [`zip`](https://crates.io/crates/zip) 库，其余自己写。怎么验收见 [testing.md](./testing.md)。
+代码：[`crates/dsh-cmds/src/cmds/zip/`](../../crates/dsh-cmds/src/cmds/zip/)。文件格式、压缩和加密用 Rust 的 [`zip`](https://crates.io/crates/zip) 库，其中 bzip2 是第三方的 Rust 重写版（见 [README](./README.md#移植原则)），其余自己写。怎么验收见 [testing.md](./testing.md)。
 
 ## 支持的参数
 

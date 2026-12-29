@@ -52,7 +52,7 @@ dsh plugin --profile web add @xiaoso/dsh-tool-plus
 ### Shell
 
 - **bash**：基于 Oh My Pi `omp-shell`（兼容大部分 Bash 5.3 语法），内置 `ls`、`grep`、`sed`、`awk`、`perl`、`jq`、`strings` 等常用工具，不依赖系统里的同名程序
-  - 系统没有 `zip`、`unzip`、`tree`、`bc`、`gzip`、`xz`、`zstd` 等 20 条命令时自动补上，不覆盖你自己装的（[清单](docs/shell-commands/README.md)）
+  - 系统没有 `zip`、`unzip`、`tree`、`bc`、`gzip`、`xz`、`zstd` 等 21 条命令时自动补上，不覆盖你自己装的（[清单](docs/shell-commands/README.md)）
   - 工作目录跟随 `cd` 跨调用保持
   - 冗长日志（git/npm/cargo…）自动压缩；超长输出只留头尾，完整内容落盘可回读
   - 长命令自动转后台；模型可以指定关键字，后台输出里一出现就收到通知

@@ -52,7 +52,7 @@ Install from the app's plugin page by entering the package name `@xiaoso/dsh-too
 ### Shell
 
 - **bash**: powered by Oh My Pi `omp-shell` (mostly compatible with Bash 5.3 syntax) with built-in `ls`, `grep`, `sed`, `awk`, `perl`, `jq`, `strings` and more — no reliance on system binaries of the same name
-  - Fills in 20 commands such as `zip`, `unzip`, `tree`, `bc`, `gzip`, `xz` and `zstd` when the system lacks them, never shadowing the ones you installed ([list, in Chinese](docs/shell-commands/README.md))
+  - Fills in 21 commands such as `zip`, `unzip`, `tree`, `bc`, `gzip`, `xz` and `zstd` when the system lacks them, never shadowing the ones you installed ([list, in Chinese](docs/shell-commands/README.md))
   - The working directory follows `cd` across calls
   - Verbose logs (git/npm/cargo…) are condensed; overlong output keeps only head and tail, with the full content written to disk for later retrieval
   - Long-running commands move to the background; the model can name a pattern and is told as soon as it shows up in the background output

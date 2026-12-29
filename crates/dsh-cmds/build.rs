@@ -1,5 +1,5 @@
-//! Builds the official command lines of zstd and xz out of `vendor/`, against
-//! the libraries that the crates `zstd-sys` and `liblzma-sys` build.
+//! Builds the official command lines of zstd, xz and xxd out of `vendor/`, the first
+//! two against the libraries that the crates `zstd-sys` and `liblzma-sys` build.
 
 use std::{
 	env, fs,
@@ -92,6 +92,16 @@ fn build_xz(windows: bool) {
 	build.compile("dsh_xz_cli");
 }
 
+fn build_xxd(windows: bool) {
+	let mut build = c_build();
+	build.file("vendor/xxd/xxd.c").define("main", "dsh_xxd_main").define("UNIX", None);
+	if windows {
+		// The part for Windows writes "\r\n", the one for Cygwin what Linux does.
+		build.define("CYGWIN", None).include("native/xxd").file("native/xxd/windows.c");
+	}
+	build.compile("dsh_xxd_cli");
+}
+
 /// Cargo reads `.cargo/config.toml` of the directory it starts in, not of the crate.
 fn assert_runtime_included() {
 	let msvc = env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|environment| environment == "msvc");
@@ -106,6 +116,7 @@ fn main() {
 	let windows = env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows";
 	build_zstd(windows);
 	build_xz(windows);
+	build_xxd(windows);
 	if windows {
 		assert_runtime_included();
 		build_windows_streams();

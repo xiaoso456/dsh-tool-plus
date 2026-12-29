@@ -1,4 +1,4 @@
-//! The command lines of zstd and xz as their projects publish them, built from
+//! The command lines of zstd, xz and xxd as their projects publish them, built from
 //! `vendor/`. They read the arguments, the standard streams and their
 //! environment variables themselves.
 
@@ -16,6 +16,8 @@ use zstd_sys as _;
 unsafe extern "C" {
 	/// Ends lines the way Linux does, for `awk` and `grep` behind a pipe.
 	fn dsh_keep_line_ends();
+	/// The same for files that are opened without saying what they are.
+	fn dsh_keep_line_ends_in_files();
 }
 
 type Main = unsafe extern "C" fn(c_int, *mut *mut c_char) -> c_int;
@@ -23,6 +25,7 @@ type Main = unsafe extern "C" fn(c_int, *mut *mut c_char) -> c_int;
 unsafe extern "C" {
 	fn dsh_zstd_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
 	fn dsh_xz_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
+	fn dsh_xxd_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
 	/// Unlike `std::process::exit`, which on Windows drops what C still holds to be written.
 	fn exit(code: c_int) -> !;
 }
@@ -51,4 +54,13 @@ pub fn zstd(name: &str, args: &[String]) -> i32 {
 
 pub fn xz(name: &str, args: &[String]) -> i32 {
 	run(dsh_xz_main, name, args)
+}
+
+pub fn xxd(name: &str, args: &[String]) -> i32 {
+	// SAFETY: it only sets a default for files that are opened later.
+	#[cfg(windows)]
+	unsafe {
+		dsh_keep_line_ends_in_files();
+	}
+	run(dsh_xxd_main, name, args)
 }
