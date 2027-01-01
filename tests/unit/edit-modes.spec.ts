@@ -45,6 +45,30 @@ describe('what the model sees', () => {
   })
 })
 
+describe('a line read from a CRLF file goes back into an edit', () => {
+  it.each(['replace', 'hashline'] as const)('%s keeps the line endings', async editMode => {
+    const dir = tempDir({ 'a.csv': 'id,state\r\n1,open\r\n2,strict\r\n' })
+    const exec = execFor(dir)
+    const config = resolveConfig({ editMode, editFuzzyMatch: false })
+    const { text } = await executeReadTool(exec, config, { path: 'a.csv' }, undefined as never)
+    const line = text.trimEnd().split('\n').at(-1)!.replace(/^3:/, '')
+    const changed = line.replace('2', '9')
+    await executeEditTool(exec, config, editMode === 'replace'
+      ? { path: 'a.csv', old_string: line, new_string: changed }
+      : { input: `[a.csv#${/#([0-9A-F]{4})\]/.exec(text)?.[1]}]\nPUT 3-3:\n+${changed}` })
+    expect(fs.readFileSync(path.join(dir, 'a.csv'), 'utf8')).toBe('id,state\r\n1,open\r\n9,strict\r\n')
+  })
+})
+
+it('a carriage return inside a line does not count as a line of its own', async () => {
+  const dir = tempDir({ 'a.txt': 'a\rb\nsecond\nthird\n' })
+  const exec = execFor(dir)
+  const config = resolveConfig({ editMode: 'hashline' })
+  const { text } = await executeReadTool(exec, config, { path: 'a.txt' }, undefined as never)
+  await executeEditTool(exec, config, { input: `${text.split('\n')[0]}\nPUT 2-2:\n+changed` })
+  expect(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8')).toBe('a\rb\nchanged\nthird\n')
+})
+
 describe('replace', () => {
   it('replaces, deletes with an empty string, and reports the diff', async () => {
     const result = await edit({ 'a.txt': 'hello world\n' }, { path: 'a.txt', old_string: 'hello', new_string: 'bye' })

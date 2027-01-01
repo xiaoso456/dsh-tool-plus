@@ -3,7 +3,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isProbablyBinary, type ImageMetadata, readImageMetadata } from "@oh-my-pi/pi-utils";
-import { normalizeToLF, splitAddressableFileLines } from "../edit/hashline-format.ts";
+import { splitAddressableFileLines } from "../edit/hashline-format.ts";
+import { normalizeToLF } from "../edit/normalize.ts";
 import {
 	canonicalSnapshotKey,
 	getEditStore,
@@ -106,6 +107,7 @@ import {
 	RANGE_LEADING_CONTEXT_LINES,
 	RANGE_TRAILING_CONTEXT_LINES,
 	readHashlineHeaderContext,
+	shownLineEnd,
 	toReadTruncationStats,
 } from "./read-format";
 import { findSuffixMatchCached, isNotFoundError, isRemoteMountPath, type SuffixMatchCache } from "./read-path-resolution";
@@ -601,6 +603,7 @@ export class ReadTool {
 		const displayLineByNumber = new Map<number, string>();
 		const bracketContext = rawSelector ? undefined : await readBracketContextSource(absolutePath, fileSize);
 		const fullLines = bracketContext?.lines;
+		let lastBlockTerminated = false;
 		let displayContent: { text: string; startLine: number; lineNumbers?: Array<number | null> } | undefined;
 
 		for (const range of ranges) {
@@ -663,6 +666,7 @@ export class ReadTool {
 				if (!fullLines || rawSelector) {
 					const blockText = displayLines.join("\n") + (rawSelector && terminated ? "\n" : "");
 					blocks.push(formatTextWithMode(blockText, range.startLine, shouldAddHashLines, shouldAddLineNumbers));
+					lastBlockTerminated = terminated;
 				}
 			}
 		}
@@ -684,9 +688,14 @@ export class ReadTool {
 				lineNumbers: entries.map(entry => (entry.kind === "line" ? entry.lineNumber : null)),
 			};
 			outputText = formatLineEntriesWithMode(entries, shouldAddHashLines, shouldAddLineNumbers);
+			outputText += shownLineEnd(displayContent.lineNumbers, {
+				lines: bracketContext.lines.length,
+				terminated: bracketContext.text.endsWith("\n"),
+			});
 		} else {
 			// Raw blocks carry their own terminators, so they concatenate to the selected bytes.
 			outputText = blocks.join(rawSelector ? "" : "\n\n…\n\n");
+			if (!rawSelector && blocks.length > 0 && lastBlockTerminated) outputText += "\n";
 		}
 		if (shouldAddHashLines && outputText) {
 			const tag = await recordFileSnapshot(this.session, absolutePath);
@@ -1266,6 +1275,10 @@ export class ReadTool {
 								)} limit. Unable to display a valid UTF-8 snippet.]`;
 					} else {
 						outputText = formatBracketAwareText() ?? formatText(truncation.content, startLineDisplay);
+						if (!rawSelector) {
+							const source = reachedEof ? { lines: totalFileLines, terminated: hasTrailingNewline } : undefined;
+							outputText += shownLineEnd(capturedDisplayContent?.lineNumbers, source);
+						}
 					}
 					if (reachedEof) {
 						details.totalLines = totalFileLines;

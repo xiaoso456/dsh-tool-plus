@@ -38,8 +38,3 @@ export function splitAddressableFileLines(text: string): string[] {
 export function stripHashlinePrefixes(lines: string[]): string[] {
 	return hashlineStripPrefixes(lines);
 }
-
-/** Line endings as the engine counts them: all LF. */
-export function normalizeToLF(text: string): string {
-	return text.replace(/\r\n?/g, "\n");
-}

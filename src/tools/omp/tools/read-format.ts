@@ -1,5 +1,6 @@
 import * as path from "node:path";
-import { formatHashlineHeader, formatNumberedLine, formatNumberedLines, normalizeToLF, splitAddressableFileLines } from "../edit/hashline-format.ts";
+import { formatHashlineHeader, formatNumberedLine, formatNumberedLines, splitAddressableFileLines } from "../edit/hashline-format.ts";
+import { normalizeToLF } from "../edit/normalize.ts";
 import { canonicalSnapshotKey, getEditStore, recordSeenLines } from "../../omp/edit/file-snapshot-store.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
 import {
@@ -28,6 +29,24 @@ import type { AgentToolResult } from "./tool-types.ts";
 function prependLineNumbers(text: string, startNum: number): string {
 	const textLines = text.split("\n");
 	return textLines.map((line, i) => `${startNum + i}|${line}`).join("\n");
+}
+
+/**
+ * What follows the last line shown: its line ending, unless it is a final line without one. Pass no
+ * `source` when the end of the source was not reached.
+ *
+ * DSH deviation: upstream leaves this off outside `:raw`. With it, a PTC program that reads a file,
+ * changes it and writes it back loses nothing, and the last line of a CRLF file does not end in half
+ * a line ending (`strict\r`).
+ */
+export function shownLineEnd(
+	shown: ReadonlyArray<number | null> | undefined,
+	source?: { lines: number; terminated: boolean },
+): "" | "\n" {
+	const last = shown?.at(-1);
+	if (last === undefined) return "";
+	// A block's closing line can follow the window, so this asks about the last line, not the window.
+	return source === undefined || source.terminated || (last ?? 0) < source.lines ? "\n" : "";
 }
 
 export interface HashlineHeaderContext {
@@ -433,7 +452,9 @@ export async function buildInMemoryTextResult(
 			lineNumbers: entries.map(entry => (entry.kind === "line" ? entry.lineNumber : null)),
 		};
 		if (shouldAddHashLines) seenLines = lineNumbersFromEntries(entries);
-		const formatted = formatLineEntriesWithMode(entries, shouldAddHashLines, shouldAddLineNumbers);
+		const formatted =
+			formatLineEntriesWithMode(entries, shouldAddHashLines, shouldAddLineNumbers) +
+			shownLineEnd(details.displayContent.lineNumbers, { lines: totalLines, terminated: text.endsWith("\n") });
 		if (!hashContext || emittedHashlineHeader) return formatted;
 		emittedHashlineHeader = true;
 		return prependHashlineHeader(formatted, hashContext);
@@ -584,7 +605,9 @@ export async function buildInMemoryMultiRangeResult(
 				lineNumbers: entries.map(entry => (entry.kind === "line" ? entry.lineNumber : null)),
 			};
 		}
-		const formatted = formatLineEntriesWithMode(entries, shouldAddHashLines, shouldAddLineNumbers);
+		const formatted =
+			formatLineEntriesWithMode(entries, shouldAddHashLines, shouldAddLineNumbers) +
+			shownLineEnd(details.displayContent?.lineNumbers, { lines: totalLines, terminated: text.endsWith("\n") });
 		outputText = hashContext && !emittedHashlineHeader ? prependHashlineHeader(formatted, hashContext) : formatted;
 		if (hashContext) emittedHashlineHeader = true;
 	}

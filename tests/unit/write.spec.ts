@@ -8,6 +8,7 @@ import { resolveConfig, type Config } from '../../src/config/settings.ts'
 import { assertEditableFile } from '../../src/tools/omp/tools/auto-generated-guard.ts'
 import { engineSettings } from '../../src/tools/bridge/settings.ts'
 import { packArchive } from '../../src/tools/shared/archive/index.ts'
+import { executeReadTool } from '../../src/tools/read/adapter/index.ts'
 import { executeWriteTool } from '../../src/tools/write/adapter/index.ts'
 import { execFor, tempDir } from '../support/tool-fixtures.ts'
 
@@ -28,6 +29,28 @@ it('refuses to overwrite a generated file and says what to do instead', async ()
   await expect(write(dir, 'zz_generated.go', 'x')).rejects.toThrow(/auto-generated[\s\S]*Instead:/i)
   await expect(assertEditableFile(path.join(dir, 'zz_generated.go'), 'some\\dir\\zz_generated.go', engineSettings(resolveConfig({})))).rejects.toThrow()
   expect(fs.readFileSync(path.join(dir, 'zz_generated.go'), 'utf8')).toBe('package main\n')
+})
+
+describe('the content is written as given', () => {
+  it.each([
+    ['LF over a CRLF file', 'a\r\nb\r\n', 'x\ny\n'],
+    ['CRLF over an LF file', 'a\nb\n', 'x\r\ny\r\n'],
+    ['mixed line endings', 'a\r\nb\r\n', 'x\r\ny\n'],
+    ['no BOM over a file with one', '\uFEFFa\n', 'x\n'],
+    ['a BOM of its own', 'a\n', '\uFEFF中文\r\n'],
+  ])('%s', async (_, original, content) => {
+    const dir = tempDir({ 'a.txt': original })
+    const { text } = await write(dir, 'a.txt', content)
+    expect(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8')).toBe(content)
+    expect(text).toBe(`Successfully wrote ${Buffer.byteLength(content)} bytes to a.txt`)
+  })
+
+  it('a CRLF file that a program reads, changes and writes back stays CRLF', async () => {
+    const dir = tempDir({ 'a.csv': '\uFEFFid,state\r\n1,open\r\n2,open\r\n' })
+    const { text } = await executeReadTool(execFor(dir), resolveConfig({}), { path: 'a.csv' }, undefined as never)
+    await write(dir, 'a.csv', text.replace('2,open', '2,done'))
+    expect(fs.readFileSync(path.join(dir, 'a.csv'), 'utf8')).toBe('\uFEFFid,state\r\n1,open\r\n2,done\r\n')
+  })
 })
 
 /**

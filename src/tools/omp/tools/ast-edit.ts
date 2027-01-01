@@ -1,7 +1,8 @@
 import * as path from "node:path";
 import { type AstReplaceChange, type AstReplaceFileChange, astEdit } from "@oh-my-pi/pi-natives";
 import { $envpos, untilAborted } from "@oh-my-pi/pi-utils";
-import { formatHashlineHeader, normalizeToLF } from "../edit/hashline-format.ts";
+import { formatHashlineHeader } from "../edit/hashline-format.ts";
+import { normalizeToLF } from "../edit/normalize.ts";
 import { canonicalSnapshotKey, getEditStore } from "../../omp/edit/file-snapshot-store.ts";
 import { resolveFileDisplayMode } from "../../omp/utils/file-display-mode.ts";
 import { missingGrammarsNote, rerunWithGrammars } from "../../omp/utils/grammars.ts";

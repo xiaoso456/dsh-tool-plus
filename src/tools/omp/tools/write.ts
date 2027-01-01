@@ -4,7 +4,8 @@ import * as path from "node:path";
 
 import { isEnoent, isRecord, untilAborted, withFileLock } from "@oh-my-pi/pi-utils";
 
-import { formatHashlineHeader, HL_FILE_HASH_LENGTH, HL_FILE_HASH_SEP, normalizeToLF, stripHashlinePrefixes } from "../edit/hashline-format.ts";
+import { formatHashlineHeader, HL_FILE_HASH_LENGTH, HL_FILE_HASH_SEP, stripHashlinePrefixes } from "../edit/hashline-format.ts";
+import { normalizeToLF } from "../edit/normalize.ts";
 import { canonicalSnapshotKey, getEditStore } from "../../omp/edit/file-snapshot-store.ts";
 import type { FileMutations, HeldFiles } from "../../omp/tools/file-mutations.ts";
 import type { ToolSession } from "../../omp/sdk.ts";
@@ -972,11 +973,13 @@ export class WriteTool {
 		}
 
 		const displayPath = formatPathRelativeToCwd(absolutePath, this.session.cwd);
+		// DSH deviation: written as given. Upstream restores the CRLF endings and BOM of the file it
+		// replaces; here `read` shows them, so what the file should have is the caller's decision.
 		await files.writeText(absolutePath, content);
 		const madeExecutable = await maybeMarkExecutableForShebang(absolutePath, content);
 
 		const header = maybeWriteSnapshotHeader(this.session, absolutePath, content);
-		const writeLine = `Successfully wrote ${content.length} bytes to ${displayPath}`;
+		const writeLine = `Successfully wrote ${Buffer.byteLength(content, "utf8")} bytes to ${displayPath}`;
 		let resultText = header ? `${header}\n${writeLine}` : writeLine;
 		if (stripped) {
 			resultText += `\n${STRIPPED_PREFIX_NOTE}`;

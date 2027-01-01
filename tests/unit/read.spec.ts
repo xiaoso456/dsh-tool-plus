@@ -11,6 +11,7 @@ import * as path from 'node:path'
 import { gzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import { resolveConfig, type Config } from '../../src/config/settings.ts'
+import { packArchive } from '../../src/tools/shared/archive/index.ts'
 import { executeReadTool, registerRead, renderReadOutput } from '../../src/tools/read/adapter/index.ts'
 import { detectImageType, execFor, imageContext, pdfBytes, pdfText, PNG_BYTES, tempDir } from '../support/tool-fixtures.ts'
 
@@ -68,6 +69,57 @@ describe('line selectors', () => {
     // On NTFS this writes an alternate data stream of n.txt, which is just as readable.
     fs.writeFileSync(path.join(files, 'n.txt:-5'), 'literal file wins\n')
     expect(await read(files, 'n.txt:-5')).toContain('literal file wins')
+  })
+})
+
+describe('line endings', () => {
+  const crlf = 'id,state\r\n1,open\r\n2,strict\r\n3,strict\r\n'
+  const dir = tempDir({
+    'crlf.csv': crlf, 'lf.csv': crlf.replaceAll('\r', ''), 'open.csv': crlf.slice(0, -2), 'bom.csv': `\uFEFF${crlf}`,
+    'lone.txt': '1\r1\n2\n3\n4\n', 'blank.txt': 'a\n\n', 'block.js': 'if (a) {\n  b()\n  c()\n  d()\n  e()\n  f()\n}',
+  })
+  const output = (target: string, config: Config = {}) => executeReadTool(execFor(dir), resolveConfig(config), { path: target }, undefined as never)
+
+  it.each(['crlf.csv', 'lf.csv', 'open.csv', 'bom.csv', 'lone.txt', 'blank.txt'])('a whole read of %s is the file', async name => {
+    const file = fs.readFileSync(path.join(dir, name), 'utf8')
+    expect((await output(name)).text).toBe(file)
+    expect((await output(`${name}:raw`)).text).toBe(file)
+  })
+
+  it.each([
+    ['crlf.csv:2-2', 'id,state\r\n1,open\r\n2,strict\r\n3,strict\r\n'],
+    ['open.csv:-1', '2,strict\r\n3,strict'],
+    ['lf.csv:-1', '2,strict\n3,strict\n'],
+    // Several ranges: the engine joins these lines itself, with LF, as upstream does.
+    ['crlf.csv:1,4', 'id,state\n…\n3,strict\n'],
+    ['open.csv:1,4', 'id,state\n…\n3,strict'],
+    ['lone.txt:1,4', '1\r1\n…\n4\n'],
+    ['crlf.csv:raw:3-3', '2,strict\r\n'],
+    // The line that closes the block is the file's last, and has no line ending.
+    ['block.js:1-1', 'if (a) {\n  b()\n  c()\n  d()\n…\n}'],
+  ])('`%s` ends as its last line does', async (target, expected) => {
+    expect((await output(target)).text).toBe(expected)
+  })
+
+  it.each([
+    ['', 'a\r\nb\r\nc\r\nd\r\n'],
+    [':1,4', 'a\r\n…\nd\r\n'],
+  ])('a file inside an archive keeps them too (`%s`)', async (selector, expected) => {
+    const zip = tempDir({ 'x.zip': await packArchive('zip', [['a.txt', 'a\r\nb\r\nc\r\nd\r\n']]) })
+    expect(await read(zip, `x.zip:a.txt${selector}`)).toBe(expected)
+  })
+
+  it('the card gets no empty row from the last line ending', async () => {
+    const { display } = await output('lf.csv')
+    expect(display?.text.split('\n')).toHaveLength(4)
+    expect(display?.lineNumbers).toEqual([1, 2, 3, 4])
+  })
+
+  it('a page that stops early still ends its last line', async () => {
+    const paged = tempDir({ 'a.txt': `${rows(1, 400).join('\n')}\n` })
+    const { text, truncated } = await executeReadTool(execFor(paged), resolveConfig({}), { path: 'a.txt' }, undefined as never)
+    expect(truncated).toBe(true)
+    expect(text).toBe(`${rows(1, 300).join('\n')}\n`)
   })
 })
 
@@ -187,7 +239,7 @@ describe('JSON queries', () => {
   })
 
   it('leaves a .json without a query to the text reader', async () => {
-    expect(await read(dir, 'plain.json')).toBe('{\n  "a": 1\n}')
+    expect(await read(dir, 'plain.json')).toBe('{\n  "a": 1\n}\n')
   })
 })
 
